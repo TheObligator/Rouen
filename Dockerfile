@@ -51,3 +51,6 @@ ARG MUSICD_IMAGE=""
 ENV MUSICD_IMAGE=$MUSICD_IMAGE
 
 CMD ["npm","start"]
+
+# Server releases are installed as whole images by the host.
+ENV ROUEN_IMAGE_MANAGED=1 ROUEN_NATIVE=off

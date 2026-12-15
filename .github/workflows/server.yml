@@ -1,0 +1,43 @@
+name: Rouen server
+on:
+  push:
+    branches: [obligator]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rouen-server
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'TheObligator/Rouen' && github.ref == 'refs/heads/obligator'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --test test/unit/tailscale-*.test.js test/unit/fork-server.test.js
+      - name: Build and smoke test server
+        run: |
+          image="rouen-fork:$GITHUB_SHA"
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
+          docker run --rm --network none "$image" node -e '
+            const assert = require("node:assert/strict");
+            assert.equal(process.env.ROUEN_NATIVE, "off");
+            assert.equal(process.env.ROUEN_IMAGE_MANAGED, "1");
+            require("node:fs").accessSync("/usr/local/bin/musicdnet", 1);
+            require("better-sqlite3");
+            require("express");'
+          docker save "$image" | gzip -1 > rouen-amd64.tar.gz
+      - name: Publish complete image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="server-$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/obligator" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$tag" rouen-amd64.tar.gz --target "$GITHUB_SHA" --title "Rouen server ${GITHUB_SHA:0:10}" --notes "Linux amd64 Docker image for the server fork." --latest
