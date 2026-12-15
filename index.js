@@ -375,11 +375,13 @@ const zoneLive = createZoneLive({
   log: (line) => { console.log("[zones] " + line); }, twin: coverTwin,
   hooks: {
     reset() {
+      desktopRadio.reset();
       if (!outputsFeedLive) outputs = {};
       Object.keys(zonePrevState).forEach(k => delete zonePrevState[k]);   // transitions reset: every zone newly seen
     },
     added(z) {
       (z.outputs || []).forEach(o => { outputs[o.output_id] = o; });
+      desktopRadio.observe(z, true);
       handleRadioZone(z, true); // isInitial=true: never auto-start on a zone first seen
       scrobbleUpdate(z);
     },
@@ -388,6 +390,7 @@ const zoneLive = createZoneLive({
       // Before the radio decision, so the log shows the state that drove it.
       logZoneTransition(z);
       recordNpSample(z);   // /api/debug/zone-dump; no-op unless the track changed
+      desktopRadio.observe(z);
       handleRadioZone(z); scrobbleUpdate(z);
       // Warm the NEXT track's waveform while this one plays (gated on the track changing inside wfPrefetchNext).
       wfPrefetchNext(z).catch(() => { /* best effort; the endpoint retries */ });
@@ -398,6 +401,7 @@ const zoneLive = createZoneLive({
 const zones = zoneLive.map;
 /** A zone gone from both feeds: what Rouen kept for it goes too. @param {string} zid */
 function zoneGone(zid) {
+  desktopRadio.clear(zid);
   // Only when the outputs feed isn't live: a grouped-away zone's output is still a real output.
   const z = zones[zid];
   if (z && !outputsFeedLive) (z.outputs || []).forEach(o => delete outputs[o.output_id]);
@@ -487,6 +491,7 @@ const roon = new RoonApi({
     if (svcTimer.unref) svcTimer.unref();
   },
   core_unpaired: function () {
+    desktopRadio.reset();
     core = null; zoneLive.officialGone(); outputs = {}; outputsFeedLive = false;
     Object.keys(zonePrevState).forEach(k => delete zonePrevState[k]);
     // Radio working state goes with it. A stranding latched before the drop
@@ -11500,6 +11505,10 @@ const radioTransfer = require("./lib/radio-transfer").createRadioTransfer({
   persist: persistRadio,
   refresh: id => handleRadioZone(zones[id], true),
 });
+const desktopRadio = require("./lib/radio-desktop").createDesktopRadio({
+  enabled: radioZones, pending: radioTransfer.pending, follow: radioTransfer.follow,
+  resume: id => handleRadioZone(zones[id]),
+});
 // Prefer the volume-backed settings.json (survives container recreation).
 // Fall back to roon.load_config for backward compatibility.
 try {
@@ -11688,7 +11697,7 @@ function radioTopUpBlocked(zoneId) {
 async function radioTopUp(zoneId, mode) {
   const st = radioState(zoneId);
   if (radioTopUpBlocked(zoneId)) return; // already working, or just worked
-  const stillActive = () => radioBusy[zoneId] === st && radioZones.has(zoneId) && !radioTransfer.pending(zoneId);
+  const stillActive = () => radioBusy[zoneId] === st && radioZones.has(zoneId) && !radioTransfer.pending(zoneId) && !desktopRadio.waiting(zoneId);
   st.inFlight = true;
   st.strandedAt = 0; st.resumed = false; st.resumeTries = 0;   // a fresh episode
   try {
@@ -11736,7 +11745,7 @@ async function radioTopUp(zoneId, mode) {
 }
 
 function handleRadioZone(z, isInitial, allowPlay) {
-  if (!z || !radioZones.has(z.zone_id) || radioTransfer.pending(z.zone_id)) return;
+  if (!z || !radioZones.has(z.zone_id) || radioTransfer.pending(z.zone_id) || desktopRadio.waiting(z.zone_id)) return;
 
   // Roon Radio can be switched on from Roon's own apps, which know nothing of
   // our rule. Both radios are then on for this zone — and ours is the one that
