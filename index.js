@@ -11489,6 +11489,17 @@ mountUpdateRoutes(app, { updater, isDocker: () => process.env.DOCKER === "1", ch
 // start a fresh random album. Enabled per zone and persisted across restarts.
 // ---------------------------------------------------------------------------
 const radioZones = new Set();
+const radioTransfer = require("./lib/radio-transfer").createRadioTransfer({
+  enabled: radioZones,
+  move: (from, to, done) => core
+    ? core.services.RoonApiTransport.transfer_zone(from, to, done)
+    : done("Not paired with Roon Core"),
+  releaseRoonRadio: standDownRoonRadio,
+  ready: id => !!(core && zones[id] && !zoneSettings(zones[id]).auto_radio),
+  reset: id => { forgetRadioZone(id); delete zonePrevState[id]; },
+  persist: persistRadio,
+  refresh: id => handleRadioZone(zones[id], true),
+});
 // Prefer the volume-backed settings.json (survives container recreation).
 // Fall back to roon.load_config for backward compatibility.
 try {
@@ -11613,7 +11624,7 @@ function standDownRoonRadio(zoneId, cb) {
                    (typeof err === "string" ? err : JSON.stringify(err)));
       return cb(false);
     }
-    applyAcceptedZoneSettings(zone, { auto_radio: false });
+    applyAcceptedZoneSettings(zones[zoneId] || zone, { auto_radio: false });
     console.log(`[radio] random album radio on for ${zone.display_name || zoneId} — Roon Radio off`);
     cb(true);
   });
@@ -11677,10 +11688,12 @@ function radioTopUpBlocked(zoneId) {
 async function radioTopUp(zoneId, mode) {
   const st = radioState(zoneId);
   if (radioTopUpBlocked(zoneId)) return; // already working, or just worked
+  const stillActive = () => radioBusy[zoneId] === st && radioZones.has(zoneId) && !radioTransfer.pending(zoneId);
   st.inFlight = true;
   st.strandedAt = 0; st.resumed = false; st.resumeTries = 0;   // a fresh episode
   try {
     const pick = await pickSmartAlbum();
+    if (!stillActive()) return;
     if (!pick) {
       // No pick means no index yet, or an empty library. A stopped zone emits
       // no further events, so without a re-check this zone is never
@@ -11695,7 +11708,7 @@ async function radioTopUp(zoneId, mode) {
     // extension that can destroy something the user set up.
     console.log("[radio] " + mode + " -> " + zoneId + " : " + JSON.stringify(pick.title || ""));
     await openAlbumByOffset(pick.offset, zoneId, mode === "play" ? "play_now" : "queue", null,
-                            { title: pick.title || "", subtitle: pick.subtitle || "" });
+                            { title: pick.title || "", subtitle: pick.subtitle || "" }, stillActive);
     // Not again from the radio for six months (v1.9.3). Noted once it is
     // with Roon, so an add that failed does not use the album up.
     radioMemory().note(radioAlbumKey(pick));
@@ -11705,6 +11718,7 @@ async function radioTopUp(zoneId, mode) {
     // spent. (An append is not a start, so "queue" leaves it alone.)
     if (mode === "play") st.playAuthorized = false;
   } catch (e) {
+    if (!stillActive()) return;
     console.error("[radio] top-up failed: " + e.message);
     if (e && e.stale) {
       // The pick's offset drifted mid-library-change (import/rescan). Zone
@@ -11722,7 +11736,7 @@ async function radioTopUp(zoneId, mode) {
 }
 
 function handleRadioZone(z, isInitial, allowPlay) {
-  if (!z || !radioZones.has(z.zone_id)) return;
+  if (!z || !radioZones.has(z.zone_id) || radioTransfer.pending(z.zone_id)) return;
 
   // Roon Radio can be switched on from Roon's own apps, which know nothing of
   // our rule. Both radios are then on for this zone — and ours is the one that
@@ -12456,7 +12470,7 @@ mountTransport(app, { core: () => core, zones: () => zones, outputs: () => outpu
 // dev/design/android-app.md §4.7, §4.9, §4.10, §4.23; v1.9.72-t7; back as a Roon zone in v1.9.72-t67).
 const away = mountAway(app, { root: __dirname, port: PORT, version: pkg.version, ffmpeg: WFD.ffmpegPath, host: roonCoreHost,
   zones: () => zones, control: (zoneId, op, done) => nativeFirst.control(zoneId, op, (err) => done(err || null)),
-  transfer: (from, to, done) => (core ? core.services.RoonApiTransport.transfer_zone(from, to, done) : done("Not paired with Roon Core")),
+  transfer: radioTransfer.transfer,
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
   downloads: { dirOf: albumDirOf, readdir: filesIn, parseFile: wfParseFile, size: (f) => fs.statSync(f).size } });
 phoneFormats.of = away.devices.formatFor;
@@ -12594,7 +12608,7 @@ mountAllZones(app, { core: () => core, outputs: () => outputs });
 
 
 // Transfer zone (lib/routes/transfer-zone.js, moved out in v1.9.72-t71, unchanged).
-mountTransferZone(app, { core: () => core, zones: () => zones });
+mountTransferZone(app, { core: () => core, zones: () => zones, transfer: radioTransfer.transfer });
 
 // Play a track from the zone's played-earlier list, NEXT.
 // body: { zone_or_output_id, track, artist, album }
