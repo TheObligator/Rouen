@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: 20
       - run: node --check index.js
-      - run: node --test test/unit/{continue-listening,radio*,transfer-zone-route,phone-handover,catalogue-album-open,tailscale-*,fork-server,zone-settings*}.test.js
+      - run: node --test test/unit/{continue-listening,zones-route,radio*,transfer-zone-route,phone-handover,catalogue-album-open,tailscale-*,fork-server,zone-settings*}.test.js
       - name: Build and smoke test server
         run: |
           image="rouen-fork:$GITHUB_SHA"

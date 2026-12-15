@@ -25,6 +25,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.SilenceMediaSource
+import java.util.concurrent.Executors
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
@@ -88,6 +90,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         /** One of the app's screens on screen (true) or not. */
         fun setAppVisible(visible: Boolean) {
             appVisible = visible
+            if (visible) current?.requestPreview()
             lastVisible = SystemClock.elapsedRealtime()
         }
     }
@@ -96,7 +99,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private var exo: ExoPlayer? = null
     private var roon: RoonPlayer? = null
     private var mediaSession: MediaLibrarySession? = null   // with Android Auto's screen, [car] (§4.24)
-    private val car by lazy { CarLibrary(this, { api }, local, main, { exo?.currentMediaItem }) }
+    private val car by lazy { CarLibrary(this, { api }, local, main, { exo?.currentMediaItem }, ::requestPreview) }
     private var link: PhoneLink? = null
     @Volatile private var api: Api? = null
     /** The way to Rouen in use ("http://host:port"); read by the audio's loader thread too. */
@@ -112,6 +115,78 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private var pausedHere: Any? = null
     private var lastActive = SystemClock.elapsedRealtime()
     private var destroyed = false
+
+    private val previewWork = Executors.newSingleThreadExecutor()
+    private var preview: ResumePreview? = null
+    private var previewUntil = 0L
+    private var checking = false
+    private var resuming = false
+    private var nextCheck = 0L
+
+    private fun requestPreview() {
+        previewUntil = SystemClock.elapsedRealtime() + 30_000L
+        nextCheck = 0L
+        checkPreview()
+    }
+
+    private fun checkPreview() {
+        val now = SystemClock.elapsedRealtime()
+        val a = api ?: return
+        if (destroyed || checking || resuming || session != null || local.on ||
+            now < nextCheck || (!appVisible && now > previewUntil && preview == null)) return
+        checking = true
+        nextCheck = now + if (preview == null && now <= previewUntil) 2500L else 15000L
+        val device = Prefs.deviceId(this)
+        val prior = preview
+        previewWork.execute {
+            val result = runCatching {
+                val reply = a.get("/api/phone/resume?device_id=$device", 5000)
+                if (reply.code != 200) throw IllegalStateException("resume unavailable")
+                val item = ResumePreview.read(reply.json())
+                val art = item?.cover?.takeIf { it != prior?.cover }?.let {
+                    runCatching { a.bytes("/api/image/$it?size=300", 3000) }.getOrNull()
+                }
+                item to art
+            }
+            main.post {
+                checking = false
+                val p = exo ?: return@post
+                if (destroyed || resuming || api !== a || session != null || local.on || prior !== preview) return@post
+                val (item, art) = result.getOrNull() ?: return@post
+                if (item == null) {
+                    if (preview != null) { preview = null; p.clearMediaItems(); roon?.clearNow() }
+                    return@post
+                }
+                if (prior?.request?.optInt("offset") == item.request.optInt("offset") &&
+                    prior.positionMs == item.positionMs) return@post
+                preview = item
+                // A paused local timeline gives Media3 a current item without
+                // opening the network stream or requesting audio focus.
+                p.playWhenReady = false
+                val duration = maxOf(item.durationMs, item.positionMs + 1000L)
+                p.setMediaSource(SilenceMediaSource(duration * 1000L), item.positionMs)
+                p.prepare()
+                roon?.setNow(RoonPlayer.Now(item.title, item.artist, item.album,
+                    item.durationMs, item.positionMs, art))
+            }
+        }
+    }
+
+    private fun resumeSaved(item: ResumePreview) {
+        if (resuming) return
+        val a = api ?: return
+        resuming = true
+        previewWork.execute {
+            val ok = runCatching { a.post("/api/play", item.request, 20000).code in 200..299 }.getOrDefault(false)
+            main.post {
+                resuming = false
+                if (!destroyed && !ok && preview === item) {
+                    AppLog.line("PLAYER", "Saved session could not resume", anomaly = true)
+                    requestPreview()
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -167,6 +242,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
         })
         running = true
+        if (appVisible) requestPreview()
         Away.listen(onWay)
         Away.start(this)
         // The queue follows the phone as it leaves home and comes back (queue-transfer.md §2.5, 2.0.9-t12).
@@ -202,6 +278,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             AppLog.line("LINK", "the phone's button: $op, not sent: Rouen can't be reached", anomaly = true)
             notSent(op)
             Away.trouble(this)
+            return
+        }
+        val saved = preview
+        if (saved != null && session == null && !local.on) {
+            if (op == "play") resumeSaved(saved)
             return
         }
         link?.control(op)
@@ -291,6 +372,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     override fun onDestroy() {
         destroyed = true
+        previewWork.shutdownNow()
         main.removeCallbacksAndMessages(null)
         shutdown()
         super.onDestroy()
@@ -309,6 +391,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         link?.stop()
         link = null
         api = null
+        preview = null
         session = null
         sessionIsOpen = false
         mediaSession?.let { removeSession(it); it.release() }
@@ -376,6 +459,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             "open" -> {
                 val url = resolve(cmd.optString("url", "")) ?: return
                 // Roon plays to the phone again: the phone's own files give way (§4.19).
+                preview = null
                 local.end()
                 // The session this phone already has (hello again, after a lost login): kept, not restarted.
                 // On a new address too: its audio is fetched from there as each load opens (rebase).
@@ -404,11 +488,13 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
             "pause" -> { pausedHere = null; p.pause() }
             "play" -> {
+                if (session == null) return
                 pausedHere = null
                 if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) p.prepare()
                 p.play()
             }
             "stop" -> {
+                preview = null
                 pausedHere = null
                 p.stop()
                 p.clearMediaItems()
@@ -471,6 +557,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private val tick = object : Runnable {
         override fun run() {
             if (destroyed) return
+            if (local.on) preview = null
+            checkPreview()
             val p = exo
             val playing = p != null && p.playWhenReady &&
                 (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)

@@ -50,6 +50,7 @@ class CarLibrary(
     private val main: Handler,
     /** The item the phone's player holds now (main thread). */
     private val current: () -> MediaItem?,
+    private val onBrowse: () -> Unit,
 ) : MediaLibrarySession.Callback {
 
     // Threads that end when idle, so a service that stops leaves none behind. A tap has its own, never behind a listing.
@@ -98,6 +99,8 @@ class CarLibrary(
         page: Int, pageSize: Int, params: LibraryParams?
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
         lastUsed = SystemClock.elapsedRealtime()
+        // Background connection and recent-item queries alone do not select Rouen.
+        if (parentId == CarTree.ROOT && params?.isRecent != true && browser.packageName in CARS) onBrowse()
         val f = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
         browse.execute {
             f.set(runCatching { LibraryResult.ofItemList(ImmutableList.copyOf(onePage(children(session, parentId), page, pageSize)), params) }

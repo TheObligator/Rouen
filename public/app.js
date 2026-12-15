@@ -5915,7 +5915,13 @@
         opt.value = z.zone_id; opt.textContent = z.display_name;
         zoneSel.appendChild(opt);
       }
-      selectedZoneId = (prev && zones.some(z => z.zone_id === prev)) ? prev : zones[0].zone_id;
+      // When the last PC has gone away, prefer this phone to an arbitrary other room.
+      let phone;
+      try {
+        const name = JSON.parse(window.RouenPhone?.localState?.() || "{}").roon_zone;
+        if (name) phone = zones.find(z => z.display_name === name);
+      } catch { /* ordinary browser or no phone yet */ }
+      selectedZoneId = (prev && zones.some(z => z.zone_id === prev)) ? prev : (phone || zones[0]).zone_id;
       zoneSel.value = selectedZoneId;
     } catch (e) { return false; /* status banner handles */ }
     return true;
@@ -9468,11 +9474,22 @@
       return;
     }
     try {
-      const r = await fetch("/api/zone-state?zone=" + encodeURIComponent(zid), { cache: "no-store" });
+      const r = await fetch("/api/zone-state?zone=" + encodeURIComponent(zid) + "&resume=1", { cache: "no-store" });
       if (!r.ok) return;  // server/network error — keep current state
       const j = await r.json();
-      renderZone(j.zone);
-      window.RouenMiniBar.save(j.zone);
+      if (zid !== selectedZoneId()) return;
+      if (!j.zone && window.RouenPhone && window.__rouenLoadZones) {
+        await window.__rouenLoadZones();
+        return;
+      }
+      if (j.zone?.resume) {
+        renderZone({ ...j.zone, state:"paused", is_play_allowed:true,
+          is_next_allowed:false, is_previous_allowed:false, is_seek_allowed:false,
+          now_playing:j.zone.resume.now_playing });
+      } else {
+        renderZone(j.zone);
+        window.RouenMiniBar.save(j.zone);
+      }
     } catch (e) {
       // network blip — keep what we have
     }
@@ -10097,8 +10114,20 @@
     } catch (e) { /* seek is best-effort; fetchState() already scheduled above */ }
   }
 
+  let resuming = false;
   async function control(command) {
     if (!currentZone) return;
+    if (currentZone.resume) {
+      if (resuming || !["playpause","play"].includes(command)) return;
+      resuming = true;
+      try {
+        const r = await fetch("/api/play", {method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(currentZone.resume)});
+        if (!r.ok) throw new Error((await r.json()).error || "Could not resume");
+      } catch (e) { window.__showToast?.(e.message,"error"); }
+      finally { resuming = false; fetchState(); }
+      return;
+    }
     try {
       const r = await fetch("/api/control", {
         method: "POST",

@@ -6520,7 +6520,8 @@ function zoneSettings(zone) {
 /** @type {{ of: (zone: any) => any }} */
 const phoneFormats = { of: () => null };
 mountZoneReads(app, { core: () => core, zones: () => zones, outputs: () => outputs, zoneSettings, noteLibraryClient, creditLinks,
-  phoneFormat: (zone) => phoneFormats.of(zone) });
+  phoneFormat: (zone) => phoneFormats.of(zone),
+  preview: id => recovery.preview(profiles.viewer()?.id, id) });
 
 // The genre/tag filter in a request: lib/filter-params.js since v1.9.72-t12.
 
@@ -12495,8 +12496,8 @@ const away = mountAway(app, { root: __dirname, port: PORT, version: pkg.version,
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
   downloads: { dirOf: albumDirOf, readdir: filesIn, parseFile: wfParseFile, size: (f) => fs.statSync(f).size } });
 phoneFormats.of = away.devices.formatFor;
-// A saved session is passive. Only a tap on the matching Recently played
-// entry can invoke it, never phone hello, Android Auto connection or Play.
+// Reading a saved session never starts audio. A matched selection from
+// Recently played or the paused phone player is required to invoke it.
 const recovery = require("./lib/continue-listening").createContinue({
   file: path.join(__dirname, "data", "continue-listening.json"),
   zones: () => zones, owner: profiles.whose, radio: radioZones, pending: radioTransfer.pending,
@@ -12504,6 +12505,8 @@ const recovery = require("./lib/continue-listening").createContinue({
     const prefs = loadPersistedSettings().transferQueue || {};
     return phone ? prefs.in !== false : prefs.out !== false;
   },
+  isPhone: z => (z.outputs || []).length <= 1 &&
+    away.devices.list().some(p => away.devices.zoneName(p.device_id) === z.display_name),
   queue: peekQueueRaw, follow: radioTransfer.follow,
   refresh: id => handleRadioZone(zones[id], true),
   resolve: t => findSharedAlbum(t.album, t.artist),
@@ -12515,6 +12518,12 @@ const recovery = require("./lib/continue-listening").createContinue({
     nativeFirst.seek(id, "absolute", seconds, err => err ? reject(new Error("Could not seek to the saved position")) : resolve())),
 });
 setInterval(() => recovery.checkpoint(), 5000).unref();
+app.get("/api/phone/resume", (req,res) => {
+  res.set("Cache-Control","no-store");
+  const name = away.devices.zoneName(String(req.query.device_id || ""));
+  const zone = name && Object.values(zones).find(z => z.display_name === name);
+  res.json({ preview: zone ? recovery.preview(profiles.viewer()?.id,zone.zone_id) : null });
+});
 // Shuffle / repeat / Roon Radio for a zone: lib/routes/zone-settings.js (moved out in v1.9.72-t27, unchanged).
 mountZoneSettings(app, { core: () => core, zones: () => zones, outputs: () => outputs, transport: nativeFirst, applyAccepted: applyAcceptedZoneSettings,
   radio: { toTurnOff: radioToTurnOff, isOn: (id) => radioZones.has(id), report: radioReport,

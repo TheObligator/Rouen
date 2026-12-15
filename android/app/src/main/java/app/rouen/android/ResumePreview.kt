@@ -1,0 +1,25 @@
+package app.rouen.android
+
+import org.json.JSONObject
+
+/** Metadata for an idle phone. The server validates the original selection again on Play. */
+internal class ResumePreview private constructor(
+    val request: JSONObject, val title: String, val artist: String, val album: String,
+    val positionMs: Long, val durationMs: Long, val cover: String?
+) {
+    companion object {
+        fun read(reply: JSONObject?): ResumePreview? {
+            val request = reply?.optJSONObject("preview") ?: return null
+            val item = request.optJSONObject("now_playing") ?: return null
+            if (!request.optBoolean("preview") || request.optString("kind") != "play_now" ||
+                request.optString("zone_or_output_id").isBlank() || !request.has("offset")) return null
+            val title = item.optString("line1")
+            if (title.isBlank()) return null
+            val pos = item.optLong("seek_position").coerceIn(0L, 86400L) * 1000
+            val duration = item.optLong("length").coerceIn(0L, 86400L) * 1000
+            return ResumePreview(request, title, item.optString("line2"), item.optString("line3"),
+                if (duration > 0) pos.coerceAtMost(duration - 1) else pos, duration,
+                if (item.isNull("image_key")) null else item.optString("image_key").takeIf { it.isNotBlank() })
+        }
+    }
+}

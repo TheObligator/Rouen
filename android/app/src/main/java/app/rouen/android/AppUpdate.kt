@@ -34,8 +34,8 @@ import java.util.concurrent.Executors
  */
 object AppUpdate {
     private const val TAG = "RouenUpdate"
-    private const val RELEASE = "https://github.com/meltface-80/Rouen/releases/latest/download/rouen-android.json"
-    private const val TEST = "https://github.com/meltface-80/Rouen/releases/download/test-android/rouen-android-test.json"
+    private const val RELEASE = "https://github.com/TheObligator/Rouen/releases/download/android-current/rouen-android.json"
+    private const val TEST = "https://github.com/TheObligator/Rouen/releases/download/test-android/rouen-android-test.json"
 
     class Release(val version: String, val url: String, val sha256: String)
 

@@ -129,3 +129,32 @@ test("a disconnected phone can resume on the PC without any connection-time play
   await r.restore("me","pc",{...r.row("me"),kind:"play_now"});
   assert.deepEqual(calls[1],["seek","pc",92]);
 });
+
+test("the idle phone previews the PC's saved position without moving radio or starting playback",async()=>{
+  const {r,zones,leave,calls}=setup({isPhone:z=>z.zone_id==="phone"});
+  zones.pc.now_playing.length=243;
+  await leave();
+  const p=r.preview("me","phone");
+  assert.equal(p.now_playing.line1,"B");
+  assert.equal(p.now_playing.length,243);
+  assert.equal(p.now_playing.seek_position,92);
+  assert.equal(r.preview("other","phone"),null);
+  zones.lounge={zone_id:"lounge",state:"stopped"};
+  assert.equal(r.preview("me","lounge"),null);
+  assert.deepEqual(calls,[]);
+  await r.restore("me","phone",p);
+  assert.deepEqual(calls.slice(0,2),[["play_now","B","Night"],["seek","phone",92]]);
+});
+
+test("a phone queue that changes while a preview is visible wins over the old session",async()=>{
+  const {r,zones,leave,calls}=setup({isPhone:()=>true});
+  await leave();
+  const p=r.preview("me","phone");
+  for(const patch of [{state:"paused"},{state:"loading"},{state:"stopped",queue_items_remaining:3},
+    {state:"stopped",queue_items_remaining:0,now_playing:item("Other")}]){
+    Object.assign(zones.phone,patch);
+    assert.equal(r.preview("me","phone"),null);
+    await assert.rejects(r.restore("me","phone",p));
+  }
+  assert.deepEqual(calls,[]);
+});

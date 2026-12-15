@@ -67,3 +67,12 @@ test("/api/zone-state: a phone's zone says what it is hearing, for Now playing's
   assert.deepEqual(w.call("/api/zone-state", { zone: "z1" }).body.zone.now_playing.format, { kind: "opus", text: "256kbps" });
   assert.deepEqual(asked, ["z1"]);
 });
+
+test("only an opted-in read gets a preview, separate from Roon's true state",()=>{
+  const {call}=rig({core:{},zones:{z2:KITCHEN},outputs:{}},{preview:id=>({id})});
+  assert.equal(call("/api/zone-state",{zone:"z2"}).body.zone.resume,undefined);
+  const z=call("/api/zone-state",{zone:"z2",resume:"1"}).body.zone;
+  assert.deepEqual(z.resume,{id:"z2"});
+  assert.equal(z.state,"stopped");
+  assert.equal(z.now_playing,null);
+});

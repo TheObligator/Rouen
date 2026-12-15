@@ -51,6 +51,13 @@ class RelayTest {
         it.getInputStream().bufferedReader().readLine()
     }
 
+    // Closing with the request still unread can deliver ECONNRESET on macOS.
+    // Only the two tests expecting a closed socket accept it instead of EOF.
+    private fun assertClosed(port: Int, line: String) {
+        try { assertNull(ask(port, line)) }
+        catch (e: java.net.SocketException) { if (e.message != "Connection reset") throw e }
+    }
+
     private fun addr(s: ServerSocket) = InetSocketAddress("127.0.0.1", s.localPort)
 
     @Test fun `a connection is joined to the way in use, and a new one to the way switched to - the page keeps its address`() {
@@ -81,7 +88,7 @@ class RelayTest {
         val relay = Relay(port, { null }, waitMs = 300).also { open += AutoCloseable { it.stop() } }
         assertTrue(relay.start())
         val t0 = System.nanoTime()
-        assertNull(ask(port, "anyone"))
+        assertClosed(port, "anyone")
         assertTrue("closed after the wait", (System.nanoTime() - t0) / 1_000_000 in 250..4000)
     }
 
@@ -92,7 +99,7 @@ class RelayTest {
         val relay = Relay(port, { InetSocketAddress("127.0.0.1", gone) }, connectMs = 1000, unreached = { looked.incrementAndGet() })
             .also { open += AutoCloseable { it.stop() } }
         assertTrue(relay.start())
-        assertNull(ask(port, "hello"))
+        assertClosed(port, "hello")
         // The relay closes the page's connection and then tells unreached, so the page can see the close a moment
         // before the count goes up: wait for it, with a limit. Reading it at once failed on dev's runner (2.0.9's
         // release, 2026-12-12: "expected 1 but was 0").
