@@ -1126,6 +1126,23 @@
   // Build a Home tile that always opens full-library (filter: null) so its
   // offset resolves even when a genre filter was last active.
   function homeTile(a, extraClass) {
+    if (a.resume) {
+      const resume = buildAlbumTile(a, async () => {
+        if (!selectedZoneId) return showToast("Pick a zone first", "error");
+        resume.disabled = true;
+        try {
+          const r = await fetch("/api/play", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ offset: a.offset, title: a.title, subtitle: a.subtitle,
+              zone_or_output_id: selectedZoneId, kind: "play_now" }),
+          });
+          if (!r.ok) throw new Error((await r.json()).error || "Could not resume playback");
+          resume.remove();
+        } catch (e) { showToast(e.message, "error"); }
+        finally { resume.disabled = false; }
+      }, { selectable: false });
+      return resume;
+    }
     const tile = buildAlbumTile(a, () => openAlbum(a, { source: "home", filter: null }));
     if (extraClass) tile.classList.add(extraClass);
     return tile;
@@ -1339,7 +1356,7 @@
       if (!isCurrent()) return false;
       const albums = (j && j.albums) || [];
       renderHomeHistory(albums);
-      if (albums.length) saveHomeCache({ history: albums });
+      if (albums.length) saveHomeCache({ history: albums.filter(a => !a.resume) });
       // Painted even when empty: an empty history is a real answer, and it
       // stays the answer until a play is recorded — which is a live revision,
       // so the row is asked again exactly when there could be something in it.

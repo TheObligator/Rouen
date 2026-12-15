@@ -1,0 +1,131 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const { createContinue } = require("../../lib/continue-listening");
+const item = (title, album = "Night") => ({ three_line:{ line1:title,line2:"Band",line3:album }, seek_position:92 });
+function setup(overrides = {}) {
+  const zones = {
+    pc:{zone_id:"pc", state:"playing", now_playing:item("B"), queue_items_remaining:3},
+    phone:{zone_id:"phone",display_name:"Rouen Galaxy",state:"stopped"},
+  };
+  const calls = [], radio = new Set(["pc"]);
+  const deps = {
+    zones:()=>zones, radio, pending:()=>false, owner:()=>"me", allowed:()=>true,
+    queue:async()=>[item("B"),item("C"),item("D","Morning")],
+    tracks:async()=>["A","B","C"].map(title=>({title})),
+    resolve:t=>({title:t.album,offset:10}), sleep:async()=>{},
+    invoke:async(a,i,t,id,kind,guard)=>{
+      assert.ok(guard());
+      calls.push([kind,t.title,a.title]);
+      if (kind === "play_now") Object.assign(zones[id],{state:"playing",now_playing:item(t.title,a.title)});
+    },
+    seek:async(id,s)=>calls.push(["seek",id,s]),
+    follow:(a,b)=>calls.push(["radio",a,b]), refresh:()=>{}, ...overrides,
+  };
+  const r = createContinue(deps);
+  async function leave() {
+    r.observe(zones.pc);
+    await Promise.resolve();
+    r.gone(zones.pc);
+    delete zones.pc;
+    return {...r.row("me"),kind:"play_now"};
+  }
+  return {r,zones,calls,leave,deps};
+}
+const settled = () => new Promise(resolve=>setImmediate(resolve));
+
+test("connection, browsing and a generic play do not restore or change radio", async()=>{
+  const {r,zones,calls,leave} = setup();
+  r.observe(zones.pc);
+  assert.equal(r.row("me"),null);
+  const request = await leave();
+  assert.equal(request.subtitle,"B · 1:32");
+  assert.equal(r.row("other"),null);
+  r.observe(zones.phone);
+  await assert.rejects(r.restore("me","phone",{...request,kind:"play"}));
+  await assert.rejects(r.restore("me","phone",{...request,offset:1}));
+  await assert.rejects(r.restore("other","phone",request));
+  assert.deepEqual(calls,[]);
+});
+
+test("one explicit tap resumes the right track, seeks, follows radio and preserves the queue order", async()=>{
+  const {r,calls,leave} = setup();
+  const req = await leave();
+  await r.restore("me","phone",req);
+  await settled();
+  assert.deepEqual(calls,[["play_now","B","Night"],["seek","phone",92],["radio","pc","phone"],
+    ["queue","C","Night"],["queue","D","Morning"]]);
+  assert.equal(r.busy("phone"),false);
+  await assert.rejects(r.restore("me","phone",req));
+});
+
+test("a returning source, an occupied phone, expired session or disabled handover blocks restoration",async()=>{
+  for (const change of ["online","playing","expired","off"]) {
+    let now=0, allowed=true;
+    const {r,zones,calls,leave} = setup({now:()=>now,allowed:()=>allowed});
+    const req=await leave();
+    if(change==="online") zones.pc={zone_id:"pc"};
+    if(change==="playing") zones.phone.state="playing";
+    if(change==="expired") now=86400001;
+    if(change==="off") allowed=false;
+    await assert.rejects(r.restore("me","phone",req));
+    assert.deepEqual(calls,[]);
+  }
+});
+
+test("paused session survives server restart with final seek position",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"rouen-continue-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {r,zones,deps}=setup({file:path.join(dir,"state.json")});
+  r.observe(zones.pc);
+  zones.pc.state="paused";
+  zones.pc.now_playing.seek_position=131;
+  r.gone(zones.pc);
+  delete zones.pc;
+  assert.equal(createContinue(deps).row("me").subtitle,"B · 2:11");
+});
+
+test("missing queue metadata falls back to the rest of the album",async()=>{
+  const {r,calls,leave}=setup({queue:async()=>[]});
+  await r.restore("me","phone",await leave());
+  await settled();
+  assert.deepEqual(calls.filter(c=>c[0]==="queue"),[["queue","C","Night"]]);
+});
+
+test("a changed zone during lookup cancels before playing",async()=>{
+  const {r,zones,calls,leave}=setup({tracks:async()=>{zones.phone.state="playing";return [{title:"B"}];}});
+  await assert.rejects(r.restore("me","phone",await leave()));
+  assert.deepEqual(calls,[]);
+});
+
+test("an ambiguous song, missing album or different actual track never causes a seek",async()=>{
+  for (const opts of [{tracks:async()=>[{title:"B"},{title:"B"}]}, {resolve:()=>null}, {invoke:async()=>{}}]){
+    const {r,calls,leave}=setup(opts);
+    await assert.rejects(r.restore("me","phone",await leave()));
+    assert.deepEqual(calls,[]);
+    assert.equal(r.busy("phone"),false);
+  }
+});
+
+test("a second tap on another zone cannot start the same session twice",async()=>{
+  const {r,zones,leave}=setup();
+  zones.other={zone_id:"other",state:"stopped"};
+  const req=await leave();
+  const first=r.restore("me","phone",req);
+  await assert.rejects(r.restore("me","other",req));
+  await first;
+  assert.equal(zones.other.state,"stopped");
+});
+
+test("a disconnected phone can resume on the PC without any connection-time playback",async()=>{
+  const {r,zones,calls}=setup();
+  zones.phone={...zones.pc,display_name:"Rouen Galaxy",zone_id:"phone"};
+  zones.pc={zone_id:"pc",state:"stopped"};
+  r.observe(zones.phone);
+  r.gone(zones.phone);
+  delete zones.phone;
+  assert.deepEqual(calls,[]);
+  await r.restore("me","pc",{...r.row("me"),kind:"play_now"});
+  assert.deepEqual(calls[1],["seek","pc",92]);
+});

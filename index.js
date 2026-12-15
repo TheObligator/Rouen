@@ -384,6 +384,7 @@ const zoneLive = createZoneLive({
       desktopRadio.observe(z, true);
       handleRadioZone(z, true); // isInitial=true: never auto-start on a zone first seen
       scrobbleUpdate(z);
+      recovery.observe(z);
     },
     changed(z) {
       (z.outputs || []).forEach(o => { outputs[o.output_id] = o; });
@@ -392,6 +393,7 @@ const zoneLive = createZoneLive({
       recordNpSample(z);   // /api/debug/zone-dump; no-op unless the track changed
       desktopRadio.observe(z);
       handleRadioZone(z); scrobbleUpdate(z);
+      recovery.observe(z);
       // Warm the NEXT track's waveform while this one plays (gated on the track changing inside wfPrefetchNext).
       wfPrefetchNext(z).catch(() => { /* best effort; the endpoint retries */ });
     },
@@ -404,6 +406,7 @@ function zoneGone(zid) {
   desktopRadio.clear(zid);
   // Only when the outputs feed isn't live: a grouped-away zone's output is still a real output.
   const z = zones[zid];
+  if (z) { recovery.gone(z); playsChanged(); }
   if (z && !outputsFeedLive) (z.outputs || []).forEach(o => delete outputs[o.output_id]);
   delete zonePrevState[zid]; // zone offline — reset so it won't auto-start if it returns
   delete zoneLogPrev[zid];   // and so its return reads as a first sighting, not a transition
@@ -491,6 +494,7 @@ const roon = new RoonApi({
     if (svcTimer.unref) svcTimer.unref();
   },
   core_unpaired: function () {
+    recovery.checkpoint();
     desktopRadio.reset();
     core = null; zoneLive.officialGone(); outputs = {}; outputsFeedLive = false;
     Object.keys(zonePrevState).forEach(k => delete zonePrevState[k]);
@@ -7505,6 +7509,8 @@ app.get("/api/home/history", async (req, res) => {
         image_key: hit.image_key || r.image_key || null,
       }, hit));
     }
+    const resume = recovery.row(profiles.viewer()?.id);
+    if (resume) albums.unshift(resume);
     res.json({ albums, days: historyDays() });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -11697,7 +11703,7 @@ function radioTopUpBlocked(zoneId) {
 async function radioTopUp(zoneId, mode) {
   const st = radioState(zoneId);
   if (radioTopUpBlocked(zoneId)) return; // already working, or just worked
-  const stillActive = () => radioBusy[zoneId] === st && radioZones.has(zoneId) && !radioTransfer.pending(zoneId) && !desktopRadio.waiting(zoneId);
+  const stillActive = () => radioBusy[zoneId] === st && radioZones.has(zoneId) && !radioTransfer.pending(zoneId) && !desktopRadio.waiting(zoneId) && !recovery.busy(zoneId);
   st.inFlight = true;
   st.strandedAt = 0; st.resumed = false; st.resumeTries = 0;   // a fresh episode
   try {
@@ -11745,7 +11751,7 @@ async function radioTopUp(zoneId, mode) {
 }
 
 function handleRadioZone(z, isInitial, allowPlay) {
-  if (!z || !radioZones.has(z.zone_id) || radioTransfer.pending(z.zone_id) || desktopRadio.waiting(z.zone_id)) return;
+  if (!z || !radioZones.has(z.zone_id) || radioTransfer.pending(z.zone_id) || desktopRadio.waiting(z.zone_id) || recovery.busy(z.zone_id)) return;
 
   // Roon Radio can be switched on from Roon's own apps, which know nothing of
   // our rule. Both radios are then on for this zone — and ours is the one that
@@ -12304,6 +12310,12 @@ app.post("/api/play", async (req, res) => {
   // Identity check: never play whatever happens to sit at a stale offset.
   const expect = title ? { title: String(title), subtitle: String(subtitle || "") } : null;
   try {
+    if (recovery.reserved(offset)) {
+      await ensureAlbumIndex();
+      const result = await recovery.restore(profiles.viewer()?.id, zone_or_output_id, req.body);
+      playsChanged();
+      return res.json(result);
+    }
     const r = await openAlbumByOffset(offset, zone_or_output_id, kind, filter, expect);
     res.json({ ok: true, action: r.invoked, offset: r.offset });
   } catch (e) {
@@ -12483,6 +12495,26 @@ const away = mountAway(app, { root: __dirname, port: PORT, version: pkg.version,
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
   downloads: { dirOf: albumDirOf, readdir: filesIn, parseFile: wfParseFile, size: (f) => fs.statSync(f).size } });
 phoneFormats.of = away.devices.formatFor;
+// A saved session is passive. Only a tap on the matching Recently played
+// entry can invoke it, never phone hello, Android Auto connection or Play.
+const recovery = require("./lib/continue-listening").createContinue({
+  file: path.join(__dirname, "data", "continue-listening.json"),
+  zones: () => zones, owner: profiles.whose, radio: radioZones, pending: radioTransfer.pending,
+  allowed: phone => {
+    const prefs = loadPersistedSettings().transferQueue || {};
+    return phone ? prefs.in !== false : prefs.out !== false;
+  },
+  queue: peekQueueRaw, follow: radioTransfer.follow,
+  refresh: id => handleRadioZone(zones[id], true),
+  resolve: t => findSharedAlbum(t.album, t.artist),
+  tracks: async a => (await openAlbumByOffset(a.offset, null, null, null,
+    {title:a.title, subtitle:a.subtitle})).tracks,
+  invoke: (a, index, t, id, kind, guard) => invokeTrackAction(a.offset, index, t.title, id, kind, null,
+    {title:a.title, subtitle:a.subtitle}, guard),
+  seek: (id, seconds) => new Promise((resolve, reject) =>
+    nativeFirst.seek(id, "absolute", seconds, err => err ? reject(new Error("Could not seek to the saved position")) : resolve())),
+});
+setInterval(() => recovery.checkpoint(), 5000).unref();
 // Shuffle / repeat / Roon Radio for a zone: lib/routes/zone-settings.js (moved out in v1.9.72-t27, unchanged).
 mountZoneSettings(app, { core: () => core, zones: () => zones, outputs: () => outputs, transport: nativeFirst, applyAccepted: applyAcceptedZoneSettings,
   radio: { toTurnOff: radioToTurnOff, isOn: (id) => radioZones.has(id), report: radioReport,
