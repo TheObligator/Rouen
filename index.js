@@ -381,6 +381,7 @@ const zoneLive = createZoneLive({
     },
     added(z) {
       (z.outputs || []).forEach(o => { outputs[o.output_id] = o; });
+      away.handover.pending.changed(z);
       desktopRadio.observe(z, true);
       handleRadioZone(z, true); // isInitial=true: never auto-start on a zone first seen
       scrobbleUpdate(z);
@@ -391,6 +392,7 @@ const zoneLive = createZoneLive({
       // Before the radio decision, so the log shows the state that drove it.
       logZoneTransition(z);
       recordNpSample(z);   // /api/debug/zone-dump; no-op unless the track changed
+      away.handover.pending.changed(z);
       desktopRadio.observe(z);
       handleRadioZone(z); scrobbleUpdate(z);
       recovery.observe(z);

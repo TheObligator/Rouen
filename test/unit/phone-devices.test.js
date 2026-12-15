@@ -207,3 +207,19 @@ test("the audio route writes the phone's fetch into its trail: the session asked
   assert.match(P.made[0].notes[0], /^the phone fetches session 1 \(opus\)$/);
   assert.match(P.made[0].notes[1], /^session 1 to the phone: 4 bytes in \d+ ms, all sent$/);
 });
+
+test("a pending home transfer keeps the phone zone past the presence timeout, then releases it",t=>{
+  const P=fakePlayers();
+  let now=0,sweep,pin=true;
+  const D=createDevices({host:()=>"h",makePlayer:P.makePlayer,now:()=>now,
+    timers:{setInterval:f=>{sweep=f;return 1;},clearInterval(){},setTimeout,clearTimeout}});
+  t.after(()=>D.stopAll());
+  D.keepWhile(id=>pin && id===ID);
+  D.hello({device_id:ID,name:"Pixel",quality:"opus"});
+  now=3600000;
+  sweep();
+  assert.equal(P.made[0].running,true);
+  pin=false;
+  sweep();
+  assert.equal(P.made[0].running,false);
+});

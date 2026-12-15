@@ -24,6 +24,7 @@ function rig(o = {}) {
   const stored = o.prefs === undefined ? {} : { transferQueue: o.prefs };
   let tick = null;
   const h = createHandover({
+    storage:o.storage, now:o.now,
     zones: () => { if (o.throws) throw new Error("Roon went away"); return zones; },
     devices: { zoneName: (id) => (id === DEV && o.hello !== false ? "Rouen Pixel" : id === OTHER ? "Rouen Tablet" : null),
       list: () => [{ device_id: DEV }, { device_id: OTHER }] },
@@ -85,7 +86,7 @@ test("home again to a zone that is playing: nothing moves, the phone pauses, 409
   assert.equal(r.zones.phone.now_playing.three_line.line1, "Blue Train", "the queue stayed on the phone");
 });
 
-test("the Default Home Zone, when set and in Roon, before the last zone; one gone from Roon falls back to the last", async () => {
+test("the Default Home Zone, when set and in Roon, before the last zone; one gone from Roon waits rather than using the wrong room", async () => {
   const r = rig({ prefs: { homeZone: "kitchen" } });
   r.play("lounge", "Blue Train");
   await r.h.take(DEV);
@@ -93,7 +94,14 @@ test("the Default Home Zone, when set and in Roon, before the last zone; one gon
   const gone = rig({ prefs: { homeZone: "attic" } });
   gone.play("lounge", "Blue Train");
   await gone.h.take(DEV);
-  assert.equal((await gone.h.give(DEV)).body.name, "Lounge");
+  assert.equal((await gone.h.give(DEV)).body.pending, true);
+  assert.equal(gone.h.pending.pinned(DEV),true);
+  gone.zones.attic = {zone_id:"attic",display_name:"Attic",state:"stopped"};
+  await Promise.all([gone.tick(),gone.tick()]);
+  assert.equal(gone.zones.attic.state,"paused");
+  assert.equal(gone.zones.attic.now_playing.three_line.line1,"Blue Train");
+  assert.equal(gone.h.pending.pinned(DEV),false);
+  assert.equal(gone.asked.filter(a=>a[0]==="transfer" && a[1]==="phone").length,1);
 });
 
 test("the switches: Transfer Queue off takes nothing; Away from Home off moves nothing back and pauses the phone", async () => {
@@ -209,4 +217,100 @@ test("a route whose move throws answers 500 with the reason, not an unanswered r
     routes["/api/phone/take"]({ body: { device_id: DEV } }, res);
   });
   assert.deepEqual(got, { code: 500, body: { error: "Roon went away" } });
+});
+
+function pendingRig() {
+  let now=1, rows=[];
+  const options={now:()=>now, storage:{name:"PC",load:()=>rows,save:v=>{rows=JSON.parse(JSON.stringify(v));}}};
+  const r=rig(options);
+  r.play("phone","A");
+  const pc = () => ({zone_id:"pc",display_name:"PC",state:"stopped"});
+  return {...r,options,pc,advance:ms=>{now+=ms;}};
+}
+
+test("a sleeping phone stays available until its nominated PC appears hours later", async()=>{
+  const r=pendingRig();
+  assert.equal((await r.h.give(DEV)).body.pending,true);
+  assert.equal(r.zones.phone.state,"paused");
+  r.advance(6*3600000);
+  await r.tick();
+  assert.equal(r.h.pending.pinned(DEV),true);
+  r.zones.pc=r.pc();
+  await r.tick();
+  assert.deepEqual(r.asked,[["pause","phone"],["transfer","phone","pc"],["pause","pc"],["pause","pc"]]);
+  assert.equal(r.zones.pc.now_playing.three_line.line1,"A");
+  assert.equal(r.options.storage.load().length,0);
+});
+
+test("no transfer after leaving, expiry, disabled preference, changed music or target playback", async()=>{
+  for(const reason of ["leave","tailnet","expire","off","change","phone","pc","loading","retarget"]) {
+    const r=pendingRig();
+    await r.h.give(DEV);
+    if(reason==="leave") await r.h.take(DEV);
+    if(reason==="tailnet") {
+      r.zones.kitchen.state="paused";
+      r.zones.kitchen.now_playing=NP("different");
+      r.h.pending.away(DEV);
+      await r.h.take(DEV);
+    }
+    if(reason==="expire") r.advance(24*3600000);
+    if(reason==="off") r.h.setPrefs({in:false});
+    if(reason==="retarget") r.h.setPrefs({homeZone:"kitchen"});
+    if(reason==="change") r.zones.phone.now_playing=NP("B");
+    if(reason==="phone") r.zones.phone.state="playing";
+    r.zones.pc=r.pc();
+    if(reason==="pc") {
+      r.h.pending.changed({...r.zones.pc,state:"playing"});
+      r.zones.pc.state="paused";
+    }
+    if(reason==="loading") r.zones.pc.state="loading";
+    await r.tick();
+    assert.equal(r.h.pending.pinned(DEV),false,reason);
+    assert.deepEqual(r.asked,[["pause","phone"]],reason);
+  }
+});
+
+test("restart restores the pending intent only with the same phone queue",async()=>{
+  const r=pendingRig();
+  await r.h.give(DEV);
+  const restarted=rig(r.options);
+  restarted.zones.phone={...r.zones.phone};
+  restarted.zones.pc=r.pc();
+  await restarted.tick();
+  assert.equal(restarted.zones.pc.state,"paused");
+  assert.equal(restarted.zones.pc.now_playing.three_line.line1,"A");
+  assert.equal(r.options.storage.load().length,0);
+});
+
+test("transient Roon refusal backs off and never pauses a refused destination",async()=>{
+  const r=pendingRig();
+  const h=rig({...r.options,refuse:"ZoneNotFound"});
+  h.play("phone","B");
+  await h.h.give(DEV);
+  h.zones.pc=r.pc();
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(h.asked,[["pause","phone"],["transfer","phone","pc"]]);
+  r.advance(30001);
+  await h.tick();
+  assert.equal(h.asked.length,3);
+});
+
+test("leaving while the phone pause is in flight cancels the arrival",async()=>{
+  const r=pendingRig();
+  const arriving=r.h.give(DEV);
+  r.h.pending.away(DEV);
+  assert.equal((await arriving).body.none,true);
+  r.zones.pc=r.pc();
+  await r.tick();
+  assert.deepEqual(r.asked,[["pause","phone"]]);
+});
+
+test("only the latest phone arrival can send a queue to the same PC",async()=>{
+  const r=pendingRig();
+  await r.h.give(DEV);
+  await r.h.give(OTHER);
+  r.zones.pc=r.pc();
+  await r.tick();
+  assert.deepEqual(r.asked.filter(a=>a[0]==="transfer"),[["transfer","other","pc"]]);
 });
