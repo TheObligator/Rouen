@@ -431,3 +431,10 @@ test("libraryView — the Album type facet counts what the tags say, names each 
     assert.equal(def.order[0], "album");
   });
 });
+
+test("typing a prefix neither inserts one-hit views nor evicts the ordinary views", () => {
+  const f = build();
+  const before = f.libraryView({});
+  for (const prefix of ["a","al","alp","alph","alpha","b","br","bra"]) f.libraryView({ prefix });
+  assert.equal(f.libraryView({}), before);
+});

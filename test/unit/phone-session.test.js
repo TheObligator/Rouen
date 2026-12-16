@@ -192,3 +192,46 @@ test("pace: a segment that comes faster than it plays, and a closed session's se
   assert.equal(s.pace(), null);
   assert.deepEqual(done, [], "a session closed first says nothing of its segments' sound");
 });
+
+test("session bytes become readable only after write completion, including the final buffer", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phone-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let release;
+  const held = { ...fs, createWriteStream(file) {
+    const out = fs.createWriteStream(file);
+    const write = out._write.bind(out);
+    out._write = (...args) => { release = () => write(...args); };
+    return out;
+  }};
+  const s = createSession({ ffmpeg: "fake", spawn: fakeSpawn(), fs: held }, { n: 10, quality: "opus", file: path.join(dir, "held") });
+  const a = s.add(() => {}), res = sink();
+  s.pipeTo(res);
+  a.feed(Buffer.from("last")); a.end(); s.end();
+  await until(() => release);
+  const early = [s.bytes,s.finished,res.ended];
+  release();
+  await until(() => res.ended);
+  assert.deepEqual(early,[0,false,false]);
+  assert.equal(res.text(),"last");
+});
+
+test("a blocked phone waits for drain and is released if the session stops first", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phone-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = createSession({ ffmpeg: "fake", spawn: fakeSpawn() }, { n: 11, quality: "opus", file: path.join(dir, "stream") });
+  const a = s.add(() => {});
+  const res = sink();
+  let resume;
+  res.once = (event, callback) => { if (event === "drain") resume = callback; };
+  res.write = chunk => { res.chunks.push(chunk); return false; };
+  s.pipeTo(res);
+  a.feed(Buffer.from("first"));
+  await until(() => resume);
+  a.feed(Buffer.from("second"));
+  await until(() => s.bytes === 11);
+  assert.equal(res.text(), "first");
+  resume();
+  await until(() => res.text() === "firstsecond");
+  s.close();
+  await until(() => res.ended);
+});

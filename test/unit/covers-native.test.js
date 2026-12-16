@@ -221,3 +221,35 @@ test("the official key paired with one of the server's own (a zone's now playing
   assert.equal(c.officialKeyFor("bbbbbbbb"), null, "not paired");
   assert.equal(c.officialKeyFor("off1"), null, "an official key has no twin of its own");
 });
+
+test("concurrent twin cover misses share a master, keep sizes distinct and retry failures", async () => {
+  const { c, calls } = store({ covers: [["aaaaaaaa","off1"]], officialMissing: ["gone"] });
+  let handler;
+  c.mount({ get: (_, h) => { handler = h; } });
+  const ask = async (key, size) => {
+    const out = {};
+    await handler({ params: { image_key: key }, query: { size } }, {
+      set(k,v) { out[k] = v; }, send(b) { out.body = b; }, status(code) { out.status = code; return { end() {} }; }
+    });
+    return out;
+  };
+  const results = await Promise.all(Array.from({length:12}, (_, i) => i % 2 ? ask("aaaaaaaa",300) : ask("off1",500)));
+  assert.equal(calls.native.length, 1);
+  assert.ok(results.every(r => r.ETag && r.ETag === results[0].ETag && r.body.equals(results[0].body)));
+  await ask("off1", 120);
+  assert.equal(calls.native.length, 2);
+  await Promise.all([ask("gone",120), ask("gone",120)]);
+  assert.equal((await ask("gone",120)).status,404);
+  assert.equal(calls.official.length,2);
+});
+
+test("a small Shelf fan can still read a prewarmed master with the Core offline", async () => {
+  const { c, dir } = store({ core: false, native: false });
+  fs.writeFileSync(path.join(dir, Buffer.from("offline").toString("base64url") + ".jpg"), "master");
+  let handler, body;
+  c.mount({ get: (_, h) => { handler = h; } });
+  await handler({ params: { image_key: "offline" }, query: { size: 160 } }, {
+    set() {}, send(b) { body = b; }, status() { return { end() {} }; }
+  });
+  assert.equal(body?.toString(), "master");
+});

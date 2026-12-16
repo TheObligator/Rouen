@@ -353,3 +353,23 @@ test("P2: a backup carries each profile's Roon link; one from before keeps the l
   w.profiles.restoreAll({ profiles: [{ id: Number(sam), name: "Sam", roonProfile: null }], zones: [] });
   assert.equal(w.profiles.get(sam).roon_profile, null, "the review: a backup's \"no link\" couldn't take a link away");
 });
+
+test("profile snapshots reuse reads, isolate callers and never expose a rolled back link", { skip: !Database }, () => {
+  const { db, profiles } = world();
+  const prepare = db.prepare.bind(db);
+  let reads = 0;
+  db.prepare = sql => { if (sql.startsWith("SELECT")) reads++; return prepare(sql); };
+  const p = profiles.first();
+  p.name = "mutated";
+  profiles.list().pop();
+  assert.equal(profiles.get(p.id).name, "Alex");
+  assert.equal(reads, 2);
+  assert.throws(db.transaction(() => {
+    profiles.setRoon(p.id, "beef");
+    assert.equal(profiles.first().roon_profile, "beef");
+    throw new Error("rollback");
+  }), /rollback/);
+  assert.equal(profiles.first().roon_profile, null);
+  profiles.restoreAll({ profiles: [{ id: p.id, name: "Restored", first: true }] });
+  assert.equal(profiles.first().name, "Restored");
+});

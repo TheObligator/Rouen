@@ -161,3 +161,13 @@ test("the Range a download that stopped sends, and the ones this doesn't answer"
   assert.equal(byteRange(undefined, 1000), null);
   assert.equal(byteRange("bytes=0-1,5-9", 1000), null, "several ranges: the whole file");
 });
+
+test("a burst of Opus downloads keeps at most two encoders live and serves the queue", async () => {
+  const w = rig({ opus: "OggS" });
+  const requests = Array.from({length: 6}, () => w.get("/api/phone/album/file?" + Q + "&n=1&quality=opus"));
+  await new Promise(resolve => { setImmediate(resolve); });
+  const started = w.spawned.length;
+  const replies = await Promise.all(requests);
+  assert.equal(started, 2);
+  assert.ok(replies.every(r => r.body.toString() === "OggS"));
+});

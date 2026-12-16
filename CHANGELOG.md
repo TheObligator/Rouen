@@ -6,6 +6,13 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t1] — 2026-12-16
+
+- Keep existing release metadata when a music directory disappears during a scan. Batch file metadata writes.
+- Wait for written audio before streaming it to phones and share waveform work across listeners.
+- Share cover fetches, use smaller Shelf fan images and reuse profile lookups between requests.
+- Keep searches from evicting saved library views, compute shuffle ranks once and tally coverage alongside facet counts.
+
 ## 2.1.0 — Rouen server fork
 
 Merged upstream Rouen v2.1.0 (native Roon remote, instant cached track lists & Library wall, Android cover cache, Shelf Format/Quality/Channels Focus) into the fork. Random Album Radio continues to share repeat limits and discovery preferences between Rouen and Roon’s extension settings, transfers through the native-first transport, and preserves offline listening session recovery.

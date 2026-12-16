@@ -198,7 +198,7 @@
         html = none ? '<p class="tiles-msg">Your server sent no genres with its library to native mode. Rouen shows Roon’s own genres here, and none came.</p>'
           : !genres.length ? '<p class="tiles-msg">Genres appear once Rouen has read Roon’s genre list, which it does after each library sync. Artists and Random work now.</p>'
           : `<div class="g-sorts" role="group" aria-label="Sort the genres">${sorts}</div>` + at.map((i) => { const g = genres[i]; return `<button class="tile t-genre" type="button" data-cat="genre" data-id="${i}" aria-pressed="false">
-            <span class="fan" aria-hidden="true">${(fans[i] || []).map((k, n) => `<span class="m m${n}"><img src="${imageUrl(k, 500)}" alt="" loading="lazy" decoding="async"></span>`).join("")}</span>
+            <span class="fan" aria-hidden="true">${(fans[i] || []).map((k, n) => `<span class="m m${n}"><img src="${imageUrl(k, 160)}" alt="" loading="lazy" decoding="async"></span>`).join("")}</span>
             <span class="t-row"><span class="t-name">${esc(g.name)}</span><span class="t-count"></span></span><span class="tick">${TICK}</span></button>`; }).join("");
       } else if (tab === "artist") {
         html = LETTERS.map((l) => `<button class="tile t-letter" type="button" data-cat="artist" data-id="${l}" aria-pressed="false" aria-label="Artists under ${l === "#" ? "#: names starting with 0, or with no letter A to Z" : l}">
@@ -216,7 +216,7 @@
       } else if (tab === "label") {
         // As the genre tiles: a fan of three covers, the name and how many (v1.9.67).
         html = labels.length ? labels.map((l, i) => `<button class="tile t-genre t-label" type="button" data-cat="label" data-id="${i}" aria-pressed="false">
-            <span class="fan" aria-hidden="true">${(labelFans[i] || []).map((k, n) => `<span class="m m${n}"><img src="${imageUrl(k, 500)}" alt="" loading="lazy" decoding="async"></span>`).join("")}</span>
+            <span class="fan" aria-hidden="true">${(labelFans[i] || []).map((k, n) => `<span class="m m${n}"><img src="${imageUrl(k, 160)}" alt="" loading="lazy" decoding="async"></span>`).join("")}</span>
             <span class="t-row"><span class="t-name">${esc(l.name)}</span><span class="t-count"></span></span><span class="tick">${TICK}</span></button>`).join("")
           : '<p class="tiles-msg">Labels appear once the label scan has read them: switch Labels on in Settings → Setup.</p>';
       } else if (tab === "format") {
@@ -236,7 +236,7 @@
         html = !facts || !facts.native ? '<p class="tiles-msg">Favourites are your hearts in Roon itself, read by native mode, which isn\'t in use now: Settings → Native mode says why.</p>'
           // A fan of their covers, as a genre's tile (v1.9.70-t7, the owner).
           : `<button class="tile t-genre t-fav" type="button" data-cat="fav" data-id="fav" aria-pressed="false">
-            <span class="fan" aria-hidden="true">${favFan.map((k, n) => `<span class="m m${n}"><img src="${imageUrl(k, 500)}" alt="" loading="lazy" decoding="async"></span>`).join("")}</span>
+            <span class="fan" aria-hidden="true">${favFan.map((k, n) => `<span class="m m${n}"><img src="${imageUrl(k, 160)}" alt="" loading="lazy" decoding="async"></span>`).join("")}</span>
             <span class="t-row"><span class="t-name">Favourites</span><span class="t-count"></span></span><span class="tick">${TICK}</span></button>`;
       } else if (tab === "type") {
         html = kindsHere().map((id) => `<button class="tile t-decade t-type${id === "none" ? " undated" : ""}" type="button" data-cat="type" data-id="${esc(id)}" aria-pressed="false">

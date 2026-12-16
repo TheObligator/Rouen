@@ -64,7 +64,7 @@ function build(opts) {
   return loadIndexFunctions(
     ["libraryView", "artistSortName", "libraryPrefix", "libraryPrefixMax", "albumMatchesPrefix", "normalize", "libFacetDefs", "facetMatch", "albumGenresOf", "albumGenresBest", "albumFileFactsOf",
      "albumYearOf", "albumYearKey", "albumDateOf", "albumAddedOf", "seededRank",
-     "libAddedWindows", "countWithAny", "smartPlaylistAlbums", "smartOrderDefault",
+     "libAddedWindows", "smartPlaylistAlbums", "smartOrderDefault",
      "smartOrders", "albumFileFacts",
      "albumKeys", "albumTitleVariants", "canonText", "canonArtist", "normalize", "albumKey",
      "setAlbumFileFacts", "formatSourceRank", "qobuzQualityOf", "tidalQualityOf",
@@ -287,19 +287,19 @@ test("Added in the last uses nesting windows", async (t) => {
 
 test("coverage is counted per album, not per value", async (t) => {
   const F = build();
+  const coverage = f => require("../../lib/routes/library-facets").facetValuesOf(f.libFacetDefs(), ALBUMS,
+    { chipMax: 50, addedOrder: [], addedOf: f.albumAddedOf }).coverage;
   await t.test("an album with two genres counts once", () => {
     // The Wall is Pop/Rock AND Prog. Summing the per-value counts would report
-    // four genred albums out of a library of four with one ungenred — a number
-    // that is not merely imprecise, it is impossible.
-    const defs = F.libFacetDefs();
-    assert.equal(F.countWithAny(defs, "genre"), 3);
+    // four genred albums out of a library of four with one ungenred.
+    assert.equal(coverage(F).genre, 3);
     const summed = [...countValues(F, "genre").values()].reduce((a, b) => a + b, 0);
     assert.equal(summed, 4, "the per-value counts do double-count, as expected");
   });
 
   await t.test("a facet nothing has reports zero rather than throwing", () => {
     const bare = build({ genres: {}, files: {}, years: {} });
-    assert.equal(bare.countWithAny(bare.libFacetDefs(), "genre"), 0);
+    assert.equal(coverage(bare).genre, 0);
     assert.equal(bare.libraryView({}).length, ALBUMS.length,
       "an empty facet must not empty the library");
   });

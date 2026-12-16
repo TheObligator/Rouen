@@ -150,7 +150,7 @@ test("the walk job runs once at a time, and a failure is logged and frees it", a
   let release;
   const gate = new Promise(r => { release = r; });
   let imports = 0;
-  const d = deps({ albumIndex: { albums: [], count: 1, building: null },
+  const d = deps({ MUSIC_DIR: musicTree({}).root, albumIndex: { albums: [], count: 1, building: null },
     importMetadata: async () => { imports++; await gate; return { parseFile: async () => ({}) }; } });
   const scan = createFileScan(d);
   const { err } = await quietly(async () => {
@@ -359,4 +359,23 @@ test("a file label marked as the files' own rebuilds the labels index; the wait 
   await quietly(() => d.again());
   assert.deepEqual(lookups(d.calls), ["itunes:Tunes", "tadb:Tunes", "mb:Tunes", "discogs:Tunes"], "the wait over, the scan goes on");
   assert.equal(d.labelsIndex.waitingForRoon, false);
+});
+
+test("a vanished mount or interrupted walk never clears release facts", async () => {
+  const files = {};
+  for (let i = 0; i < 50; i++) files[i + "/a.flac"] = meta({ album: "Album " + i, artist: "A" });
+  const tree = musicTree(files);
+  for (const root of [tree.root, path.join(tree.root, "vanished"), musicTree({}).root]) {
+    const d = treeDeps(tree, { MUSIC_DIR: root });
+    await quietly(() => buildFileLabelMap(d, () => { throw new Error("interrupted"); }));
+    assert.ok(!d.calls.some(c => ["replaceSource", "publishFileYears", "setAlbumSeen"].includes(c[0])));
+  }
+});
+
+test("file facts, dates and releases are committed together after reading", async () => {
+  const tree = musicTree({ "A/1.flac": meta({ album: "A", artist: "B" }, { container: "flac" }) });
+  const d = treeDeps(tree, { transaction: fn => { d.calls.push(["begin"]); fn(); d.calls.push(["end"]); } });
+  await quietly(() => buildFileLabelMap(d));
+  assert.deepEqual(d.calls.map(c => c[0]).filter(k => ["begin","setAlbumFileFacts","setAlbumSeen","replaceSource","end"].includes(k)),
+    ["begin","setAlbumFileFacts","setAlbumSeen","replaceSource","end"]);
 });

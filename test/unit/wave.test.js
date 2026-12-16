@@ -401,3 +401,25 @@ test("the wiring: the routes keep index.js's order, and index.js hands each gett
   assert.ok(src.indexOf("waveforms.wfCheckAnalysis();") > at && src.indexOf("waveforms.announceFfmpeg();") > at);
   assert.match(src, /\nasync function wfPrefetchNext\(zone\) \{ return waveforms\.wfPrefetchNext\(zone\); \}/);
 });
+
+test("a decode belongs to every listener and at most two tracks run at once", async () => {
+  const store = createWaveformStore(world().d);
+  const gate = deferred();
+  let signal, calls = 0;
+  const decode = shared => { signal = shared; calls++; return gate.p; };
+  const a = { aborted: false }, b = { aborted: false };
+  const one = store.decode("one", a, decode);
+  const two = store.decode("one", b, decode);
+  assert.equal(calls, 1);
+  a.aborted = true;
+  assert.equal(signal.aborted, false);
+  const other = store.decode("two", b, () => gate.p);
+  const third = { aborted: false };
+  assert.equal(await store.decode("three", third, async () => 3), null);
+  assert.equal(third.busy, true);
+  b.aborted = true;
+  assert.equal(signal.aborted, true);
+  gate.resolve(1);
+  assert.deepEqual(await Promise.all([one,two,other]), [1,1,1]);
+  assert.equal(await store.decode("three", { aborted: false }, async () => 3), 3);
+});

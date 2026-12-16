@@ -5019,6 +5019,7 @@ const labelScan = createLabelScan({
   DEBUG, MUSIC_DIR, musicDirMounted, importMetadata: () => import("music-metadata"),
   labelFolderDepth: () => labelFolderDepth, albumKeys, albumKey, normalize, isLikelyNotALabel, fileTagDate,
   noteHarvestedDate, addHarvestedYear, setAlbumFileFacts, setAlbumSeen, bumpLibraryMeta, albumFileCache, releaseFacts,
+  transaction: (fn) => { if (labelsDb) labelsDb.transaction(fn)(); else fn(); },
   publishFileYears: (fileYears, fileDirect) => { fileAlbumYears = fileYears; fileDirectYears = fileDirect; },
   albumIndex, labelsIndex, setLocalAlbumKeys, harvestAlbumYears, kickReleaseDayFill,
   labelsEnabled: () => labelsEnabled, discogsToken: () => discogsToken, labelDiskCache, labelFileKeys, labelHeld: labelRule.held,
@@ -6903,13 +6904,6 @@ function albumAddedOf(al) {
   }
   return best;
 }
-// How many albums we can actually date. Reported to the user rather than left
-// to be inferred from a list that looks half-sorted.
-function albumsWithAddedDate() {
-  let n = 0;
-  for (const al of albumIndex.albums) if (albumAddedOf(al) !== null) n++;
-  return n;
-}
 // Deterministic shuffle: paging must not reshuffle between requests, so the
 // order is a pure function of (album, seed) rather than Math.random().
 function seededRank(str, seed) {
@@ -7063,11 +7057,14 @@ function libraryView(q) {
                       a.sortTitle.localeCompare(b.sortTitle),
     lastplayed: (a, b) => (stats.last.get(playKey(a)) || 0) - (stats.last.get(playKey(b)) || 0) ||
                       a.sortTitle.localeCompare(b.sortTitle),
-    random: (a, b) => seededRank(a.nTitle + a.nArtist, seed) - seededRank(b.nTitle + b.nArtist, seed)
   }[sort];
 
   let out;
-  if (sort === "year" || sort === "added") {
+  if (sort === "random") {
+    out = list.map(al => ({ al, rank: seededRank(al.nTitle + al.nArtist, seed) }))
+      .sort((a, b) => a.rank - b.rank).map(row => row.al);
+    if (desc) out.reverse();
+  } else if (sort === "year" || sort === "added") {
     // Albums we have no date for are UNKNOWN, not date zero: they're held out
     // of the ordering entirely and appended, so reversing to newest-first can't
     // float them to the top. "Recently added" needs this even more than "year"
@@ -7133,6 +7130,7 @@ function libraryView(q) {
     if (desc) out.reverse();
   }
 
+  if (prefix) return out;
   if (libraryViewCache.size >= LIBRARY_VIEW_CACHE_MAX) {
     libraryViewCache.delete(libraryViewCache.keys().next().value);
   }
@@ -7150,20 +7148,9 @@ function libFacetChipMax() { return 40; }
 // through libFacetDefs(), the SAME table the filter selects through; and what Roon's Focus read found.
 mountLibraryFacets(app, { ready: () => connection.connected() || isIndexBuilt(), ensureIndex: () => ensureAlbumIndex(), albums: () => albumIndex.albums,
   defs: () => libFacetDefs(), chipMax: () => libFacetChipMax(), addedOrder: () => libAddedWindows().map(w => w.value),
-  countWithAny: (defs, id) => countWithAny(defs, id), withAdded: () => albumsWithAddedDate(),
+  addedOf: albumAddedOf,
   sourcesDerived: () => !roonDirect.active() && unclaimedIsLocal(), sourcesWhy: () => (roonServices ? "roon" : "extension"),
   played: () => libPlayedIds(), hasPlays: () => !!(labelsDb && listening.anyPlayed(profiles.viewer())), formatSets: () => roonDirect.formatSets });
-
-// How many albums have at least one value for a facet. Recomputed from the
-// per-value counts would be wrong — an album with two genres is counted twice
-// there — so this re-walks the index for the facets whose coverage is quoted.
-function countWithAny(defs, id) {
-  const def = defs.find(d => d.id === id);
-  if (!def) return 0;
-  let n = 0;
-  for (const al of albumIndex.albums) if (def.values(al).length) n++;
-  return n;
-}
 
 // The Library wall's pages: lib/routes/library-albums.js (moved out in 2.0.10-t31).
 mountLibraryAlbums(app, { connected: () => connection.connected(), built: isIndexBuilt, ensureIndex: ensureAlbumIndex, view: libraryView,
