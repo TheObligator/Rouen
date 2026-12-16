@@ -33,7 +33,7 @@ function setup(overrides = {}) {
   }
   return {r,zones,calls,leave,deps};
 }
-const settled = () => new Promise(resolve=>setImmediate(resolve));
+const settled = () => new Promise(resolve => { setImmediate(resolve); });
 
 test("connection, browsing and a generic play do not restore or change radio", async()=>{
   const {r,zones,calls,leave} = setup();

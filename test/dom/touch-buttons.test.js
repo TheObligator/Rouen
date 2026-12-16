@@ -74,7 +74,7 @@ const DRIVER = `
 const IDS = ["np-prev", "np-next", "np-shuffle", "np-loop", "np-playpause", "np-device", "np-volbtn", "mt-playpause", "mt-zone"];
 
 test("a touch screen: no button keeps a look after a tap, and no tap highlight is drawn", () => {
-  const r = harness.renderPage({ stub: STUB, driver: DRIVER, name: "touch-buttons", windowSize: "412x915", budgetMs: 30000 });
+  const r = harness.renderPage({ stub: STUB, driver: DRIVER, name: "touch-buttons", chromeArgs: harness.TOUCH, windowSize: "412x915", budgetMs: 30000 });
   harness.assertNoPageError(assert, r);
   assert.deepEqual(r.tapped, Object.fromEntries(IDS.map((id) => [id, "same"])), "a tapped button looks as it did");
   assert.deepEqual(r.highlight, ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"], "Android's own tap highlight is transparent");

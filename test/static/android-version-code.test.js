@@ -1,6 +1,6 @@
 "use strict";
 // v2.0.0-beta1 (the owner, 2026-11-03: "Time to bump to Rouen v2.0.0-beta1"; betas only when the owner says, test
-// builds X.Y.Z-tN between them): the APK's versionCode, worked out in .github/workflows/android.yml from package.json's
+// builds X.Y.Z-tN between them): the APK's versionCode, worked out in .github/upstream-workflows/android.yml from package.json's
 // version, follows the updaters' order (lib/updater.js cmpVer, AppUpdate.compare): the series before < X.Y.Z-betaN <
 // X.Y.Z-tN < X.Y.Z. Android refuses an APK whose versionCode is lower than the one installed, so a code out of that
 // order is an update that cannot be installed. The workflow's own script is run here, as the workflow runs it.
@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-const wf = fs.readFileSync(path.join(__dirname, "../../.github/workflows/android.yml"), "utf8");
+const wf = fs.readFileSync(path.join(__dirname, "../../.github/upstream-workflows/android.yml"), "utf8");
 const script = /code=\$\(node -e '([\s\S]*?)' "\$version"\)/.exec(wf);
 /** @param {string} v @returns {number | null} */
 function code(v) {

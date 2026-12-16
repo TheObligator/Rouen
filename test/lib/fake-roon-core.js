@@ -24,7 +24,6 @@
 //    released, every query disposed — so a test can hold the client to
 //    "every page released once, every query disposed once, nothing else".
 // ---------------------------------------------------------------------------
-
 const net = require("node:net");
 const { BinaryReader, BinaryWriter } = require("../../lib/roon-direct/wire");
 const { FrameParser, encodeRequest, encodeResponse } = require("../../lib/roon-direct/frame");
@@ -36,7 +35,6 @@ const { handleEditInfo, handleTrackEditInfo, EDIT_TYPES } = require("./fake-roon
 const { handleAdd } = require("./fake-roon-add");
 const { createFacts, typesFor, nullDate } = require("./fake-roon-facts");
 const { handlePlaylists, handlePlaylistItems, pushItemsPage, pushPlaylists, PLAYLIST_TYPES, LIBRARY_MEMBER, SERVICE_OID } = require("./fake-roon-playlists");
-
 const ROOT = "bcd36e8478a3e111b2725b4a6188709b";
 const T = { Profile: 1, Library: 2, Location: 3, Query: 4, TrackLite: 5, AlbumLite: 6, AlbumQuery: 7, Row: 8, Image: 9, Broker: 10, TrackRow: 11, Format: 14, Genre: 15, GenreList: 16 };
 // MediaSource (the catalogue's enum): an album's ContentSource.
@@ -423,12 +421,14 @@ function startFakeCore(o) {
             const page_ = short ? rows.slice(0, -1) : rows;
             const albums = () => { if (!sock.destroyed && !f0.rowsOnly) page_.forEach((i) => pushAlbum(i)); };
             if (!f0.lateAlbumFieldsMs) albums();
+            if (f0.extraRow) sock.cork(); // Flush the inconsistent page together, before the reader can accept Count rows.
             if (!f0.noRows) for (const i of page_) obj(nextRow++, T.Row, [[1, (w) => w.long(albumOid(i))]]);
             if (f0.lateAlbumFieldsMs) setTimeout(albums, f0.lateAlbumFieldsMs);
             if (f0.extraRow && (page + 1) * 100 >= q.albums.length) {
               obj(albumOid(99999), T.AlbumLite, [[1, (w) => w.string("Added meanwhile")], [2, (w) => w.string("Someone")]]);
               obj(nextRow++, T.Row, [[1, (w) => w.long(albumOid(99999))]]);
             }
+            if (f0.extraRow) sock.uncork();
             return;
           }
           for (const t of q ? q.tracks.slice(page * 100, page * 100 + 100) : []) {

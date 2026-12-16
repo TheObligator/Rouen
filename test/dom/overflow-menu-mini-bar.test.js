@@ -176,7 +176,7 @@ test("album view at 390x844, row near the top: the ⋯ menu still opens down", a
 // down as it would with no bar at all.
 test("album view at 390x844, the bar off to the left: the ⋯ menu opens down", async (t) => {
   if (!harness.available) { t.skip("no chromium binary available"); return; }
-  const r = harness.renderPage({ name: "overflow-mini-390-left", windowSize: "390x844", stub: STUB,
+  const r = harness.renderPage({ name: "overflow-mini-390-left", chromeArgs: harness.TOUCH, windowSize: "390x844", stub: STUB,
     driver: DRIVER_FOR("lowish", { right: "auto", width: "110px" }) });
   harness.assertNoPageError(assert, r);
   assert.equal(r.bar_shown, true, "the mini transport is not on screen — the fixture tests nothing");

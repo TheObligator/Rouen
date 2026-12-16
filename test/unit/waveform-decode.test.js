@@ -173,10 +173,12 @@ test("the piped form reads stdin and does not pass -nostdin", () => {
 test("THE one: no filename reaches ffmpeg when a stream is given", async () => {
   let sawArgs = null, sawStdio = null;
   const child = fakeChild();
-  await d.decodeWaveform("/should/not/be/used.flac", {
+  const decoded = d.decodeWaveform("/should/not/be/used.flac", {
     input: Readable.from([Buffer.alloc(4)]),
     spawn: (bin, a, o) => { sawArgs = a; sawStdio = o.stdio; return child; },
-  }).then(() => {});
+  });
+  child.emit("close", 0);
+  await decoded;
   assert.ok(!sawArgs.includes("/should/not/be/used.flac"),
     "the file path was passed anyway — a streaming decode must not touch disk");
   assert.equal(sawStdio[0], "pipe", "stdin was not opened, so nothing could be piped in");

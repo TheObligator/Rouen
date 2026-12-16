@@ -114,7 +114,7 @@ function stubUpdater(st) {
 
 test("Roon's Settings page keeps its install switch on the image (v1.8.71)", async (t) => {
   const layoutFor = (st) => loadIndexFunctions(["makeSettingsLayout"], {
-    updater: stubUpdater(st), zones: {}, radioZones: new Set(), DISPLAY_BUILD: "1.8.71", updateLayout,
+    updater: stubUpdater(st), radioMix: require("../../lib/radio-tuning").createTuning(() => ({})), zones: {}, radioZones: new Set(), DISPLAY_BUILD: "1.8.71", updateLayout,
   }).makeSettingsLayout();
   const text = (l) => l.layout.map(x => x.title).join("\n");
 

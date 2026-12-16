@@ -350,6 +350,33 @@ const scrobbleState = new Map();
 // relationship to any more.
 const zoneHistory = new Map();
 
+// Shared state used by the subscription callbacks and later service initializers.
+const albumIndex = {
+  albums:   [],     // [{ offset, title, subtitle, image_key, nTitle, nArtist, tTitle[], tArtist[], jTitle, jArtist, artistNames[] }]
+  count:    0,
+  // When the snapshot last CHANGED. The library watch re-reads the list often
+  // and publishes only what differs (v1.8.68), so this is not "last walked" —
+  // every live revision and per-snapshot cache keys on it, and a walk that
+  // found nothing new must not make every screen re-read itself.
+  builtAt:  0,
+  progress: 0,      // 0..1 while building
+  building: null    // Promise while a build is in flight
+};
+let _statusPair = "Starting\u2026";
+let _statusSync = "";   // "  \u2022  Roon library updating\u2026" while a sync is deferring background work
+let _statusPairErr = false;
+const radioZones = new Set();
+const radioBusy = {};
+const zonePrevState = {};
+const zoneLogPrev = {};
+let labelsDb = null;
+// Identities held by more than one library album (duplicate rips, a local copy
+// alongside a streaming copy Roon didn't group). Any badge on those would be a
+// coin flip, so they're suppressed. Rebuilt with the snapshot.
+let ambiguousAlbumKeys = new Set();
+const albumYearSource = new Map();   // album key → source name, mirrors album_years.src
+let _watchTimer = null;
+
 // Roon pairing state must survive container rebuilds. node-roon-api's default
 // persistence writes ./config.json relative to CWD (= /app, wiped by every
 // docker update), so each update registered as a brand-new extension: Roon
@@ -523,14 +550,13 @@ const roon = new RoonApi({
 });
 
 // ---- Roon status line (pairing state + any update notice) ----
-let _statusPair = "Starting\u2026";
-let _statusSync = "";   // "  \u2022  Roon library updating\u2026" while a sync is deferring background work
-let _statusPairErr = false;
 function pushStatus() {
   const extra = updateNotice(updater.getStatus());   // lib/update-status.js
   try { svc_status.set_status(_statusPair + _statusSync + extra, _statusPairErr); } catch (e) {} // svc_status may be null before Roon pairs
 }
 
+const tuning = require("./lib/radio-tuning");
+const radioMix = tuning.createTuning(loadPersistedSettings, savePersistedSettings);
 // ---- Roon Settings: show version + offer to install an update ----
 function makeSettingsLayout() {
   const st = updater.getStatus();
@@ -539,24 +565,7 @@ function makeSettingsLayout() {
 
   // --- Random Album Radio per zone ---
   layout.push({ type: "label", title: "\u2500\u2500\u2500 Random Album Radio \u2500\u2500\u2500" });
-  const knownZones = Object.values(zones || {}).sort((a, b) =>
-    (a.display_name || "").localeCompare(b.display_name || ""));
-  if (knownZones.length === 0) {
-    layout.push({ type: "label", title: "No zones visible yet \u2014 open the Roon app first." });
-  } else {
-    for (const z of knownZones) {
-      const settingKey = "radio_" + z.zone_id;
-      values[settingKey] = radioZones.has(z.zone_id) ? "yes" : "no";
-      layout.push({
-        type: "dropdown", title: z.display_name,
-        setting: settingKey,
-        values: [
-          { title: "Off", value: "no" },
-          { title: "On \u2014 random album radio", value: "yes" }
-        ]
-      });
-    }
-  }
+  radioMix.addLayout(layout, values, zones, radioZones);
 
   // --- Updates --- (lib/update-status.js)
   layout.push(...updateLayout(st, DISPLAY_BUILD));
@@ -571,24 +580,15 @@ const svc_settings = new RoonApiSettings(roon, {
     const vals = settings.values || {};
     const l = makeSettingsLayout();
 
-    // Apply radio zone toggles immediately (even on dry run for live preview).
+    if (!radioMix.applyRoon(vals, l, isdryrun)) return req.send_complete("NotValid", { settings: l });
     for (const [k, v] of Object.entries(vals)) {
       if (!k.startsWith("radio_")) continue;
+      l.values[k] = v;
+      if (isdryrun) continue;
       const zoneId = k.slice(6);
-      if (v === "yes") {
-        radioZones.add(zoneId);
-        // The same rule the web UI's switch obeys: only one radio can be on
-        // for a zone. Enforced here too, or turning ours on from Roon's own
-        // settings panel leaves both running — and the app's two switches then
-        // faithfully show the state this rule exists to prevent.
-        // Not on a dry run: that is a live preview of a layout, not a commit,
-        // and must not write to the Core.
-        if (!isdryrun) standDownRoonRadio(zoneId, () => {});
-      } else {
-        radioZones.delete(zoneId);
-      }
+      const enabled = v === "yes";
+      if (radioZones.has(zoneId) !== enabled) setAlbumRadio(zoneId, enabled, refreshSettings);
     }
-    if (!isdryrun) persistRadio();
 
     l.values.do_update = vals.do_update || "no";
     l.values.do_check  = vals.do_check  || "no";
@@ -982,32 +982,20 @@ function playedAlbumKeysSince(cutoffMs, who) {   // who: a profile's (profiles.v
 // months), so the oldest surviving row is a sound answer for every window it is compared against.
 function firstPlayTs() { return listening.firstPlay(profiles.viewer()); }
 
-// The random album radio's pick (v1.9.3 — lib/radio-memory.js). Never an
-// album the RADIO played in the last six months, the user's rule; among the
-// rest, one the user has not played in the last 30 days where there is one
-// (the older preference, unchanged). From the whole snapshot, so the rule is
-// exact rather than sampled; while the snapshot is still empty (the first
-// moments after pairing) it falls back to a live random pick.
-// ---------------------------------------------------------------------------
-// Made on first use, not here: this line runs at module load, ABOVE the
-// data directory's declaration (LABELS_DB_DIR), and reading a const before its
-// line is a startup crash (CLAUDE.md pre-flight step 3).
+// Open lazily after LABELS_DB_DIR is initialised. Keep enough history for the longest selectable gap.
 let _radioMemory = null;
 function radioMemory() {
   if (_radioMemory) return _radioMemory;
   const file = path.join(LABELS_DB_DIR, "radio-played.json");
   _radioMemory = require("./lib/radio-memory").createRadioMemory({
+    windowMs: 365 * tuning.DAY,
     load: () => {
       try {
         const j = JSON.parse(fs.readFileSync(file, "utf8"));
-        return j && j.v === 1 ? j.played : null;
-      } catch (e) {
-        // No file yet (nothing played by the radio), or unreadable: either way
-        // it starts with nothing excluded, which is what it would have done.
-        return null;
-      }
+        return j && j.v === 1 ? (Array.isArray(j.recent) ? j : j.played) : null;
+      } catch { return null; } // A missing or unreadable history starts empty.
     },
-    save: (played) => writeJsonAtomic(file, { v: 1, played }, "[radio]"),
+    save: (played, recent) => writeJsonAtomic(file, { v: 1, played, recent }, "[radio]"),
   });
   return _radioMemory;
 }
@@ -1019,14 +1007,6 @@ function radioAlbumKey(al) {
   const title = al && al.title, artist = al && al.subtitle;
   return albumKey(title, artist) ||
     "raw|" + String(title || "").trim().toLowerCase() + "|" + String(artist || "").trim().toLowerCase();
-}
-
-async function pickSmartAlbum() {
-  if (!albumIndex.albums.length) return (await pickRandomAlbums(1)).albums[0] || null;
-  const recent = labelsDb ? playedAlbumKeysSince(Date.now() - 30 * 24 * 60 * 60 * 1000) : new Set();
-  const al = radioMemory().pick(albumIndex.albums, radioAlbumKey, (a) => recent.has(listenKey(a)));
-  return al ? { offset: al.offset, title: al.title || "", subtitle: al.subtitle || "",
-                image_key: al.image_key || null } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2019,7 +1999,6 @@ function scheduleLibraryMetaBump() {
   if (_metaBumpTimer.unref) _metaBumpTimer.unref();
 }
 
-let labelsDb = null;
 /** Moves with each label merge or override edited (v1.9.67): the Shelf's kept answer follows it (shelfLabelsStamp). */
 let labelEditsVersion = 0;
 // An album's catalogue number and kind of release (v1.9.67, lib/release-facts.js): written under the badge's keys
@@ -2627,7 +2606,6 @@ function yearSourceRank(src) {
     default:        return 0;   // written before provenance was recorded
   }
 }
-const albumYearSource = new Map();   // album key → source name, mirrors album_years.src
 
 // Whether `finer` states the same release as `coarser`, more precisely:
 // "1973-03-01" refines "1973-03" and "1973"; "1973-05-01" refines neither of
@@ -4186,10 +4164,6 @@ function harvestAlbumYears(reason) {
   return added;
 }
 
-// Identities held by more than one library album (duplicate rips, a local copy
-// alongside a streaming copy Roon didn't group). Any badge on those would be a
-// coin flip, so they're suppressed. Rebuilt with the snapshot.
-let ambiguousAlbumKeys = new Set();
 // "First seen" dates for albums that appeared between two rebuilds.
 //
 // The hard part is the FIRST run: an established library would otherwise be
@@ -5047,17 +5021,6 @@ const SEARCH_PAGE      = 500;              // albums per Roon load() page
 // never blocks a play.
 const IMPORT_SETTLE_MS = 5000;                  // album count must hold steady this long to count as "not importing"
 
-const albumIndex = {
-  albums:   [],     // [{ offset, title, subtitle, image_key, nTitle, nArtist, tTitle[], tArtist[], jTitle, jArtist, artistNames[] }]
-  count:    0,
-  // When the snapshot last CHANGED. The library watch re-reads the list often
-  // and publishes only what differs (v1.8.68), so this is not "last walked" —
-  // every live revision and per-snapshot cache keys on it, and a walk that
-  // found nothing new must not make every screen re-read itself.
-  builtAt:  0,
-  progress: 0,      // 0..1 while building
-  building: null    // Promise while a build is in flight
-};
 
 // The albums whose tags gave no catalogue number and that Discogs has not been asked about
 // (v1.9.67-t2, the label scan's pass 4). Declared here, after albumIndex, as the lint rule asks.
@@ -6017,7 +5980,6 @@ function startIndexMaintenance() {
   if (!_watchTimer) armLibraryWatch(libraryWatchCadence());
 }
 
-let _watchTimer = null;
 let _watchDueAt = 0;          // when the pending look fires
 let _watchStepping = false;   // a step is running — there is only ever one
 let _watchAgainMs = -1;       // a look asked for while it ran: how soon after it
@@ -11225,8 +11187,8 @@ async function wfResolveFile(albumKey, trackTitle) {
  */
 function peekQueueRaw(zoneId, count) {
   return new Promise((resolve) => {
-    if (!core || !zoneId) return resolve([]);
-    let done = false, sub = null;
+    if (!core || !zoneId) { resolve([]); return; }
+    let done = false, sub = null, timer;
     const finish = (v) => {
       if (done) return;
       done = true;
@@ -11234,7 +11196,7 @@ function peekQueueRaw(zoneId, count) {
       if (sub) { try { sub.unsubscribe(() => {}); } catch (e) { /* already gone */ } }
       resolve(v);
     };
-    const timer = setTimeout(() => finish([]), 5000);
+    timer = setTimeout(() => finish([]), 5000);
     if (timer.unref) timer.unref();
     try {
       sub = core.services.RoonApiTransport.subscribe_queue(zoneId, count, (response, msg) => {
@@ -11502,7 +11464,7 @@ mountUpdateRoutes(app, { updater, isDocker: () => process.env.DOCKER === "1", ch
 // if it ever stops with an empty queue (or you enable radio while idle) we
 // start a fresh random album. Enabled per zone and persisted across restarts.
 // ---------------------------------------------------------------------------
-const radioZones = new Set();
+radioMix.routes(app, refreshSettings);
 const radioTransfer = require("./lib/radio-transfer").createRadioTransfer({
   enabled: radioZones,
   move: (from, to, done) => core
@@ -11551,10 +11513,6 @@ function persistRadio() {
 //                  zonePrevState: the transition is a single event, and the
 //                  action it authorises may not be able to run until several
 //                  events later.
-const radioBusy = {};
-// Per-zone previous state — used to detect genuine playing→stopped
-// transitions, which is what sets playAuthorized above.
-const zonePrevState = {};
 
 function radioState(zoneId) {
   return radioBusy[zoneId] || (radioBusy[zoneId] = {
@@ -11660,7 +11618,6 @@ function standDownRoonRadio(zoneId, cb) {
 // system, which is why it can afford to be unconditional. `radio` and
 // `auto_radio` are included because the first question about any unexpected
 // stop is which of the two radios, if either, was in play.
-const zoneLogPrev = {};
 function logZoneTransition(z) {
   if (!z || !z.zone_id) return;
   const prev = zoneLogPrev[z.zone_id];
@@ -11703,6 +11660,20 @@ function radioTopUpBlocked(zoneId) {
   return !!(st.appendedAt && (Date.now() - st.appendedAt) < radioAppendHoldMs());
 }
 
+async function pickSmartAlbum(zoneId) {
+  const tune = radioMix.read();
+  const np = zones[zoneId]?.now_playing;
+  const lines = np?.three_line || np;
+  const seed = (tune.fans || tune.genre) && lines?.line3
+    ? findSharedAlbum(lines.line3, lines.line2 || "") || { subtitle: lines.line2 } : null;
+  const recent = labelsDb && tune.heardDays ? playedAlbumKeysSince(Date.now() - tune.heardDays * tuning.DAY) : new Set();
+  const pool = albumIndex.albums.length ? albumIndex.albums : (await pickRandomAlbums(1)).albums;
+  return tuning.choose(pool, seed || (lines?.line2 && { subtitle: lines.line2 }), tune, {
+    memory: radioMemory(), key: radioAlbumKey, genres: albumGenresBest, heard: a => recent.has(listenKey(a)),
+    similar: async name => { const id = await fetchArtistMbid(name); return id ? smartSimilarRows([id]) : []; },
+  });
+}
+
 async function radioTopUp(zoneId, mode) {
   const st = radioState(zoneId);
   if (radioTopUpBlocked(zoneId)) return; // already working, or just worked
@@ -11710,7 +11681,7 @@ async function radioTopUp(zoneId, mode) {
   st.inFlight = true;
   st.strandedAt = 0; st.resumed = false; st.resumeTries = 0;   // a fresh episode
   try {
-    const pick = await pickSmartAlbum();
+    const pick = await pickSmartAlbum(zoneId);
     if (!stillActive()) return;
     if (!pick) {
       // No pick means no index yet, or an empty library. A stopped zone emits
@@ -11727,8 +11698,7 @@ async function radioTopUp(zoneId, mode) {
     console.log("[radio] " + mode + " -> " + zoneId + " : " + JSON.stringify(pick.title || ""));
     await openAlbumByOffset(pick.offset, zoneId, mode === "play" ? "play_now" : "queue", null,
                             { title: pick.title || "", subtitle: pick.subtitle || "" }, stillActive);
-    // Not again from the radio for six months (v1.9.3). Noted once it is
-    // with Roon, so an add that failed does not use the album up.
+    // Only remember successful adds.
     radioMemory().note(radioAlbumKey(pick));
     console.log("[radio] " + mode + " done -> " + zoneId);
     st.appendedAt = Date.now();
@@ -11905,52 +11875,16 @@ app.post("/api/radio", (req, res) => {
   const enabled = !!(req.body && req.body.enabled);
   if (!zoneId) return res.status(400).json({ error: "zone required" });
 
-  // Answering only once the Core has settled, and reporting BOTH radios as they
-  // actually stand, because the client paints both switches from this response.
-  // Reporting the stand-down we ASKED for would light a switch over a radio
-  // that is still running whenever the Core refuses.
-  const finish = () => {
-    persistRadio();
-    const radios = radioReport(zoneId);
-    // `enabled` reports what the zone ENDED UP with, not what was asked for —
-    // the two differ when the Core would not release Roon Radio below.
-    res.json({ ok: true, enabled: radios.own, radios });
-    // React immediately: start if idle, or top up if already on the last track.
-    // allowPlay=true because the user explicitly just enabled radio. This runs
-    // AFTER the stand-down, never before: radioDecision() returns null while
-    // auto_radio is set, so kicking off first asks for a decision against the
-    // very state we are in the middle of changing — and gets "do nothing".
-    if (enabled && core && zones[zoneId]) {
-      try { handleRadioZone(zones[zoneId], false, true); } catch (e) {} // best-effort kickstart — radio will retry on next zone-state event
-    }
-  };
-
-  if (enabled) {
-    radioZones.add(zoneId);
-    // Both radios answer the same question — what plays when this zone's queue
-    // runs out — so only one can run. Turning this on turns Roon Radio off for
-    // the zone, rather than leaving two switches both reading ON while one of
-    // them silently does nothing.
-    standDownRoonRadio(zoneId, () => {
-      // Roon Radio is still on, so the Core refused to release it. Ours must
-      // not be left on beside it: it would stand down at runtime anyway, which
-      // is a lit switch over a radio that never runs. The response then reports
-      // the refusal honestly and the switch springs back, instead of claiming a
-      // change that did not happen. (Reading the zone rather than the callback
-      // flag, because "nothing to do" answers false too — and after that the
-      // zone correctly reads auto_radio OFF.)
-      if (zones[zoneId] && zoneSettings(zones[zoneId]).auto_radio) {
-        radioZones.delete(zoneId);
-        forgetRadioZone(zoneId);
-      }
-      finish();
-    });
-  } else {
-    radioZones.delete(zoneId);
-    forgetRadioZone(zoneId);   // radio off means no episode to finish
-    finish();
-  }
+  setAlbumRadio(zoneId, enabled, radios => res.json({ ok: true, enabled: radios.own, radios }));
 });
+
+function setAlbumRadio(zoneId, enabled, done) {
+  tuning.setZone(zoneId, enabled, done, {
+    active: radioZones, forget: forgetRadioZone, release: standDownRoonRadio,
+    report: radioReport, persist: persistRadio,
+    start: id => { if (core && zones[id]) handleRadioZone(zones[id], false, true); }
+  });
+}
 
 // An album's extras and its stored release date, each extras answer timed for the share card's log:
 // lib/routes/album-extras.js (moved out in v2.0.3-t5).
@@ -12516,8 +12450,8 @@ const recovery = require("./lib/continue-listening").createContinue({
     {title:a.title, subtitle:a.subtitle})).tracks,
   invoke: (a, index, t, id, kind, guard) => invokeTrackAction(a.offset, index, t.title, id, kind, null,
     {title:a.title, subtitle:a.subtitle}, guard),
-  seek: (id, seconds) => new Promise((resolve, reject) =>
-    nativeFirst.seek(id, "absolute", seconds, err => err ? reject(new Error("Could not seek to the saved position")) : resolve())),
+  seek: (id, seconds) => new Promise((resolve, reject) => {
+    nativeFirst.seek(id, "absolute", seconds, err => err ? reject(new Error("Could not seek to the saved position")) : resolve()); }),
 });
 setInterval(() => recovery.checkpoint(), 5000).unref();
 app.get("/api/phone/resume", (req,res) => {

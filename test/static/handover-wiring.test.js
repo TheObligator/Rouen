@@ -12,12 +12,11 @@ const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 
 test("the server mounts the handover beside the phones, with Roon's transfer_zone as the move", () => {
   const mount = read("lib/tailscale/mount.js");
-  assert.match(mount, /mountHandover\(app, createHandover\(\{ zones: o\.zones, devices, control: o\.control, transfer: o\.transfer, settings: o\.settings \}\)\);/,
-    "the handover is not mounted with the phones' devices and the move");
+  assert.match(mount, /const handover = createHandover\(\{ zones:o\.zones, devices, control:o\.control, transfer:o\.transfer,\s*settings:o\.settings,/);
+  assert.match(mount, /mountHandover\(app, handover\);/);
   const index = read("index.js");
-  const away = index.slice(index.indexOf("const away = mountAway(app, {"));
-  assert.match(away.slice(0, 1500), /transfer: \(from, to, done\) => \(core \? core\.services\.RoonApiTransport\.transfer_zone\(from, to, done\)/,
-    "mountAway is not given Roon's transfer_zone");
+  assert.match(index, /const away = mountAway\(app, \{[\s\S]{0,1500}transfer: radioTransfer\.transfer,/);
+  assert.match(index, /const radioTransfer = require\("\.\/lib\/radio-transfer"\)\.createRadioTransfer\(\{[\s\S]{0,200}move: \(from, to, done\) => core\s*\? core\.services\.RoonApiTransport\.transfer_zone\(from, to, done\)/);
 });
 
 test("Rouen for Android starts the handover with the way to Rouen", () => {

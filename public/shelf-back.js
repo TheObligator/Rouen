@@ -169,6 +169,7 @@
         if (h.about) h.about.read(a);
         if (!fresh) return;
         clearTimeout(hideTimer);
+        h.layout(); // The player can grow before ResizeObserver updates the available height.
         ov.classList.remove("hidden", "on");
         const o = ov.getBoundingClientRect(), r = el ? el.getBoundingClientRect() : o;
         ov.style.transformOrigin = `${(r.left + r.width / 2 - o.left).toFixed(1)}px ${(r.top + r.height / 2 - o.top).toFixed(1)}px`;

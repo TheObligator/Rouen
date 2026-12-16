@@ -46,6 +46,17 @@ function findChromium() {
   if (process.env.CHROMIUM_BIN && fs.existsSync(process.env.CHROMIUM_BIN)) {
     return process.env.CHROMIUM_BIN;
   }
+  if (process.platform === "darwin") {
+    const cache = path.join(os.homedir(), "Library", "Caches", "ms-playwright");
+    if (fs.existsSync(cache)) {
+      const arch = process.arch === "arm64" ? "arm64" : "x64";
+      const dirs = fs.readdirSync(cache).filter(d => /^chromium_headless_shell-\d+$/.test(d));
+      for (const dir of dirs.sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
+        const bin = path.join(cache, dir, "chrome-headless-shell-mac-" + arch, "chrome-headless-shell");
+        if (fs.existsSync(bin)) return bin;
+      }
+    }
+  }
   const pw = "/opt/pw-browsers";
   if (fs.existsSync(pw)) {
     const dirs = fs.readdirSync(pw).sort().reverse();
@@ -301,5 +312,7 @@ function assertNoPageError(assert, results) {
 // A desktop: a mouse, so (hover: hover) and (pointer: fine) match.
 const MOUSE = ["--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2"];
 
+const TOUCH = ["--blink-settings=primaryPointerType=2,availablePointerTypes=2,primaryHoverType=1,availableHoverTypes=1"];
+
 module.exports = {
-  MOUSE, available, CHROMIUM, renderPage, assertNoPageError, PUBLIC_DIR, runChromium, HANG_MS };
+  TOUCH, MOUSE, available, CHROMIUM, renderPage, assertNoPageError, PUBLIC_DIR, runChromium, HANG_MS };

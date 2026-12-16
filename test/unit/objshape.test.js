@@ -113,7 +113,7 @@ test("a non-plain object is a leaf, and keeps its value", () => {
   // A Date has no enumerable own keys, so walking it would report "object,
   // 0 keys" and lose the value entirely — the one thing this listing must
   // never do.
-  const rows = keyPaths({ when: new Date("2026-01-01T00:00:00Z") });
+  const rows = keyPaths({ when: new Date("2026-06-01T00:00:00Z") });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].path, "when");
   assert.equal(rows[0].type, "Date", "the constructor is what identifies it");

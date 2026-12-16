@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## 2.0.10-t1 — Rouen server fork
+
+Random Album Radio now shares repeat limits and discovery preferences between Rouen and Roon’s extension settings. Album and artist gaps can each expire by time or intervening albums, whichever comes first. The Shelf album view keeps the player accessible when its height changes.
+
 ## [2.0.9] — 2026-12-12
 
 The Audio Time Machine, a queue that follows your phone, labels from Roon first, and a Shelf you can turn off or

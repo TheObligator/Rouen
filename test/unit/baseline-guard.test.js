@@ -109,7 +109,7 @@ test("the guard is part of the gates and CI gives it history to compare with", (
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.match(pkg.scripts.gates, /npm run baselines/);
   assert.equal(pkg.scripts.baselines, "node tools/quality/baselines.js");
-  const checks = fs.readFileSync(path.join(ROOT, ".github/workflows/checks.yml"), "utf8");
+  const checks = fs.readFileSync(path.join(ROOT, ".github/upstream-workflows/checks.yml"), "utf8");
   const gatesJob = checks.slice(checks.indexOf("  gates:"), checks.indexOf("  tests:"));
   assert.match(gatesJob, /fetch-depth: 0/);
   assert.match(gatesJob, /run: npm run baselines/);

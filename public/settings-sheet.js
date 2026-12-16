@@ -268,6 +268,9 @@
               <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
           </div>
+          <details id="radio-mix" style="margin:12px 0 18px">
+            <summary style="cursor:pointer;color:var(--accent-text);padding:6px 0">Tune random album radio</summary>
+          </details>
           <div class="settings-row">
             <span class="settings-label">Roon Radio <button class="settings-info-btn" data-info="Roon's own keep-playing-forever feature: when the queue ends it keeps going with similar tracks. Turning this on turns Random album radio off for the zone — both fill the same queue, so only one can run." aria-label="Info">ⓘ</button></span>
             <label class="switch">
@@ -431,6 +434,7 @@
 `);
   // Audio Devices' list and the device page's settings (v1.9.72-t65), beside this script.
   const src = /** @type {HTMLScriptElement} */ (here).src;
+  document.body.appendChild(Object.assign(document.createElement("script"), { src: src ? new URL("radio-mix.js", src).href : "/radio-mix.js", async: false }));
   document.body.appendChild(Object.assign(document.createElement("script"), { src: src ? new URL("audio-devices.js", src).href : "/audio-devices.js", async: false }));
   // The Qobuz and TIDAL sign-ins under Waveform, for waveforms only (v1.9.72-t76), beside this script.
   document.body.appendChild(Object.assign(document.createElement("script"), { src: src ? new URL("waveform-signins.js", src).href : "/waveform-signins.js", async: false }));

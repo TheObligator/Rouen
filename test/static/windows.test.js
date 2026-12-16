@@ -27,9 +27,9 @@ const build = require("../../tools/windows/build");
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 
 test("the Windows workflow (v1.9.67-t7)", async (t) => {
-  const win = read(".github/workflows/windows.yml");
-  const release = read(".github/workflows/release.yml");
-  const testImg = read(".github/workflows/test-image.yml");
+  const win = read(".github/upstream-workflows/windows.yml");
+  const release = read(".github/upstream-workflows/release.yml");
+  const testImg = read(".github/upstream-workflows/test-image.yml");
 
   await t.test("THE one: release.yml attaches the build to every release, after the release exists", () => {
     const job = /^  windows:\n((?:(?!^  \S)[\s\S])*)/m.exec(release);
@@ -78,7 +78,7 @@ test("the payload's ffmpeg makes the phone's Opus (v2.0.1-t2)", async (t) => {
   // A Windows user, 2026-11-04: lossless played, Opus 256 did not. ffmpeg-static's Windows ffmpeg (gyan.dev's 6.1.1
   // essentials) has no soxr, which the phone's Opus resamples with (lib/phone/session.js), so every Opus session on
   // Windows made nothing. The Docker image's ffmpeg has soxr.
-  const win = read(".github/workflows/windows.yml");
+  const win = read(".github/upstream-workflows/windows.yml");
   const step = (name) => win.indexOf(name);
   await t.test("THE one: the payload carries FFmpeg 8.0.1's full build, pinned by its SHA-256, in ffmpeg-static's place", () => {
     assert.match(win, /https:\/\/github\.com\/GyanD\/codexffmpeg\/releases\/download\/8\.0\.1\/ffmpeg-8\.0\.1-full_build\.zip/);
@@ -106,7 +106,7 @@ test("the payload's ffmpeg makes the phone's Opus (v2.0.1-t2)", async (t) => {
 
 test("the build script (tools/windows/build.js)", async (t) => {
   await t.test("the payload names what goes in: the release tarball's exclusions, the output and the tools' modules out", () => {
-    const release = read(".github/workflows/release.yml");
+    const release = read(".github/upstream-workflows/release.yml");
     const tarballExcludes = [...release.matchAll(/--exclude='\.\/([^']+)'/g)].map((m) => m[1]);
     assert.ok(tarballExcludes.length >= 4, "release.yml's tarball excludes not found");
     const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "rouen-root-"));

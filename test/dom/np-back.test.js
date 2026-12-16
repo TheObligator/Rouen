@@ -258,7 +258,7 @@ test("on a phone held upright the album view keeps its back chevron, and no size
 
 test("a tablet in landscape — as wide as a laptop, but touch — goes back with ‹", { concurrency: 1 }, async (t) => {
   if (!harness.available) { t.skip("no chromium binary available"); return; }
-  const r = harness.renderPage({ name: "np-back-tablet", windowSize: "1180x820", stub: STUB, driver: DRIVER,
+  const r = harness.renderPage({ name: "np-back-tablet", chromeArgs: harness.TOUCH, windowSize: "1180x820", stub: STUB, driver: DRIVER,
                                  budgetMs: 30000 });
   harness.assertNoPageError(assert, r);
   assert.equal(r.desktop_pointer, false, "the page saw a mouse, so this is not the tablet case");

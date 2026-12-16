@@ -25,9 +25,9 @@ const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 const IMAGE_STEP = /docker\/build-push-action@v\d+[\s\S]*?(?=\n {6}- |\n*$)/g;
 
 test("the image workflows (v1.8.70)", async (t) => {
-  const release = read(".github/workflows/release.yml");
-  const latest  = read(".github/workflows/latest.yml");
-  const testImg = read(".github/workflows/test-image.yml");
+  const release = read(".github/upstream-workflows/release.yml");
+  const latest  = read(".github/upstream-workflows/latest.yml");
+  const testImg = read(".github/upstream-workflows/test-image.yml");
 
   await t.test("THE one: only latest.yml ever tags latest", () => {
     for (const [name, src] of [["release.yml", release], ["test-image.yml", testImg]]) {

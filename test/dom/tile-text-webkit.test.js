@@ -135,7 +135,8 @@ test("tile text stays inside its tile under older WebKit's button rule (v1.8.66)
     // Without this the test would pass on any engine for the wrong reason:
     // with the app's own stylesheet switched off, a button aligns as old WebKit
     // made it.
-    assert.equal(r.ua_rule_applies, "flex-start");
+    // Chromium can serialize the same alignment as flow-start.
+    assert.match(r.ua_rule_applies, /^(flex|flow)-start$/);
   });
   await t.test("the app's stylesheet undoes it for every button", () => {
     assert.equal(r.app_resets_it, "normal",
@@ -149,7 +150,7 @@ test("tile text stays inside its tile under older WebKit's button rule (v1.8.66)
     check(assert, r.wall, "Library wall");
   });
   await t.test("and where the reset cannot take, the tile still holds its text", () => {
-    assert.equal(r.old_rule_wins, "flex-start", "the stand-in for an engine without `normal` did not apply");
+    assert.equal(r.old_rule_wins, r.ua_rule_applies, "the stand-in for an engine without `normal` did not apply");
     check(assert, r.home_old, "Random albums, old rule winning");
   });
 });

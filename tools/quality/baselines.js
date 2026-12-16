@@ -105,8 +105,13 @@ function now(file) {
 }
 
 function main() {
-  const ref = process.env.BASELINE_BASE ||
+  let ref = process.env.BASELINE_BASE ||
     (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : "origin/dev");
+  // Forks keep the development branch on upstream. Explicit and CI bases stay mandatory.
+  if (!process.env.BASELINE_BASE && !process.env.GITHUB_BASE_REF && !process.env.CI) {
+    const branches = git(["branch", "-r", "--format=%(refname:short)"]).split("\n");
+    if (!branches.includes(ref) && branches.includes("upstream/dev")) ref = "upstream/dev";
+  }
   let commit;
   try {
     commit = baseRef(ref);

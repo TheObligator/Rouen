@@ -255,7 +255,7 @@ test("Labels: search and # ⇄ Z order (v1.8.77)", { skip: !harness.available &&
 });
 
 test("UI Settings: layout, tile size, text size (v1.8.77)", { skip: !harness.available && "no chromium" }, async (t) => {
-  const R = harness.renderPage({ stub: stub(), driver: GRID_DRIVER, name: "ui-settings", windowSize: "390x844" });
+  const R = harness.renderPage({ stub: stub(), driver: GRID_DRIVER, name: "ui-settings", chromeArgs: harness.TOUCH, windowSize: "390x844" });
   harness.assertNoPageError(assert, R);
 
   await t.test("the four selects are one width, wide enough for the widest", () => {
@@ -424,7 +424,7 @@ const BIG_DRIVER = `
 
 for (const [name, size, args, big] of [["desktop", "1920x1080", harness.MOUSE, true], ["iPad", "1180x820", undefined, false], ["phone", "390x844", undefined, false]]) {
   test("UI Settings: +75% and +100% text on a desktop only (" + name + ", v1.8.78)", { skip: !harness.available && "no chromium" }, async (t) => {
-    const R = harness.renderPage({ stub: stub(), driver: BIG_DRIVER, name: "ui-big-" + size.split("x")[0], windowSize: size, chromeArgs: args });
+    const R = harness.renderPage({ stub: stub(), driver: BIG_DRIVER, name: "ui-big-" + size.split("x")[0], windowSize: size, chromeArgs: args || harness.TOUCH });
     harness.assertNoPageError(assert, R);
     await t.test(big ? "every text setting offers +75% and +100%" : "the four steps only", () => {
       const want = big ? ["1", "1.1", "1.25", "1.5", "1.75", "2"] : ["1", "1.1", "1.25", "1.5"];

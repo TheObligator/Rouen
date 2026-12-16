@@ -170,7 +170,7 @@ test("Rouen.exe: unpack once, run the launcher in a second executable, keep what
       finally { delete process.env.RRA_PROBE; delete process.env.RRA_WINDOWS_EXE; }
       const probe = JSON.parse(fs.readFileSync(path.join(home, "probe.json"), "utf8"));
       assert.equal(probe.ran, "launcher");
-      assert.equal(probe.dir, path.join(home, "app"), "launcher.js runs from the install, as a file on disk");
+      assert.equal(fs.realpathSync(probe.dir), fs.realpathSync(path.join(home, "app")), "launcher.js runs from the install, as a file on disk");
       assert.equal(probe.exe, "/opt/Rouen.exe");
       assert.equal(r.spawned.length, 0, "the entry copy unpacks and spawns nothing");
       assert.equal(r.payloadReads(), 0);

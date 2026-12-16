@@ -268,7 +268,9 @@ test("Restart playback: Stop, then Play", async (tt) => {
 
 test("a connection accepted and closed without a reply is said for what it is", async (tt) => {
   // Measured by hqpweb on an unlicensed HQPlayer 6 Embedded once its trial ran out.
-  const server = net.createServer((sock) => sock.destroy());
+  // Closing with unread data can reset TCP on macOS. Read the request and
+  // send a clean EOF so this tests a peer that accepted but never replied.
+  const server = net.createServer((sock) => sock.once("data", () => sock.end()));
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   tt.after(() => new Promise((r) => server.close(r)));
   const client = new HqpClient("127.0.0.1", { port: server.address().port, timeoutMs: 2000 });

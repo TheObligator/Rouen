@@ -1,16 +1,16 @@
 {
   "index.js": {
     "no-empty": {
-      "count": 5
+      "count": 4
     },
     "no-promise-executor-return": {
-      "count": 8
+      "count": 7
     },
     "no-unused-vars": {
       "count": 1
     },
     "no-use-before-define": {
-      "count": 44
+      "count": 22
     }
   },
   "lib/discovery.js": {
