@@ -11,7 +11,6 @@ import org.json.JSONException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 /**
@@ -114,7 +113,7 @@ object Downloader {
             // Whole, but for its cover (v1.9.72-t31): one more look, quietly; it stays done whatever comes of it.
             val way = Away.active(app) ?: return
             if (!needsCover(a) || wifiOnly && metered(app)) return
-            try { cover(Api(way.base, CookieManager.getInstance(), PageRelay.loginBase(way.base)), a); tell() }
+            try { cover(Api(way.base, CookieManager.getInstance(), PageRelay.loginBase(way.base), way.server), a); tell() }
             catch (e: IOException) { coverFailed(a, e) }
             return
         }
@@ -125,7 +124,7 @@ object Downloader {
         }
         val way = Away.active(app)
         if (way == null) { set(a, "waiting", "Waiting for Rouen"); later(app, key); return }
-        val api = Api(way.base, CookieManager.getInstance(), PageRelay.loginBase(way.base))
+        val api = Api(way.base, CookieManager.getInstance(), PageRelay.loginBase(way.base), way.server)
         try {
             a = set(a, "downloading", "")
             if (a.tracks.isEmpty()) {
@@ -171,7 +170,7 @@ object Downloader {
     private fun cover(api: Api, a: DownloadStore.Album) {
         val cover = File(a.dir, "cover.jpg")
         if (cover.isFile || a.imageKey.isEmpty()) return
-        api.bytes("/api/image/" + URLEncoder.encode(a.imageKey, "UTF-8") + "?size=600", 30_000)?.let { cover.writeBytes(it) }
+        PageImages.cover(api, a.imageKey, 600, 30_000)?.let { cover.writeBytes(it) }
     }
 
     private fun coverFailed(a: DownloadStore.Album, e: IOException) {

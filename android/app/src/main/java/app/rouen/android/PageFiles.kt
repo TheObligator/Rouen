@@ -32,9 +32,8 @@ object PageFiles {
 
     @Volatile private var app: Context? = null
     @Volatile private var store: PageStore? = null
-    /** Rouen's list as last heard, with its ETag: one value, so a "not changed" can only ever mean this list. */
-    private class Heard(val etag: String?, val listing: PageStore.Listing)
-    @Volatile private var heard: Heard? = null
+    private val checks = PageChecks()
+    @Volatile private var generation = 0L
     @Volatile private var lastWay: String? = null
     @Volatile private var own = false
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "page-files").apply { isDaemon = true } }
@@ -46,10 +45,13 @@ object PageFiles {
         val a = c.applicationContext
         app = a
         store = PageStore(File(a.filesDir, "page"))
-        PageImages.start(a)
         Away.listen { w ->
             val way = "${w.server} ${w.base} ${w.reach}"
-            if (way != lastWay) { lastWay = way; ask(a) }
+            if (way != lastWay) {
+                lastWay = way
+                generation++
+                ask(a)
+            }
         }
         ask(a)
     }
@@ -57,7 +59,14 @@ object PageFiles {
     /** Rouen's list asked, and the store brought to it, on a thread of its own (asked again meanwhile: once more after). */
     fun ask(c: Context) {
         val a = c.applicationContext
-        if (queued.compareAndSet(false, true)) worker.execute { queued.set(false); bringUp(a) }
+        if (queued.compareAndSet(false, true)) worker.execute {
+            val started = generation
+            val answer = try { hear(a) } finally {
+                queued.set(false)
+                if (generation != started) ask(a)
+            }
+            answer?.let { bringUp(a, it) }
+        }
     }
 
     /**
@@ -67,7 +76,9 @@ object PageFiles {
      */
     fun newer(): Boolean {
         val s = store ?: return false
-        val v = heard?.listing?.version ?: return false
+        val answer = checks.latest ?: return false
+        if (answer.source.generation != generation || answer.source.server != app?.let { Prefs.server(it) }) return false
+        val v = answer.listing.version
         return !PageRelay.offline && PageRelay.running() && s.choose(v)?.let { it != s.pinned } == true
     }
 
@@ -88,25 +99,31 @@ object PageFiles {
             own = false
             // Rouen's version for this load: one short answer with the ETag (offline: the APK's copy, as before).
             val now = if (offline) null else hear(a)
-            val v = s.pin(now?.version)
+            val v = s.pin(now?.listing?.version)
             AppLog.line("PAGE", when {
                 v != null -> "the page from the phone's copy of Rouen $v"
                 offline -> "the page from the app's own copy, offline"
                 now == null -> "the page from Rouen (its version not known now)"
-                else -> "the page from Rouen (${now.version}, not yet whole on the phone)"
+                else -> "the page from Rouen (${now.listing.version}, not yet whole on the phone)"
             })
-            worker.execute { s.prune() }
-            if (now != null && v == null) ask(a)
+            worker.execute {
+                s.prune()
+                if (now != null && v == null) bringUp(a, now)
+            }
         }
         val v = s.pinned ?: return null
         if (path == OfflineSite.SCRIPT_PATH) return ownScript(a)
         val name = s.listing(v)?.fileFor(path) ?: return null
         val f = s.file(v, path) ?: return null
-        val read = try { f.readBytes() } catch (e: IOException) { return null }   // gone under it: Rouen answers instead
-        val body = if (name != "index.html") read else OfflineSite.inject(read).also { if (request.isForMainFrame) own = true }
+        // Only the entry page needs rewriting. WebView closes each other file's stream after consuming it.
+        val body = try {
+            if (name == "index.html") ByteArrayInputStream(OfflineSite.inject(f.readBytes())).also {
+                if (request.isForMainFrame) own = true
+            } else f.inputStream()
+        } catch (_: IOException) { return null }   // gone under it: Rouen answers instead
         val type = OfflineSite.typeOf(name)
         return WebResourceResponse(type.substringBefore(';'), if (type.contains("charset")) "utf-8" else null, 200, "OK",
-            mapOf("Cache-Control" to "no-cache"), ByteArrayInputStream(body))
+            mapOf("Cache-Control" to "no-cache"), body)
     }
 
     /** The APK's offline.js; a 404 should it be missing, never Rouen's (above). */
@@ -117,30 +134,36 @@ object PageFiles {
     }
 
     /** Rouen's list, asked now with the ETag of the last; null when Rouen can't be asked or did not say. */
-    private fun hear(a: Context): PageStore.Listing? {
+    private fun hear(a: Context): PageChecks.Answer? {
         val w = Away.active(a)?.takeIf { it.reach == Way.Reach.YES } ?: return null
-        val sent = heard
-        val r = try {
-            api(w).get("/api/page/files", ASK_MS, sent?.etag?.let { mapOf("If-None-Match" to it) } ?: emptyMap())
-        } catch (e: IOException) {
-            return null   // Rouen not reached now: this load comes from Rouen, and the next ask tries again
-        }
-        return when (r.code) {
-            304 -> sent?.listing   // the list that ETag was sent with, whatever another ask heard meanwhile
-            200 -> PageStore.Listing.parse(r.text)?.also { heard = Heard(r.etag, it) }
-            else -> null
+        val api = api(w)
+        val key = source(w, api)
+        return checks.check(key, 2 * ASK_MS, { matches(a, key, api) }) { etag ->
+            api.get("/api/page/files", ASK_MS, etag?.let { mapOf("If-None-Match" to it) } ?: emptyMap())
         }
     }
 
-    private fun bringUp(a: Context) {
+    private fun source(w: Away.Active, api: Api) = PageChecks.Source(w.server, w.base, generation,
+        PageStore.sha(Way.sessionValue(api.cookie()).orEmpty().toByteArray()))
+
+    private fun matches(a: Context, key: PageChecks.Source, api: Api): Boolean {
+        val w = Away.active(a) ?: return false
+        return w.reach == Way.Reach.YES && source(w, api) == key
+    }
+
+    private fun bringUp(a: Context, answer: PageChecks.Answer) {
         val s = store ?: return
-        val l = hear(a) ?: return
+        val l = answer.listing
         if (s.current() == l.version) return
-        val w = Away.active(a)?.takeIf { it.reach == Way.Reach.YES } ?: return
+        val w = Away.active(a) ?: return
         val api = api(w)
+        fun valid() = checks.latest?.let { it.source == answer.source && it.listing.version == l.version } == true &&
+            matches(a, answer.source, api)
+        if (!valid()) return
         val out = s.sync(l,
             apk = { name -> try { a.assets.open("page/$name").use { it.readBytes() } } catch (e: IOException) { null } },
-            fetch = { name -> try { api.bytes("/$name", FILE_MS, "a page file") } catch (e: IOException) { null } })
+            fetch = { name -> if (!valid()) null else try { api.bytes("/$name", FILE_MS, "a page file") } catch (e: IOException) { null } },
+            currentSource = ::valid)
         AppLog.line("PAGE", when (out) {
             PageStore.Outcome.READY -> "Rouen ${l.version}'s page is whole on the phone: used from the next load"
             PageStore.Outcome.FAILED -> "Rouen ${l.version}'s page not yet whole on the phone: taken up again at the next ask"

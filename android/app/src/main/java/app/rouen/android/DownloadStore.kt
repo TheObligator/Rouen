@@ -28,6 +28,11 @@ object DownloadStore {
                       * track's audio is "$stream&n=<n>". Null for a downloaded album, whose tracks are files in [dir].
                       */
                      val stream: String? = null) {
+        /** Read on the bridge or car worker. A missing cover never prevents playback. */
+        fun coverBytes(): ByteArray? = if (stream != null) null else try {
+            File(dir, "cover.jpg").readBytes()
+        } catch (_: IOException) { null } catch (_: SecurityException) { null }
+
         val doneCount: Int get() = tracks.count { it.done }
         /** What the album takes on the phone now. */
         fun bytesOnPhone(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L

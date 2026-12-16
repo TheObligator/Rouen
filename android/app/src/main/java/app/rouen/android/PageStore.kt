@@ -23,12 +23,12 @@ class PageStore(private val root: File) {
     class Entry(val path: String, val bytes: Long, val sha256: String)
 
     class Listing(val version: String, val files: List<Entry>, val pages: Map<String, String>, val json: String) {
-        private val names = files.mapTo(HashSet()) { it.path }
+        val hashes = files.associate { it.path to it.sha256 }
 
         /** The file of this version a path of the page's own address is, or null when it is none of its files. */
         fun fileFor(urlPath: String): String? {
             val name = pages[urlPath] ?: urlPath.removePrefix("/")
-            return name.takeIf { it in names && OfflineSite.safe(it) }
+            return name.takeIf { it in hashes && OfflineSite.safe(it) }
         }
 
         companion object {
@@ -108,16 +108,18 @@ class PageStore(private val root: File) {
      * The fetching is done holding only [building] (one sync at a time); the store's own lock (this object's, which
      * [prune] and [pin] take) is held only for the swap, so a page load never waits on Rouen.
      */
-    fun sync(l: Listing, apk: (String) -> ByteArray?, fetch: (String) -> ByteArray?): Outcome =
-        synchronized(building) { build(l, apk, fetch) }
+    fun sync(l: Listing, apk: (String) -> ByteArray?, fetch: (String) -> ByteArray?, currentSource: () -> Boolean = { true }): Outcome =
+        synchronized(building) { build(l, apk, fetch, currentSource) }
 
-    private fun build(l: Listing, apk: (String) -> ByteArray?, fetch: (String) -> ByteArray?): Outcome {
+    private fun build(l: Listing, apk: (String) -> ByteArray?, fetch: (String) -> ByteArray?, currentSource: () -> Boolean): Outcome {
         val cur = current()
         if (cur == l.version) return Outcome.SAME
         val old = cur?.let { listing(it) }
         val part = File(root, l.version + PART)
         val dest = File(root, l.version)
         try {
+            // A rollback can target the copy still on screen. Wait for the next load to unpin it.
+            if (pinned == l.version) return Outcome.FAILED
             if (dest.exists()) dest.deleteRecursively()   // made once but never noted in use: made again
             root.listFiles()?.filter { it.name.endsWith(PART) && it != part }?.forEach { it.deleteRecursively() }   // another version's, given up
             part.mkdirs()
@@ -126,7 +128,7 @@ class PageStore(private val root: File) {
                 if (!inside(part, out)) return Outcome.FAILED
                 if (out.isFile && sha(out.readBytes()) == e.sha256) continue
                 val sources = sequenceOf(
-                    { if (old != null && old.files.any { it.path == e.path && it.sha256 == e.sha256 }) File(File(root, cur), e.path).readBytesOrNull() else null },
+                    { if (old?.hashes?.get(e.path) == e.sha256) File(File(root, cur), e.path).readBytesOrNull() else null },
                     { apk(e.path) },
                     { fetch(e.path) })
                 val bytes = sources.map { it() }.firstOrNull { it != null && sha(it) == e.sha256 } ?: return Outcome.FAILED
@@ -134,6 +136,7 @@ class PageStore(private val root: File) {
                 out.writeBytes(bytes)
             }
             if (l.files.any { e -> File(part, e.path).readBytesOrNull()?.let(::sha) != e.sha256 }) return Outcome.FAILED
+            if (!currentSource()) return Outcome.FAILED
             File(root, "${l.version}.json").writeText(l.json)
             return if (swap(l, part, dest)) Outcome.READY else Outcome.FAILED
         } catch (e: IOException) {
@@ -176,7 +179,7 @@ class PageStore(private val root: File) {
         fun versionOk(v: String): Boolean =
             VERSION.matches(v) && !v.contains("..") && !v.endsWith(PART) && !v.endsWith(".json") && !v.startsWith(CURRENT)
 
-        fun sha(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+        fun sha(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).toHexString()
 
         private fun inside(dir: File, f: File): Boolean = f.canonicalPath.startsWith(dir.canonicalPath + File.separator)
     }

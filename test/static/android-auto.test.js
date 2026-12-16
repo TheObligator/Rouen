@@ -46,7 +46,10 @@ test("Rouen's albums go to Roon for the phone's own zone; downloads play from th
   assert.match(c, /"\/api\/play"/);
   assert.match(c, /"\/api\/playlist\/play"/);
   assert.match(c, /Prefs\.roonZone\(context\)/, "the zone played to isn't the phone's own");
-  assert.match(c, /local\.play\(a, 0\)/, "a download isn't played from the phone's copy");
+  const download = c.slice(c.indexOf("private fun playDownload"), c.indexOf("private fun playOnRoon"));
+  assert.match(download, /localTaps\.execute[\s\S]*DownloadStore\.find[\s\S]*coverBytes\(\)[\s\S]*main\.post/);
+  assert.doesNotMatch(KT("LocalPlay.kt"), /readBytes\(/);
+  assert.match(c, /local\.play\(a, 0, cover\)/, "a download isn't played from the phone's copy");
   for (const route of ["/api/home/history", "/api/smart-picks", "/api/random-albums", "/api/library/albums", "/api/playlists"]) {
     assert.ok(c.includes('"' + route), route + " isn't asked");
   }

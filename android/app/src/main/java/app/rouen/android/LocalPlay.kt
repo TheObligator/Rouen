@@ -32,9 +32,9 @@ class LocalPlay(
     val on: Boolean get() = roon()?.local == true
 
     /** The album's downloaded tracks from [from] (the page's track index) on, in place of whatever was queued. */
-    fun play(a: DownloadStore.Album, from: Int): Boolean {
+    fun play(a: DownloadStore.Album, from: Int, cover: ByteArray?): Boolean {
         val p = exo() ?: return false
-        val items = items(a, LocalQueue.pick(doneOf(a), from, "play"))
+        val items = items(a, LocalQueue.pick(doneOf(a), from, "play"), cover)
         if (items.isEmpty() || !take(p)) return false
         albums.clear()
         albums[a.key] = a
@@ -49,14 +49,14 @@ class LocalPlay(
      * The album ([track] null) or one of its tracks, after the track playing ([next]) or at the end of the queue.
      * With nothing of the phone's own playing, it plays.
      */
-    fun add(a: DownloadStore.Album, track: Int?, next: Boolean): Boolean {
+    fun add(a: DownloadStore.Album, track: Int?, next: Boolean, cover: ByteArray?): Boolean {
         val p = exo() ?: return false
         val ns = if (track == null) LocalQueue.pick(doneOf(a), 0, "album") else LocalQueue.pick(doneOf(a), track, "track")
         if (ns.isEmpty()) return false
         val idle = p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED
-        if (!on || p.mediaItemCount == 0 || idle) return play(a, if (track == null) 0 else track).also { if (it && track != null) trimTo(p, 1) }
+        if (!on || p.mediaItemCount == 0 || idle) return play(a, if (track == null) 0 else track, cover).also { if (it && track != null) trimTo(p, 1) }
         albums[a.key] = a
-        p.addMediaItems(LocalQueue.insertAt(p.mediaItemCount, p.currentMediaItemIndex, next), items(a, ns))
+        p.addMediaItems(LocalQueue.insertAt(p.mediaItemCount, p.currentMediaItemIndex, next), items(a, ns, cover))
         AppLog.line("PLAYER", "the phone's own: ${ns.size} track(s) of \"${a.title}\" " + if (next) "next" else "queued")
         return true
     }
@@ -162,11 +162,10 @@ class LocalPlay(
 
     private fun doneOf(a: DownloadStore.Album): List<Int> = a.tracks.filter { it.done }.map { it.n }
 
-    private fun items(a: DownloadStore.Album, ns: List<Int>): List<MediaItem> {
+    private fun items(a: DownloadStore.Album, ns: List<Int>, cover: ByteArray?): List<MediaItem> {
         // A streamed library album (§4.20, v1.9.72-t36): its tracks are fetched from Rouen's file route, which
         // PlayerService's ResolvingDataSource rebases to the address in use and gives the login cookie. A downloaded
         // album's are files in its folder, with its cover.jpg as artwork.
-        val cover = if (a.stream != null) null else File(a.dir, "cover.jpg").takeIf { it.isFile }?.readBytes()
         return a.tracks.filter { it.n in ns }.map { t ->
             val md = MediaMetadata.Builder().setTitle(t.title).setArtist(a.artist).setAlbumTitle(a.title)
             if (cover != null) md.setArtworkData(cover, MediaMetadata.PICTURE_TYPE_FRONT_COVER)

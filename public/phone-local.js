@@ -137,14 +137,19 @@
   /**
    * Away from home, the phone's own zone only (v1.9.72-t79; the owner, 2026-11-02: "It must be a straight drop-off for
    * Roon zones what are on the same subnet as the Roon server. On mobile data or another WiFi I must only see the phone
-   * as a zone"). The app says where the phone is (RouenPhone.settings().network: "home" on the Roon server's own
+   * as a zone"). The app says where the phone is (RouenPhone.network(): "home" on the Roon server's own
    * network, "away" through Tailscale, "offline"); away, every zone and output list the page is given (/api/zones,
    * /api/outputs) keeps the phone's own Roon zone ("Rouen <phone>", as the app's hello learned it) and nothing else —
    * none at all if the app has not learned its name yet. Home and offline (offline.js's own answer) pass unchanged:
    * offline by the page's own mark ("rouen-offline"), not by "network", which says "away" on mobile data with Rouen out
    * of reach all the same (2.0.10-t44: that list lost This phone, and the page had no zone).
    */
-  const network = () => String((ask(() => bridge.settings(), {}) || {}).network || "");
+  function network() {
+    try {
+      if (typeof bridge.network === "function") return String(bridge.network());
+    } catch (e) { /* A bridge being replaced can fail. Try the older settings API below. */ }
+    return String((ask(() => bridge.settings(), {}) || {}).network || "");
+  }
   const LISTS = new Set(["/api/zones", "/api/outputs"]);
   const realFetch = W.fetch.bind(W);
   /** @param {RequestInfo | URL} input @param {RequestInit} [init] */

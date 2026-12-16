@@ -6,6 +6,12 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t3] — 2026-12-16
+
+- Check the Android phone’s network without scanning download storage during zone polling.
+- Reuse covers across Android Auto, playback and the page. Prepare downloaded artwork off the player thread.
+- Share simultaneous page version checks, stream cached files and protect the page on screen during a rollback.
+
 ## [2.1.1-t2] — 2026-12-16
 
 - Share startup requests and check pairing while loading the saved Home layout.

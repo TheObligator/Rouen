@@ -111,3 +111,26 @@ test("v1.9.72-t82: away from home the phone's own zone becomes the one selected"
     assert.equal(home.readsLater, 0);
   });
 });
+
+test("the zone poll reads network state without loading storage settings on a new APK", () => {
+  const r = harness.renderPage({ name: "phone-network-only", windowSize: "390x844", budgetMs: 20000,
+    stub: stub("home", true) + `
+      window.__networkReads = 0;
+      window.RouenPhone.network = function () { window.__networkReads++; return window.__net; };
+    `,
+    driver: `
+      await window.__sleep(1500);
+      window.__networkReads = 0;
+      var full = 0;
+      window.RouenPhone.settings = function () { full++; return '{"network":"home"}'; };
+      window.__net = "away";
+      await window.__sleep(6000);
+      T("network", window.__networkReads);
+      T("settings", full);
+      T("zone", window.__selectedZoneId());
+    ` });
+  harness.assertNoPageError(assert, r);
+  assert.ok(r.network > 0);
+  assert.equal(r.settings, 0);
+  assert.equal(r.zone, "z-phone");
+});

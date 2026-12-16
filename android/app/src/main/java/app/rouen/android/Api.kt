@@ -13,7 +13,7 @@ import java.net.URL
  *
  * Every call throws [IOException] when Rouen cannot be reached; an HTTP status is an answer.
  */
-class Api(val base: String, private val cookies: CookieManager, private val loginAt: String = base) {
+class Api(val base: String, private val cookies: CookieManager, private val loginAt: String = base, val server: String = base) {
 
     class Reply(val code: Int, val text: String, val etag: String? = null) {
         /** The body as a JSON object, or null when it is not one. */
@@ -72,9 +72,9 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
      * An image the page shows ([PageImages], phone-page.md §3.3): its type, its Cache-Control and its bytes, or null for
      * anything but a 200. Logged only when it fails: the page shows hundreds.
      */
-    fun image(path: String, timeoutMs: Int): Image? {
+    fun image(path: String, timeoutMs: Int, login: String?): Image? {
         try {
-            val conn = open("GET", path, timeoutMs)
+            val conn = open("GET", path, timeoutMs, login)
             try {
                 if (conn.responseCode != 200) {
                     if (AppLog.on) AppLog.line("NET", "GET ${path.take(200)} (an image) → HTTP ${conn.responseCode}", anomaly = true)
@@ -122,14 +122,14 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
         }
     }
 
-    private fun open(method: String, path: String, timeoutMs: Int): HttpURLConnection {
+    private fun open(method: String, path: String, timeoutMs: Int, login: String? = cookie()): HttpURLConnection {
         val conn = URL(base + path).openConnection() as HttpURLConnection
         conn.requestMethod = method
         conn.connectTimeout = minOf(timeoutMs, CONNECT_MS)
         conn.readTimeout = timeoutMs
         conn.useCaches = false
         conn.instanceFollowRedirects = false
-        cookie()?.let { conn.setRequestProperty("Cookie", it) }
+        login?.let { conn.setRequestProperty("Cookie", it) }
         return conn
     }
 

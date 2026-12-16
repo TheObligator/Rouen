@@ -56,11 +56,14 @@ class CarLibrary(
     // Threads that end when idle, so a service that stops leaves none behind. A tap has its own, never behind a listing.
     private val browse = pool(2)
     private val taps = pool(1)
+    private val localTaps = pool(1)   // Never wait behind a Roon request when going offline.
     private val covers = pool(4)
     /** What each listed id stands for, to play it by the names it was listed with. */
     private val rows = ConcurrentHashMap<String, CarTree.Row>()
     /** The library A–Z, read whole, kept a while. */
     @Volatile private var library: Pair<Long, List<CarTree.Row>>? = null
+    /** Superseded by the next tap before a slow storage read can take over the player. Main thread only. */
+    private var downloadTap: SettableFuture<MediaSession.MediaItemsWithStartPosition>? = null
     /** A tap on one of Rouen's albums, waiting for Roon to open its session on the phone. */
     @Volatile private var pending: SettableFuture<MediaSession.MediaItemsWithStartPosition>? = null
     /** When the car last asked for anything: the player stays up while it is in use (PlayerService.lifeIsOver). */
@@ -117,6 +120,8 @@ class CarLibrary(
         mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
         lastUsed = SystemClock.elapsedRealtime()
+        downloadTap?.cancel(false)
+        downloadTap = null
         val id = mediaItems.firstOrNull()?.mediaId ?: ""
         val (kind, rest) = CarTree.kind(id)
         return when (kind) {
@@ -128,15 +133,25 @@ class CarLibrary(
         }
     }
 
-    /** A downloaded album, from the phone's copy (main thread, where the player is). */
+    /** Read the download and its cover on the tap worker. Only the player needs the main thread. */
     private fun playDownload(key: String): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
         val f = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
-        main.post {
-            val a = DownloadStore.find(context, key)?.takeIf { it.state == "done" }
-            val item = if (a != null && local.play(a, 0)) current() else null
-            AppLog.line("CAR", if (item != null) "a downloaded album, from the phone" else "a downloaded album couldn't be played")
-            if (item != null) f.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, C.TIME_UNSET))
-            else f.setException(IllegalStateException("not on the phone"))
+        downloadTap = f
+        pending?.cancel(false)
+        pending = null
+        localTaps.execute {
+            if (f.isDone) return@execute
+            val a = runCatching { DownloadStore.find(context, key) }.getOrNull()?.takeIf { it.state == "done" }
+            val cover = a?.coverBytes()
+            main.post {
+                if (downloadTap !== f) return@post
+                downloadTap = null
+                if (f.isDone) return@post
+                val item = if (a != null && local.play(a, 0, cover)) current() else null
+                AppLog.line("CAR", if (item != null) "a downloaded album, from the phone" else "a downloaded album couldn't be played")
+                if (item != null) f.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, C.TIME_UNSET))
+                else f.setException(IllegalStateException("not on the phone"))
+            }
         }
         return f
     }
@@ -284,7 +299,7 @@ class CarLibrary(
      * Mandarin's 300 for its lists of twenty; smaller for the library's runs of a hundred.
      */
     private fun listed(a: Api, list: List<CarTree.Row>, prefix: String, type: Int, cover: Int = 300): List<MediaItem> {
-        val jobs = list.map { r -> Callable { if (r.imageKey.isNotEmpty()) runCatching { a.bytes("/api/image/${r.imageKey}?size=$cover", 8_000) }.getOrNull() else null } }
+        val jobs = list.map { r -> Callable { if (r.imageKey.isNotEmpty()) runCatching { PageImages.cover(a, r.imageKey, cover, 8_000) }.getOrNull() else null } }
         val got = runCatching { covers.invokeAll(jobs, 8, TimeUnit.SECONDS) }.getOrDefault(emptyList())
         return list.mapIndexed { i, r ->
             val id = prefix + r.offset
@@ -322,10 +337,15 @@ class CarLibrary(
 
     /** A downloaded album's cover, made small for the car. */
     private fun coverOf(f: File): ByteArray? = runCatching {
-        if (!f.exists()) return null
-        val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return null
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
-        out.toByteArray()
+        PageImages.thumbnail(f) {
+            val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 })
+                ?: return@thumbnail null
+            try {
+                val out = ByteArrayOutputStream()
+                if (bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)) out.toByteArray() else null
+            } finally {
+                bmp.recycle()
+            }
+        }
     }.getOrNull()
 }

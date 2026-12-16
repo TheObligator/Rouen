@@ -96,6 +96,15 @@ class RouenPhone(context: Context) {
     /** The settings as the page last had them ([signature]; null: it has not asked yet). */
     @Volatile private var lastSent: String? = null
 
+    // Zone discovery calls this every four seconds. It needs no storage or download settings.
+    @JavascriptInterface
+    fun network(): String = if (allowed()) currentNetwork() else ""
+
+    private fun currentNetwork(): String {
+        val way = Away.active(c)
+        return PhoneChoices.network(way?.kind, Away.hasNetwork(c), way?.onLan)
+    }
+
     @JavascriptInterface
     fun settings(): String {
         if (!allowed()) return refused()
@@ -299,7 +308,8 @@ class RouenPhone(context: Context) {
         if (!allowed()) return refused()
         val a = downloaded(title, artist) ?: return JSONObject().put("error", "Not on this phone.").toString()
         val p = player() ?: return JSONObject().put("error", "The phone's player couldn't start.").toString()
-        val ok = onMain { p.local.play(a, from?.toIntOrNull() ?: 0) } ?: false
+        val cover = a.coverBytes()
+        val ok = onMain { p.local.play(a, from?.toIntOrNull() ?: 0, cover) } ?: false
         return (if (ok) JSONObject().put("ok", true) else JSONObject().put("error", "It couldn't be played.")).toString()
     }
 
@@ -308,7 +318,8 @@ class RouenPhone(context: Context) {
         if (!allowed()) return refused()
         val a = downloaded(title, artist) ?: return JSONObject().put("error", "Not on this phone.").toString()
         val p = player() ?: return JSONObject().put("error", "The phone's player couldn't start.").toString()
-        val ok = onMain { p.local.add(a, track?.toIntOrNull(), next == "1") } ?: false
+        val cover = a.coverBytes()
+        val ok = onMain { p.local.add(a, track?.toIntOrNull(), next == "1", cover) } ?: false
         return (if (ok) JSONObject().put("ok", true) else JSONObject().put("error", "It couldn't be queued.")).toString()
     }
 
@@ -330,7 +341,8 @@ class RouenPhone(context: Context) {
         val a = PhoneAlbum.from(j, quality, c.filesDir)
             ?: return JSONObject().put("error", "Not one of this server's own albums.").toString()
         val p = player() ?: return JSONObject().put("error", "The phone's player couldn't start.").toString()
-        val ok = onMain { p.local.play(a, from?.toIntOrNull() ?: 0) } ?: false
+        val cover = a.coverBytes()
+        val ok = onMain { p.local.play(a, from?.toIntOrNull() ?: 0, cover) } ?: false
         return (if (ok) JSONObject().put("ok", true) else JSONObject().put("error", "It couldn't be played.")).toString()
     }
 
@@ -452,7 +464,7 @@ class RouenPhone(context: Context) {
     /** What the page shows, but free space. */
     private fun signature(): String =
         PhoneChoices.KEYS.joinToString(",") { "$it=${Prefs.choice(c, it)}" } +
-            ",network=" + PhoneChoices.network(Away.active(c)?.kind, Away.hasNetwork(c), Away.active(c)?.onLan) + ",offline=" + PageRelay.offline +
+            ",network=" + currentNetwork() + ",offline=" + PageRelay.offline +
             ",places=" + places().joinToString("|") { it.first } +
             ",folder=" + PhoneFolders.downloadName(c) + ":" + PhoneFolders.downloadAccess(c)
 
@@ -460,9 +472,9 @@ class RouenPhone(context: Context) {
     private fun now(): String {
         val o = JSONObject()
         for (k in PhoneChoices.KEYS) o.put(k, Prefs.choice(c, k))
-        o.put("network", PhoneChoices.network(Away.active(c)?.kind, Away.hasNetwork(c), Away.active(c)?.onLan))
+        o.put("network", currentNetwork())
         val list = JSONArray()
-        for ((id, label, free) in places()) list.put(JSONObject().put("id", id).put("label", label).put("free", free))
+        for ((id, label, dir) in places()) list.put(JSONObject().put("id", id).put("label", label).put("free", free(dir)))
         o.put("places", list)
         o.put("folder", JSONObject().put("name", PhoneFolders.downloadName(c) ?: JSONObject.NULL).put("access", PhoneFolders.downloadAccess(c)))
         o.put("coverCacheHeld", PageImages.held())
@@ -478,19 +490,19 @@ class RouenPhone(context: Context) {
 
     /**
      * Phone storage, an SD card when there is one, and the folder picked when downloads can be written there
-     * (v1.9.72-t34): (id, label, free bytes). As Mandarin's DownloadStore.places.
+     * (v1.9.72-t34): (id, label, folder). As Mandarin's DownloadStore.places.
      */
-    private fun places(): List<Triple<String, String, Long>> {
+    private fun places(): List<Triple<String, String, File>> {
         val dirs = c.getExternalFilesDirs("music").toList()
-        val out = ArrayList<Triple<String, String, Long>>()
+        val out = ArrayList<Triple<String, String, File>>()
         dirs.forEachIndexed { i, d ->
             if (d == null) return@forEachIndexed
             val removable = i > 0 && try { Environment.isExternalStorageRemovable(d) } catch (e: IllegalArgumentException) { true }
-            if (i == 0) out += Triple("phone", "Phone storage", free(d))
-            else if (removable && out.none { it.first == "sd" }) out += Triple("sd", "SD card", free(d))
+            if (i == 0) out += Triple("phone", "Phone storage", d)
+            else if (removable && out.none { it.first == "sd" }) out += Triple("sd", "SD card", d)
         }
-        if (out.none { it.first == "phone" }) out.add(0, Triple("phone", "Phone storage", free(File(c.filesDir, "music"))))
-        PhoneFolders.downloadPlace(c)?.let { d -> out += Triple(DownloadFolder.PLACE, PhoneFolders.downloadName(c) ?: d.name, free(d)) }
+        if (out.none { it.first == "phone" }) out.add(0, Triple("phone", "Phone storage", File(c.filesDir, "music")))
+        PhoneFolders.downloadPlace(c)?.let { d -> out += Triple(DownloadFolder.PLACE, PhoneFolders.downloadName(c) ?: d.name, d) }
         return out
     }
 

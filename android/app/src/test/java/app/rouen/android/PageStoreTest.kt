@@ -165,4 +165,26 @@ class PageStoreTest {
         assertEquals("1", again.current())
         assertTrue(again.file("1", "/index.html")!!.isFile)
     }
+
+    @Test fun aServerSwitchDuringSyncDoesNotPublishTheOldServersFiles() {
+        val store = PageStore(tmp.root)
+        store.sync(listing("1", v1), none, Rouen(v1)::fetch)
+        store.pin("1")
+        assertEquals(PageStore.Outcome.FAILED, store.sync(listing("2", v2), none, Rouen(v2)::fetch) { false })
+        assertEquals("1", store.current())
+        assertEquals("1", store.pinned)
+        assertEquals(PageStore.Outcome.READY, store.sync(listing("2", v2), none, none))
+        assertEquals("<html>1</html>", store.file("1", "/")!!.readText())
+    }
+
+    @Test fun aRollbackNeverDeletesTheVersionStillOnScreen() {
+        val store = PageStore(tmp.root)
+        store.sync(listing("1", v1), none, Rouen(v1)::fetch)
+        store.pin("1")
+        store.sync(listing("2", v2), none, Rouen(v2)::fetch)
+        store.sync(listing("1", v1), none, none)
+        assertEquals("<html>1</html>", store.file("1", "/")?.readText())
+        store.pin(null)
+        assertEquals(PageStore.Outcome.READY, store.sync(listing("1", v1), none, Rouen(v1)::fetch))
+    }
 }

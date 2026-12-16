@@ -144,7 +144,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 if (reply.code != 200) throw IllegalStateException("resume unavailable")
                 val item = ResumePreview.read(reply.json())
                 val art = item?.cover?.takeIf { it != prior?.cover }?.let {
-                    runCatching { a.bytes("/api/image/$it?size=300", 3000) }.getOrNull()
+                    runCatching { PageImages.cover(a, it, 300, 3000) }.getOrNull()
                 }
                 item to art
             }
@@ -313,11 +313,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private fun relink(w: Away.Active) {
         // The same address on another network (home through a VPN, then the Wi-Fi at home): the next hello says it.
         baseOnLan = w.onLan
-        if (link != null && w.base == base) return
+        if (link != null && w.base == base && api?.server == w.server) return
         link?.stop()
         base = w.base
         baseKind = w.kind
-        val a = Api(w.base, CookieManager.getInstance(), PageRelay.loginBase(w.base))
+        val a = Api(w.base, CookieManager.getInstance(), PageRelay.loginBase(w.base), w.server)
         api = a
         link = PhoneLink(a, Prefs.deviceId(this), Prefs.name(this), { Prefs.helloQuality(this, baseKind, baseOnLan) }, this).also { it.start() }
         Log.i(TAG, "talking to Rouen at ${w.base}")

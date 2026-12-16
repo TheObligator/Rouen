@@ -1,6 +1,7 @@
 package app.rouen.android
 
 import android.content.Context
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -24,56 +25,66 @@ object PageImages {
     private const val FETCH_MS = 15_000
     private const val MB = 1L shl 20
 
-    @Volatile private var cache: CoverCache? = null
+    private lateinit var cache: CoverCache
+    private lateinit var shared: SharedCovers
     private val fromPhone = AtomicInteger()
     private val fromRouen = AtomicInteger()
 
-    /** Begun with the page's files ([PageFiles.start]); again is harmless. */
+    /** Begun once by RouenApp before any activity or service. */
     fun start(c: Context) {
-        if (cache != null) return
         val a = c.applicationContext
         cache = CoverCache(File(a.cacheDir, "covers"), { (Prefs.choice(a, PhoneChoices.COVER_CACHE_MB) as Int) * MB })
+        shared = SharedCovers(cache)
     }
 
     /** What the cache holds now, in bytes (Settings → Downloads & Offline → Cover cache). */
-    fun held(): Long = cache?.held() ?: 0L
+    fun held(): Long = cache.held()
 
     /** A smaller room chosen: kept within it at once. */
-    fun trim() { cache?.trim() }
+    fun trim() { cache.trim() }
 
     /** Clear: every image dropped, to be fetched again as it is shown. */
     fun clear() {
-        cache?.clear()
+        shared.clear()
         AppLog.line("PAGE", "the cover cache cleared")
     }
 
     /** The WebView's request for an image under /api/ ([PageFiles.answer] has checked the address), or null to let it go on. */
     fun answer(c: Context, request: WebResourceRequest, path: String): WebResourceResponse? {
-        val k = cache ?: return null
         val accept = request.requestHeaders.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value ?: return null
         if (!accept.trimStart().startsWith("image/", ignoreCase = true)) return null
-        val address = path + (request.url.encodedQuery?.let { "?$it" } ?: "")
-        k.get(address)?.let { hit ->
-            count(fromPhone)
-            return respond(hit.type, hit.body)
+        val address = (request.url.encodedPath ?: path) + (request.url.encodedQuery?.let { "?$it" } ?: "")
+        val server = Prefs.server(c) ?: return null
+        val way = Away.active(c)?.takeIf { it.server == server }
+        val base = way?.base ?: Prefs.base(server)
+        val api = Api(base, CookieManager.getInstance(), PageRelay.loginBase(base), server)
+        val hit = try {
+            image(api, address, FETCH_MS, !PageRelay.offline && way?.reach == Way.Reach.YES)
+        } catch (_: IOException) { null } ?: return null   // the relay retries as before
+        return respond(hit.type, hit.body)
+    }
+
+    fun cover(api: Api, key: String, size: Int, timeout: Int): ByteArray? =
+        image(api, "/api/image/${Uri.encode(key)}?size=$size", timeout, true)?.body
+
+    fun thumbnail(file: File, decode: () -> ByteArray?): ByteArray? = shared.thumbnail(file, decode)
+
+    private fun image(api: Api, address: String, timeout: Int, online: Boolean): CoverCache.Hit? {
+        val login = api.cookie()
+        var fetched = false
+        val fetch = {
+            fetched = true
+            api.image(address, timeout, login)
         }
-        if (PageRelay.offline) return null   // the app's own copy answers offline (OfflineSite), as before
-        val w = Away.active(c)?.takeIf { it.reach == Way.Reach.YES } ?: return null
-        val got = (try {
-            Api(w.base, CookieManager.getInstance(), PageRelay.loginBase(w.base)).image(address, FETCH_MS)
-        } catch (e: IOException) {
-            null   // Rouen not reached now: the page's address asks, and waits for the way, as before
-        }) ?: return null
-        val type = got.type ?: return null
-        k.put(address, type, got.cacheControl, got.body)
-        count(fromRouen)
-        return respond(type.substringBefore(';').trim(), got.body)
+        val hit = shared.image(api.server, Way.sessionValue(login), address, timeout, if (online) fetch else null)
+        if (hit != null) count(if (fetched) fromRouen else fromPhone)
+        return hit
     }
 
     private fun respond(type: String, body: ByteArray) =
         WebResourceResponse(type, null, 200, "OK", mapOf("Cache-Control" to "no-cache"), ByteArrayInputStream(body))
 
-    /** The app's log, every 200 images: how many came from the phone, how many from Rouen, and what the cache holds. */
+    /** Every 200 images, report how many needed their own download and what the cache holds. */
     private fun count(which: AtomicInteger) {
         which.incrementAndGet()
         val phone = fromPhone.get()

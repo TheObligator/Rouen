@@ -1,6 +1,5 @@
 package app.rouen.android
 
-import android.net.Uri
 import android.util.Log
 import org.json.JSONObject
 import java.io.IOException
@@ -217,7 +216,7 @@ class PhoneLink(
                 if (j != null) {
                     val key = if (j.isNull("image_key")) "" else j.optString("image_key", "")
                     if (key != lastKey) {
-                        val art = if (key.isEmpty()) null else api.bytes("/api/image/" + Uri.encode(key) + "?size=512", IMAGE_MS)
+                        val art = if (key.isEmpty()) null else PageImages.cover(api, key, 512, IMAGE_MS)
                         // A cover that did not come is asked for again on the next round.
                         if (key.isEmpty() || art != null) lastKey = key
                         lastArt = art

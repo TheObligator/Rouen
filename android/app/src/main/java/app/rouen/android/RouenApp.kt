@@ -10,6 +10,7 @@ class RouenApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLog.start(this)
+        PageImages.start(this)   // The car can start the service without opening the WebView.
         AppLog.line("APP", "started: Rouen for Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     }
 }

@@ -72,6 +72,10 @@ and that is what costs:
 - **What the user sees:** the app opens on its screens at once; only the data (Home's rows, the album, the queue) comes
   over the network, and each screen fills in as before.
 
+Overlapping checks for the same server, connection and login share one request. The next load still asks Rouen.
+Only the entry page needs offline script injection. The other files stream from the pinned folder. A server switch
+during sync leaves that folder alone, and a rollback waits until its destination is no longer pinned.
+
 ### 3.2 No reload on a drop (S2)
 
 - **One page, online and offline.** `offline.js` is put first in the page's `<head>` by the app whenever the page is
@@ -137,6 +141,11 @@ and that is what costs:
     address.
   - **The app's log** says, every 200 images, how many came from the phone and how many from Rouen, and what the cache
     holds.
+
+Android Auto, the player and the page share the cache even when the car starts the service first. The cache keys
+include the chosen server, login session and full image address, including size. Simultaneous requests share a fetch.
+The car’s small copies of downloaded artwork count against the same limit and refresh when the original file changes.
+Clearing the cache leaves the original download intact.
 
 ### 3.4 What stays as it is
 

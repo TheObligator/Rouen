@@ -25,6 +25,7 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
     /** What the files in [dir] hold, as last counted ([count]) and kept up since; -1 until first counted. */
     private val held = AtomicLong(-1)
     private val trimming = Any()
+    private val writes = AtomicLong()
 
     /** The image kept for [address], or null: never kept, its time out (then dropped), or unreadable (dropped). */
     fun get(address: String): Hit? {
@@ -54,7 +55,7 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
         val t = now()
         val head = "${if (keep == 0L) 0L else t + keep} $kind\n".toByteArray(Charsets.UTF_8)
         val f = File(dir, name(address))
-        val part = File(dir, f.name + ".part-" + Thread.currentThread().id)
+        val part = File(dir, f.name + ".part-" + writes.incrementAndGet())
         try {
             dir.mkdirs()
             part.outputStream().use { it.write(head); it.write(body) }
@@ -128,6 +129,6 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
 
         /** The file an address is kept in: a hash of it, so any address is a safe name. */
         fun name(address: String): String =
-            MessageDigest.getInstance("SHA-256").digest(address.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            MessageDigest.getInstance("SHA-256").digest(address.toByteArray(Charsets.UTF_8)).toHexString()
     }
 }
