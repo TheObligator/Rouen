@@ -10,7 +10,7 @@
       "count": 1
     },
     "no-use-before-define": {
-      "count": 22
+      "count": 19
     }
   },
   "lib/discovery.js": {
@@ -58,10 +58,10 @@
   },
   "public/app.js": {
     "no-empty": {
-      "count": 20
+      "count": 19
     },
     "no-promise-executor-return": {
-      "count": 3
+      "count": 2
     },
     "no-unused-vars": {
       "count": 2

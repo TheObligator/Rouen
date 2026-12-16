@@ -10,13 +10,17 @@ const { REPO_ROOT } = require("../lib/extract");
 
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 
-test("the server mounts the handover beside the phones, with Roon's transfer_zone as the move", () => {
+test("the server mounts the handover beside the phones, with Roon's transfer as the move (native first, 2.0.10-t9)", () => {
   const mount = read("lib/tailscale/mount.js");
   assert.match(mount, /const handover = createHandover\(\{ zones:o\.zones, devices, control:o\.control, transfer:o\.transfer,\s*settings:o\.settings,/);
   assert.match(mount, /mountHandover\(app, handover\);/);
   const index = read("index.js");
-  assert.match(index, /const away = mountAway\(app, \{[\s\S]{0,1500}transfer: radioTransfer\.transfer,/);
-  assert.match(index, /const radioTransfer = require\("\.\/lib\/radio-transfer"\)\.createRadioTransfer\(\{[\s\S]{0,200}move: \(from, to, done\) => core\s*\? core\.services\.RoonApiTransport\.transfer_zone\(from, to, done\)/);
+  const away = index.slice(index.indexOf("const away = mountAway(app, {"));
+  assert.match(away.slice(0, 1500), /transfer: radioTransfer\.transfer,/);
+  // The devices' native-first transport (lib/routes/devices-first.js, native-remote.md §19.8): Transport::Transfer through
+  // your server, the official transfer_zone otherwise, wrapped by radioTransfer.
+  assert.match(index, /const radioTransfer = require\("\.\/lib\/radio-transfer"\)\.createRadioTransfer\(\{[\s\S]{0,200}move: \(from, to, done\) => devicesTransferFirst\(\)\.transfer_zone\(from, to, \(err\) => done\(err\)\)/,
+    "radioTransfer is not given Roon's transfer through the devices' native-first transport");
 });
 
 test("Rouen for Android starts the handover with the way to Rouen", () => {

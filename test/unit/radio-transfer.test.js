@@ -24,7 +24,7 @@ test("zone picker moves radio only after Roon confirms, without touching other r
   const w = setup();
   let post, result;
   mountTransferZone({ post: (_,fn) => { post = fn; } }, {
-    core: () => ({}), zones: () => ({}), transfer: w.radio.transfer,
+    connected: () => true, zones: () => ({}), transfer: w.radio.transfer,
   });
   post({body:{from_zone:"pc", to_zone:"phone"}}, {json: r => {result=r;}});
   assert.equal(w.radio.pending("pc"), true);
