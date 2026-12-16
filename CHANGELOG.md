@@ -6,6 +6,13 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t2] — 2026-12-16
+
+- Share startup requests and check pairing while loading the saved Home layout.
+- Reduce idle wall display searches and skip downloading an invisible album cover.
+- Reuse the sorting rules for labels and their albums.
+- Leave build tools out of the server image and start the launcher directly.
+
 ## [2.1.1-t1] — 2026-12-16
 
 - Keep existing release metadata when a music directory disappears during a scan. Batch file metadata writes.

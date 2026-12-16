@@ -19,15 +19,14 @@
   const CHECK = "Check for update";
 
   /** The server's version on its row, as the updater has it. */
-  async function paintVersion() {
+  async function paintVersion(answer = W.RouenStart.read("/api/update/status")) {
     if (!label) return;
     try {
-      const r = await fetch("/api/update/status", { cache: "no-store" });
-      const s = r.ok ? await r.json() : null;
+      const s = await answer;
       if (s && s.current) label.textContent = "Server v" + s.current;
     } catch (e) { /* not reached just now: the row keeps saying "Server", and the next opening asks again */ }
   }
-  paintVersion();
+  paintVersion(W.RouenStart.boot.update);
   document.addEventListener("click", (e) => {
     const t = /** @type {Element | null} */ (e.target);
     if (t && t.closest && t.closest('.settings-nav-item[data-pane="system"]')) paintVersion();

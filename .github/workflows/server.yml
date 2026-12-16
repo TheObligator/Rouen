@@ -32,7 +32,13 @@ jobs:
             assert.equal(process.env.ROUEN_NATIVE, "off");
             assert.equal(process.env.ROUEN_IMAGE_MANAGED, "1");
             require("node:fs").accessSync("/usr/local/bin/musicdnet", 1);
-            require("better-sqlite3");
+            const db = new (require("better-sqlite3"))(":memory:");
+            assert.equal(db.prepare("SELECT 1").pluck().get(), 1);
+            db.close();
+            require("node:child_process").execFileSync(require("ffmpeg-static"), ["-version"]);
+            for (const path of ["/usr/bin/g++", "/usr/bin/make", "/app/test"]) {
+              assert.equal(require("node:fs").existsSync(path), false, path);
+            }
             require("express");'
           docker save "$image" | gzip -1 > rouen-amd64.tar.gz
       - name: Publish complete image

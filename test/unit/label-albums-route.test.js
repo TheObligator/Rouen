@@ -38,3 +38,22 @@ test("a label's albums, as before", async () => {
 test("index.js mounts it with the label scan's own state", () => {
   assert.match(indexSource(), /\nmountLabelAlbums\(app, \{ enabled: \(\) => labelsEnabled, index: labelsIndex, groupKey: labelGroupKey, withSource, logos: labelLogoCache \}\);\n/);
 });
+
+test("label and album sorting preserve case and accent ties in index order", async () => {
+  const { mountLabelsList } = require("../../lib/routes/labels-list");
+  const names = ["Zulu", "Écho", "echo", "Álpha", "Alpha", "東京", "Æther"];
+  const sorted = names.slice().sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  const albums = names.map((title) => ({ title }));
+  const map = new Map(names.map((display) => [display, { display, albums }]));
+  const d = { enabled: () => true, index: { map, building: true }, groupKey: (n) => n,
+    withSource: (a) => a, logos: new Map() };
+  const result = await route(d)({ label: "Zulu" });
+  assert.deepEqual(result.body.albums.map((a) => a.title), sorted);
+  assert.deepEqual(albums.map((a) => a.title), names);
+  let list;
+  mountLabelsList({ get: (_, handler) => { list = handler; } }, {
+    enabled: d.enabled, connected: () => true, labels: () => d.index,
+    albums: () => ({ count: names.length }), merges: new Map()
+  });
+  list({}, { json: ({ labels }) => assert.deepEqual(labels.map((l) => l.title), sorted) });
+});

@@ -40,8 +40,7 @@
  *  THE SOFTENING IS A DOWNSCALE, NOT A BLUR. `ctx.filter = 'blur()'` is not
  *  dependable across the browsers this runs in, so the ground is the cover
  *  drawn into a 24px offscreen canvas and scaled back up — bilinear
- *  interpolation does the work. That is the same trick the app's own ambient
- *  layer uses (see #modal-ambient in style.css), and it costs one tiny draw.
+ *  interpolation does the work for the cost of one tiny draw.
  *
  *  The card stays dark in every theme. It is a standalone image that will be
  *  seen outside the app, on backgrounds nobody here controls, and the wordmark

@@ -848,9 +848,7 @@ main { padding-top: calc(var(--topbar-h) + 14px); }
 .modal-close { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 12px; z-index: 2; }
 
 .modal-body {
-  /* Positioned (NO z-index) so it paints above the #modal-ambient glow layer
-     (positioned, z-index:0, earlier in the DOM) WITHOUT creating a stacking
-     context — the np popovers inside (z-index:6) must keep beating the pinned
+  /* No stacking context here. The now-playing popovers must stay above the pinned
      close/share buttons (z-index:2) in the panel's context. */
   position: relative;
   display: flex; flex-direction: column;
@@ -3942,49 +3940,15 @@ body.show-quality .album-quality { display: block; }
 
 /* ------------------------------------------------------------------ */
 /*  Album detail refresh — Home-language styling (v1.6.6 onward)       */
-/*  The detail modal borrows the Home screen's visual language:        */
-/*  1. an ambient blurred-cover glow washing the top of the panel,     */
 /*  2. Tracks + "About this album" as tinted 16px panels with the      */
 /*     Home cut-off watermark treatment (vinyl / quote marks),         */
 /*  3. softer hairline track separators tuned for tinted panels,       */
-/*  4. the np-mode Queue tab as the same panel (queue motif + glow),   */
+/*  4. the np-mode Queue tab as the same panel with a queue motif,    */
 /*  5. tappable track rows with per-track Play now / Queue actions.     */
 /*  (A v1.6.9 Now-playing panel was tried and reverted in v1.6.12 —     */
 /*  that screen is deliberately Roon-style.)                            */
 /*  Deliberately quiet: low opacities, existing Home tint variables.   */
 /* ------------------------------------------------------------------ */
-
-/* 1 — Ambient cover glow. Absolutely positioned inside .modal-panel
-   (which already has overflow:hidden), so it sits behind the scrolling
-   body as a fixed wash. scale() pushes the blur's fringed edges outside
-   the panel; the mask fades it to nothing well above mid-panel so text
-   further down never sits on it. Decorative only: pointer-events none. */
-.modal-ambient {
-  position: absolute; top: 0; left: 0;
-  width: 100%; height: 46%;
-  max-height: 420px;
-  object-fit: cover;
-  /* The source is a tiny 96px cover (see setModalAmbient) — upscaling it to
-     panel width does most of the smoothing, so a light blur finishes the job
-     at a fraction of the old 30px-on-800px raster cost while looking the
-     same: a faint image of the album under the art, not just a colour wash. */
-  filter: blur(12px) saturate(1.1);
-  transform: scale(1.5);
-  opacity: .26;
-  -webkit-mask-image: linear-gradient(to bottom, black 0%, rgba(0,0,0,.6) 60%, transparent 100%);
-          mask-image: linear-gradient(to bottom, black 0%, rgba(0,0,0,.6) 60%, transparent 100%);
-  pointer-events: none;
-  z-index: 0;
-}
-/* Light theme: a blurred cover over a white panel reads stronger than the
-   same opacity over near-black, so pull it back further. */
-[data-theme="light"] .modal-ambient { opacity: .17; }
-/* Off on every screen now: Roon's album and queue screens are flat black, and
-   a blurred cover wash behind flat rows is the last piece of the card-era look.
-   The element, its JS (setModalAmbient / window.__setModalAmbient) and the
-   transport poll that keeps it pointed at the playing track are all left in
-   place, so restoring it is a one-line change rather than a rebuild. */
-.modal-ambient { display: none; }
 
 /* 2 — Home-style tinted panels. The panel shell, watermark placement, theme
    flip, and the Tracks panel's vinyl motif are all SHARED with the Home

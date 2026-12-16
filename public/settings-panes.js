@@ -270,12 +270,9 @@
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => done(undefined), { once: true });
     else done(undefined);
   });
-  fetch("/api/settings/display", { cache: "no-store" })
-    .then((r) => (r.ok ? r.json() : null))
-    .then(async (j) => {
+  loaded().then(() => /** @type {any} */ (window).RouenStart.boot.display)
+    .then((j) => {
       if (!j || j.lite !== true) return;
-      // The answer can come before away.js has run (2.0.6-t10): wait for the page's scripts, then hide.
-      await loaded();
       document.documentElement.classList.add("rouen-lite");
       // Away from home with its Tailscale (2.0.6-t10; the owner, 2026-11-24: away from home in Rouen Lite shelved,
       // "Remove it and tailscale from Rouen lite only"). away.js inserts its entry before this answer comes.

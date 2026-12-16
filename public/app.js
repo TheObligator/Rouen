@@ -859,7 +859,7 @@
     const layout = changed.has("settings") && !first
       // Both catch their own failures and keep what is showing; this only stops
       // an unexpected throw from also skipping the row refresh below.
-      ? Promise.all([loadHomeLayout(), applyFeatureMenuFromServer()]).catch((e) => console.error("[live] layout:", e))
+      ? Promise.all([loadHomeLayout(), window.RouenStart.menu()]).catch((e) => console.error("[live] layout:", e))
       : Promise.resolve();
     // Off screen, nothing is fetched: showHome asks every row again on the way
     // back in. On screen — even under an open album — the rows are brought up
@@ -5856,17 +5856,6 @@
   let currentSource = "random";
   let currentSourceZoneId = null;
 
-  // Ambient glow layer behind the modal header — mirrors the cover image so
-  // the blur always matches the art shown. Same URL as #modal-img, so the
-  // browser serves it from cache (no second fetch). Pass null to hide.
-  const modalAmbient = document.getElementById("modal-ambient");
-  // The glow behind the album view (public/album-cover.js, 2.0.9-t11).
-  function setModalAmbient(url) { window.RouenAlbumCover.ambient(modalAmbient, url); }
-  // The transport poll (separate closure) re-points the big art when the
-  // playing track changes album; it uses this bridge to keep the Queue tab's
-  // ambient glow on the same album.
-  window.__setModalAmbient = setModalAmbient;
-
   function setModalArtist(subtitle, names) {
     // `names` is the server's library-validated split (/api/album `artists`):
     // it also breaks on comma/&/+/and, but only when a fragment is a known
@@ -6071,7 +6060,6 @@
     const cover = album.image_key ? `/api/image/${encodeURIComponent(album.image_key)}?size=800` : album.image_url || null;
     window.RouenAlbumCover.show(modalImg, cover);
     modalImg.style.display = cover ? "" : "none";
-    setModalAmbient(cover);
     modal.classList.remove("hidden");
     document.body.style.overflow = "hidden";
     paintAlbumSteps();
@@ -6175,7 +6163,6 @@
       if (j.album.image_key) {
         const cover = `/api/image/${encodeURIComponent(j.album.image_key)}?size=800`;
         window.RouenAlbumCover.show(modalImg, cover);
-        setModalAmbient(cover);
       }
     }
     const wrap = document.querySelector(".track-list-wrap");
@@ -7029,7 +7016,6 @@
       const cover = `/api/image/${encodeURIComponent(album.image_key)}?size=800`;
       window.RouenAlbumCover.show(modalImg, cover);
       modalImg.style.display = "";
-      setModalAmbient(cover);
     }
 
     // Only accept server title if it matches what we expected — guards against
@@ -8966,6 +8952,7 @@
   // A key absent from `state` leaves that entry alone, so one failed lookup
   // cannot hide the other feature's entry.
   window.__applyFeatureMenu = (state) => {
+    Object.keys(state).forEach(window.RouenStart.changed);
     const labelsItem = document.getElementById("menu-item-labels");
     if (labelsItem && typeof state.labels === "boolean") {
       labelsItem.classList.toggle("hidden", !state.labels);
@@ -8986,36 +8973,6 @@
     }
   };
 
-  // Ask at boot. Two independent calls, so an older server or a transient
-  // error on one endpoint does not decide the other entry's visibility.
-  async function applyFeatureMenuFromServer() {
-    const state = {};
-    try {
-      const r = await fetch("/api/settings/labels");
-      if (r.ok) state.labels = !!(await r.json()).enabled;
-    } catch (e) { /* leave the Labels entry as the markup has it */ }
-    try {
-      const r = await fetch("/api/settings/smart-picks");
-      if (r.ok) state.picks = !!(await r.json()).enabled;
-    } catch (e) { /* leave the Smart Picks entry as the markup has it */ }
-    try {
-      const r = await fetch("/api/settings/discover");
-      if (r.ok) state.discover = !!(await r.json()).enabled;
-    } catch (e) {
-      // Left as the markup has it, which for Discover is HIDDEN — unlike the
-      // two above it is off for everyone until asked for, so a failed lookup
-      // must not offer a menu entry that leads to an empty screen.
-    }
-    try {
-      const r = await fetch("/api/settings/display");
-      if (r.ok) state.display = !!(await r.json()).enabled;
-    } catch (e) {
-      // Hidden, as the markup has it, and the idle timer stays put: with the
-      // switch unknown, /display may only say "turned off".
-    }
-    window.__applyFeatureMenu(state);
-  }
-
   // The artist page's tiles (artistViewEntries, its only user): whole-library
   // offsets, which is a tile's default since v1.9.2 — they open, step and
   // multi-select there whatever filter is on.
@@ -9028,7 +8985,7 @@
 
   // The start (public/app-start.js, 2.0.10-t31): the last Home painted from cache, then asked until the server answers.
   window.RouenStart({
-    layout: loadHomeLayout, menu: applyFeatureMenuFromServer, hydrate: () => !activeFilter && hydrateHomeFromCache(),
+    layout: loadHomeLayout, hydrate: () => !activeFilter && hydrateHomeFromCache(),
     setBanner, loadZones,
     // Home is the landing view; the album wall loads lazily when the user enters it (menu → Random albums / a genre /
     // filter / labels). Exception: a genre/tag filter that survived a reload (restored from localStorage above) means
@@ -9545,10 +9502,7 @@
 
   // Populate the Roon-style now-playing screen from the live zone state.
   function updateNpScreen() {
-    // Big art + ambient glow track the playing album on BOTH np-mode tabs —
-    // the Queue tab hides the art but shows the glow — so update them BEFORE
-    // the tab-album gate below (onNowPlayingScreen() is false on tab-queue,
-    // which would otherwise leave the glow stale across album changes).
+    // Keep the big art current across both now-playing tabs.
     const np = currentZone && currentZone.now_playing;
     const npModeVisible = modalEl
       && !modalEl.classList.contains("hidden")
@@ -9556,8 +9510,6 @@
     if (npModeVisible && bigArt && np && np.image_key && np.image_key !== lastNpImgKey) {
       bigArt.src = "/api/image/" + encodeURIComponent(np.image_key) + "?size=800";
       lastNpImgKey = np.image_key;
-      // Same URL as the big art, so the browser serves it from cache.
-      if (window.__setModalAmbient) window.__setModalAmbient(bigArt.src);
     }
 
     if (!npTrack || !onNowPlayingScreen()) return;
@@ -10582,12 +10534,11 @@ document.body.appendChild(Object.assign(document.createElement("script"), { src:
     show(PHASE[phase] || "Updating\u2026");
   }
 
-  async function check() {
+  async function check(answer) {
     if (applying) return;
     try {
-      const r = await fetch("/api/update/status", { cache: "no-store" });
-      if (!r.ok) return;
-      const s = await r.json();
+      const s = await (answer || window.RouenStart.read("/api/update/status"));
+      if (!s || applying) return;
       const ph = s.apply && s.apply.phase;
       if (ph === "downloading" || ph === "extracting" || ph === "restarting") {
         showProgress(ph); startPoll(s.latest); return;
@@ -10673,7 +10624,7 @@ document.body.appendChild(Object.assign(document.createElement("script"), { src:
   // dismissal lets the banner's error/retry states show normally afterwards.
   window.__applyUpdateNow = () => { setDismissed(""); btnNow.click(); };
 
-  check();
+  check(window.RouenStart.boot.update);
   setInterval(check, 15 * 60 * 1000);
 })();
 
@@ -12232,9 +12183,8 @@ document.body.appendChild(Object.assign(document.createElement("script"), { src:
   if (!banner) return;
   const DISMISS_KEY = "rra-docker-migrated";
   if (localStorage.getItem(DISMISS_KEY)) return;
-  fetch("/api/update/status", { cache: "no-store" })
-    .then((r) => r.json())
-    .then((s) => { if (!s.is_docker) banner.classList.remove("hidden"); })
+  window.RouenStart.boot.update
+    .then((s) => { if (s && !s.is_docker) banner.classList.remove("hidden"); })
     .catch(() => { /* migration banner is non-critical; stays hidden on error */ });
   if (dismiss) {
     dismiss.addEventListener("click", () => {

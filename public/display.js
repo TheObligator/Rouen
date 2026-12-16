@@ -10,8 +10,7 @@
  *    (whatever /api/display/content found for the current album),
  *  - Nest-Hub-style progress strip along the bottom,
  *  - honours the Settings toggle: when off it fetches nothing and shows a
- *    "turned off" note (re-checked every 30s so flipping the toggle works
- *    without touching the wall device).
+ *    "turned off" note and checks settings every minute.
  */
 
 (() => {
@@ -35,7 +34,7 @@
   let enabled       = false;
   let rotateSecs    = 10;
   let zoneId        = null;
-  let zoneStoppedAt = 0;        // when the pinned-less zone stopped playing
+  let nextSearch    = 0;        // when an unpinned display should look for another zone
   let np            = null;     // current now_playing
   let albumKey      = "";       // artist||album of the loaded content
   let slides        = [];       // [{kind, ...}]
@@ -107,28 +106,28 @@
     return (active || zones[0]).zone_id;
   }
 
-  // ---- Poll loop ----------------------------------------------------------
   async function tick() {
-    if (!enabled) return;
+    if (!enabled || document.hidden) return;
     try {
       if (!zoneId) zoneId = await pickZone();
       if (!zoneId) { showIdle(); return; }
       const j = await jget("/api/zone-state?zone=" + encodeURIComponent(zoneId));
       const zone = j && j.zone;
-      if (!zone) { zoneId = null; showIdle(); return; }
+      if (!zone) { zoneId = null; nextSearch = 0; showIdle(); return; }
       playing = zone.state === "playing" || zone.state === "loading";
       np = zone.now_playing || null;
       // Cheap on every poll: returns immediately unless the track key changed.
       loadWaveform();
 
-      // Unpinned displays follow the music: if this zone has been quiet for
-      // 30s, look for another zone that IS playing.
+      // Keep checking this zone every 2s. After 30s of quiet, search for
+      // another playing zone every 10s, even when the first search misses.
       if (!ZONE_PARAM) {
-        if (playing) zoneStoppedAt = 0;
-        else if (!zoneStoppedAt) zoneStoppedAt = Date.now();
-        else if (Date.now() - zoneStoppedAt > 30000) {
+        if (playing) nextSearch = 0;
+        else if (!nextSearch) nextSearch = Date.now() + 30000;
+        else if (Date.now() >= nextSearch) {
+          nextSearch = Date.now() + 10000;
           const next = await pickZone();
-          if (next && next !== zoneId) { zoneId = next; zoneStoppedAt = 0; return; }
+          if (next && next !== zoneId) { zoneId = next; nextSearch = 0; return; }
         }
       }
 
@@ -735,16 +734,14 @@
   if (ppQueue) ppQueue.addEventListener("click", () => ppAction("queue", ppQueue));
   if (ppClose) ppClose.addEventListener("click", closePlayPanel);
 
-  // ---- Boot ---------------------------------------------------------------
-  // The settings check is the wake mechanism while the display is toggled off —
-  // it's the ONLY request made in that state (tick() bails when !enabled, so no
-  // zone/content polling happens). Self-scheduling: 30s while on, 60s while off.
+  // Only settings poll while off, so re-enabling the display wakes it.
   function scheduleSettingsCheck() {
     setTimeout(() => {
       checkSettings().finally(scheduleSettingsCheck);
     }, enabled ? 30000 : 60000);
   }
   checkSettings().then(() => { if (enabled) tick(); }).finally(scheduleSettingsCheck);
-  setInterval(() => { if (enabled) tick(); }, 2000);
-  setInterval(paintProgress, 250);
+  document.addEventListener("visibilitychange", tick);
+  setInterval(tick, 2000);
+  setInterval(() => { if (!document.hidden) paintProgress(); }, 250);
 })();

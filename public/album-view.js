@@ -162,10 +162,6 @@
   <div id="album-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-backdrop" data-close></div>
     <div class="modal-panel">
-      <!-- Ambient glow: the album cover, heavily blurred and faded, washes the
-           top of the panel so each album tints its own detail view (decorative
-           only — hidden from AT, never intercepts taps). -->
-      <img id="modal-ambient" class="modal-ambient hidden" alt="" aria-hidden="true">
       <!-- Full screen (a phone held upright) this is a back chevron: the panel
            is somewhere you came FROM the grid. From 720px up the album view is
            a card hovering over the page, and a card closes with an × (v1.8.75).

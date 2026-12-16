@@ -1,6 +1,6 @@
 // @ts-check
 /*
- * album-cover.js — the album view's cover, and the glow layer behind it (2.0.9-t11).
+ * album-cover.js — the album view's cover (2.0.9-t11).
  *
  * Opening an album after another showed the one before for a moment (the owner, 2026-12-11). The title, artist and
  * tracks were replaced as the view opened, but the cover was only given a new src, and an <img> given a new src keeps
@@ -8,7 +8,7 @@
  * for an 800px cover from the owner's server. A cover not yet loaded is now hidden until it has loaded or failed; one
  * the browser already holds is complete at once and never hidden, so reopening an album does not blink.
  *
- * window.RouenAlbumCover: show(img, url) and ambient(img, url). app.js calls both.
+ * window.RouenAlbumCover: show(img, url).
  */
 (function () {
   "use strict";
@@ -41,23 +41,5 @@
     if (img.complete && img.naturalWidth > 0) done();
   }
 
-  /**
-   * The ambient glow behind the album view: a tiny 96px cover, since it is blurred anyway (Safari otherwise keeps a
-   * full-size blurred layer composited behind the scrolling body). Only /api/image URLs carry a size; anything else
-   * passes through. style.css has it display:none on every screen since the flat look; restoring it is one line there.
-   * @param {HTMLImageElement | null} img
-   * @param {string | null} url
-   */
-  function ambient(img, url) {
-    if (!img) return;
-    if (url) {
-      img.src = url.includes("/api/image/") ? url.replace(/([?&])size=\d+/, "$1size=96") : url;
-      img.classList.remove("hidden");
-    } else {
-      img.removeAttribute("src");
-      img.classList.add("hidden");
-    }
-  }
-
-  /** @type {any} */ (window).RouenAlbumCover = { show, ambient };
+  /** @type {any} */ (window).RouenAlbumCover = { show };
 })();

@@ -30,11 +30,12 @@
     paint();
   }
 
-  async function read() {
-    try {
-      const r = await fetch("/api/settings/display", { cache: "no-store" });
-      if (r.ok) apply(await r.json());
-    } catch (e) { /* unreachable: the page stays as it was last drawn */ }
+  const start = /** @type {any} */ (window).RouenStart;
+  let revision = 0;
+  async function read(answer = start.read("/api/settings/display")) {
+    const current = ++revision;
+    const j = await answer;
+    if (current === revision) apply(j);
   }
 
   function addBlock() {
@@ -64,6 +65,7 @@
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error || j.shelf !== want) throw new Error(j.error || "The Shelf's switch didn't save");
+      revision++;
       apply(j);
     } catch (e) {
       cb.checked = on;   // refused or unreachable: the switch shows what is kept, not what was asked
@@ -74,7 +76,7 @@
 
   addBlock();
   paint();
-  read();
+  read(start.boot.display);
   const follow = () => {
     const live = /** @type {any} */ (window).__live;
     if (live) live.on((/** @type {Set<string>} */ changed, /** @type {boolean} */ first) => { if (changed.has("settings") && !first) read(); });

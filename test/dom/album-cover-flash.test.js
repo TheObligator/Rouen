@@ -53,6 +53,7 @@ const DRIVER = `
   await window.__sleep(600);
   window.__openAlbum({ offset: 10, title: "Alpha", subtitle: "Ann Artist", image_url: ${JSON.stringify(RED)} }, {});
   await window.__sleep(900);
+  T("ambient", !!modal.querySelector("#modal-ambient[src]"));
   T("a_cover", painted(img));
   T("a_text", /Alpha Track One/.test(modal.innerText));
 
@@ -76,6 +77,7 @@ test("opening an album after another never shows the one before: its cover is hi
   { skip: !harness.available && "no chromium" }, () => {
     const r = harness.renderPage({ name: "album-cover-flash", stub: STUB, driver: DRIVER, windowSize: "1200x900" });
     harness.assertNoPageError(assert, r);
+  assert.equal(r.ambient, false, "the invisible glow must not request a second cover");
     const red = RED.slice(-20), blue = BLUE.slice(-20);
     assert.equal(r.a_cover, red, "A's cover shows once loaded");
     assert.equal(r.a_text, true);

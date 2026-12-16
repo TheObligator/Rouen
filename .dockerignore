@@ -26,3 +26,6 @@ dist
 # The Android app's source (dev/design/android-app.md §4.8): built by its own workflow
 # (android.yml), never read by the server.
 android
+test
+.claude
+docker-compose.yml

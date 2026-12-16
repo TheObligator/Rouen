@@ -13,9 +13,12 @@ COPY musicdnet/*.go ./
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     go build -trimpath -ldflags "-s -w -X main.version=server" -o /out/musicdnet .
 
-FROM node:20-bookworm-slim
+# Use the same Node ABI and system libraries for native modules and the server.
+FROM node:20-bookworm-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tar && rm -rf /var/lib/apt/lists/*
 
-RUN apt-get update && apt-get install -y git tar python3 make g++ && rm -rf /var/lib/apt/lists/*
+FROM base AS dependencies
+RUN apt-get update && apt-get install -y git python3 make g++ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -29,6 +32,9 @@ COPY package*.json ./
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 RUN npm install --omit=dev --no-audit --no-fund --loglevel=error
 
+FROM base
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
 
 COPY --from=tsnet /out/musicdnet /usr/local/bin/musicdnet
@@ -50,7 +56,7 @@ ENV DOCKER=1
 ARG MUSICD_IMAGE=""
 ENV MUSICD_IMAGE=$MUSICD_IMAGE
 
-CMD ["npm","start"]
+CMD ["node","launcher.js"]
 
 # Server releases are installed as whole images by the host.
 ENV ROUEN_IMAGE_MANAGED=1 ROUEN_NATIVE=off
