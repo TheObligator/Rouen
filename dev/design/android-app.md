@@ -606,6 +606,19 @@ app (Mandarin's `DownloadsBridge.kt` and `public/app/android-downloads.js`). Rou
 
 ### 4.12 Updates in the app (v1.9.72-t9)
 
+**TheObligator/Rouen fork.** On `obligator`, bump the package version with each Android change.
+The Android workflow tests and publishes the ARM64 app when the app, bundled page, network helper
+or publishing code changes. It also supports manual runs. Each version gets an `android-<version>`
+release. The in-app updater reads `rouen-android.json` on `android-current`, which points to the
+versioned APK. GitHub Latest stays with the server. The existing public debug key allows in-place
+upgrades, so install only from a trusted source.
+
+In Obtainium, track `https://github.com/TheObligator/Rouen` as a GitHub source. Enable fallback
+to older releases so it can skip server releases. To restrict results to Android builds, filter
+release titles with `^Rouen for Android ` and exclude pre-releases.
+
+**Upstream update flow**
+
 The owner, 2026-10-29: "I also want app and server update checks within the android app like I have in Mandarin".
 
 - **Rouen's own update is unchanged.** The app shows Rouen's page, so the page's update offer and Settings → Updates

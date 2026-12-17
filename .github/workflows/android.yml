@@ -1,0 +1,68 @@
+name: Rouen Android
+on:
+  push:
+    branches: [obligator]
+    paths:
+      - 'android/**'
+      - '!android/lite/**'
+      - 'musicdnet/**'
+      - 'public/**'
+      - '.github/workflows/android.yml'
+      - '.github/scripts/android_release.py'
+      - '.github/scripts/test_android_release.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rouen-android
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'TheObligator/Rouen' && github.ref == 'refs/heads/obligator'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check release rules and read package version
+        id: v
+        run: |
+          python3 -B .github/scripts/test_android_release.py
+          python3 -B .github/scripts/android_release.py version >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: musicdnet/go.mod
+          cache-dependency-path: musicdnet/go.sum
+      - name: Install Android build tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Build the ARM64 network helper
+        working-directory: musicdnet
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          mkdir -p ../android/app/src/main/jniLibs/arm64-v8a
+          GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
+            -ldflags="-s -w -X main.version=$VERSION" \
+            -o ../android/app/src/main/jniLibs/arm64-v8a/libmusicdnet.so .
+      - name: Run Android tests and build the signed APK
+        working-directory: android
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          CODE: ${{ steps.v.outputs.code }}
+        run: |
+          ./gradlew --no-daemon :app:testReleaseUnitTest :app:assembleRelease \
+            -ProuenVersionName="$VERSION" -ProuenVersionCode="$CODE"
+      - name: Verify and publish for Obtainium and the in-app updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/android_release.py publish android/app/build/outputs/apk/release/app-release.apk
