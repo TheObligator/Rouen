@@ -76,3 +76,19 @@ test("only an opted-in read gets a preview, separate from Roon's true state",()=
   assert.equal(z.state,"stopped");
   assert.equal(z.now_playing,null);
 });
+
+test("the phone identity survives a custom Roon name and source controls without a control key", (t) => {
+  const { createDevices } = require("../../lib/phone/devices");
+  const phones = createDevices({ host: () => "h", makePlayer: () => ({ zoneName: "Rouen Pixel", start() {}, stop() {} }) });
+  t.after(() => phones.stopAll());
+  phones.hello({ device_id: "a".repeat(32), name: "Pixel", quality: "opus" });
+  const out = { output_id: "o", zone_id: "z", display_name: "My phone", source_controls: [{ display_name: "Rouen Pixel" }] };
+  const zones = { z: { zone_id: "z", display_name: "My phone", outputs: [out] }, z2: KITCHEN };
+  const { call } = rig({ core: {}, zones, outputs: { o: out } }, { phoneName: z => phones.phoneName(z, zones) });
+  const list = call("/api/zones").body.zones;
+  assert.equal(list[0].phone_zone, null);
+  assert.equal(list[1].display_name, "My phone");
+  assert.equal(list[1].phone_zone, "Rouen Pixel");
+  assert.deepEqual(list[1].outputs[0].source_controls, []);
+  assert.equal(call("/api/outputs").body.outputs[0].phone_zone, "Rouen Pixel");
+});

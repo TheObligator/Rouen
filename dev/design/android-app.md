@@ -1503,6 +1503,10 @@ Keeping the Tailscale VPN is a must." Asked, they chose: the phone is a Roon zon
   server, beside the Core, that Roon names "Rouen <phone>". Everything is Roon's: the version tapped, TIDAL and Qobuz with
   Roon's own sign-ins, the queue, play counts and scrobbling, the zone's DSP and volume levelling (Settings → Audio
   Devices shows them, §15.6 of `native-remote.md`).
+- **Renaming a phone in Roon (TheObligator fork).** Rouen matches the original registered name against
+  the zone, output and source controls, then follows that output ID while the server is running. The zone
+  and output APIs expose the registered name as `phone_zone` and keep the custom display name. A group
+  or ambiguous match cannot become the phone's automatic playback destination.
 - **Rouen carries the sound** (§4.9's session): Roon's FLAC decoded as it comes and made into Opus 256 (or, the phone's
   choice, lossless FLAC at the source's rate), served to the app over HTTP. Roon itself only ever sends a Squeezebox
   lossless audio; the lossy step is Rouen's.

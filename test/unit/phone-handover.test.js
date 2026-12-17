@@ -9,6 +9,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createHandover, mountHandover } = require("../../lib/phone/handover");
 
+const { zoneNamed, containsPhone } = require("../../lib/phone/zone");
 const DEV = "a".repeat(32), OTHER = "b".repeat(32);
 const NP = (t) => ({ three_line: { line1: t } });
 
@@ -27,6 +28,8 @@ function rig(o = {}) {
     storage:o.storage, now:o.now,
     zones: () => { if (o.throws) throw new Error("Roon went away"); return zones; },
     devices: { zoneName: (id) => (id === DEV && o.hello !== false ? "Rouen Pixel" : id === OTHER ? "Rouen Tablet" : null),
+      zoneFor(id, all) { return zoneNamed(all, this.zoneName(id)); },
+      containsPhone(z) { return this.list().some(p => containsPhone(z, this.zoneName(p.device_id))); },
       list: () => [{ device_id: DEV }, { device_id: OTHER }] },
     control: (id, op, done) => { asked.push([op, id]); if (op === "pause" && zones[id].state === "playing") zones[id].state = "paused"; done(null); },
     transfer: (from, to, done) => {
@@ -313,4 +316,18 @@ test("only the latest phone arrival can send a queue to the same PC",async()=>{
   r.zones.pc=r.pc();
   await r.tick();
   assert.deepEqual(r.asked.filter(a=>a[0]==="transfer"),[["transfer","other","pc"]]);
+});
+
+test("a renamed phone keeps both handover directions and never becomes a home speaker", async () => {
+  const r = rig();
+  r.zones.phone.display_name = "My phone";
+  r.zones.phone.outputs = [{ display_name: "My phone", output_id: "out",
+    source_controls: [{ display_name: "Rouen Pixel" }] }];
+  assert.deepEqual(r.h.choices().map(z => z.id), ["kitchen", "lounge"]);
+  assert.equal((await r.h.take(DEV)).status, 200, "the phone exists even with no home queue");
+  r.play("lounge", "Blue Train");
+  assert.equal((await r.h.take(DEV)).body.moved, true);
+  assert.equal((await r.h.give(DEV)).body.moved, true);
+  assert.deepEqual(r.asked.filter(a => a[0] === "transfer"),
+    [["transfer", "lounge", "phone"], ["transfer", "phone", "lounge"]]);
 });

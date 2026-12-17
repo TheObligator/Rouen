@@ -84,16 +84,21 @@ test("wait for Roon Radio to release the destination and respect a refusal", () 
   assert.deepEqual([...enabled], ["pc"]);
 });
 
-test("phone take and give move radio both ways and leave playback paused", async () => {
+test("phone take and give move radio both ways and leave playback paused", async (t) => {
   const w = setup(["pc"]);
   const id = "a".repeat(32);
   const zones = {
     pc: {zone_id:"pc", display_name:"PC", state:"playing", now_playing:{three_line:{line1:"Track 2"}}},
-    phone: {zone_id:"phone", display_name:"Rouen Pixel", state:"stopped"},
+    phone: {zone_id:"phone", display_name:"My phone", state:"stopped",
+      outputs:[{output_id:"speaker", display_name:"My phone", source_controls:[{display_name:"Rouen Pixel"}]}]},
   };
+  const devices = require("../../lib/phone/devices").createDevices({ host: () => "h",
+    makePlayer: () => ({zoneName:"Rouen Pixel", start() {}, stop() {}, info: () => ({})}) });
+  t.after(() => devices.stopAll());
+  devices.hello({device_id:id, name:"Pixel", quality:"opus"});
   let tick;
   const h = createHandover({
-    zones: () => zones, devices: {zoneName: () => "Rouen Pixel", list: () => [{device_id:id}]},
+    zones: () => zones, devices,
     settings: {load: () => ({transferQueue:{out:true,in:true,homeZone:"pc"}})},
     every: fn => {tick=fn;}, sleep: async () => {}, log: () => {},
     control: (z,op,done) => {assert.equal(op,"pause"); zones[z].state="paused"; done(null);},

@@ -134,3 +134,17 @@ test("the zone poll reads network state without loading storage settings on a ne
   assert.equal(r.settings, 0);
   assert.equal(r.zone, "z-phone");
 });
+
+test("away, a renamed phone reappears after registration and keeps its own volume controls", { skip: !harness.available }, () => {
+  const renamed = stub("away", false)
+    .replace('display_name: "Lounge", state:', 'display_name: "Rouen Pixel", phone_zone: null, state:')
+    .replace('display_name: "Rouen Pixel", state:', 'display_name: "My phone", phone_zone: "Rouen Pixel", state:')
+    .replace('outputs: [{ display_name: "Rouen Pixel" }]', 'outputs: [{ display_name: "My phone" }]');
+  const result = harness.renderPage({ name: "phone-away-renamed", windowSize: "390x844", stub: renamed,
+    driver: DRIVER + 'T("volume",window.__rouenVolumeKeyAt(1));', budgetMs: 30000 });
+  harness.assertNoPageError(assert, result);
+  assert.equal(result.first, "No zones available", "an unrelated speaker with the default name stays hidden");
+  assert.deepEqual(result.now, { picked: "My phone", told: [true], app: "z-phone", kept: "z-lounge", offers: 0, pageLoads: 1 });
+  assert.equal(result.volume, "phone");
+  assert.equal(result.readsLater, 1);
+});

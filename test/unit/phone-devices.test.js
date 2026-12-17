@@ -223,3 +223,37 @@ test("a pending home transfer keeps the phone zone past the presence timeout, th
   sweep();
   assert.equal(P.made[0].running,false);
 });
+
+test("a renamed phone is identified from its raw source name and then its stable output ID", async (t) => {
+  const P = fakePlayers();
+  const D = createDevices({ host: () => "h", makePlayer: P.makePlayer });
+  t.after(() => D.stopAll());
+  D.hello({ device_id: ID, name: "Pixel", quality: "opus" });
+  P.made[0].info = () => ({ format: { quality: "opus" } });
+  const output = { output_id: "out", zone_id: "z", display_name: "My phone",
+    source_controls: [{ display_name: "Rouen Pixel" }] };
+  const zones = { z: { zone_id: "z", display_name: "My phone", outputs: [output] } };
+  const asked = [];
+  const call = api({ devices: D, zones: () => zones, control: (z, op, done) => { asked.push([z, op]); done(null); } });
+  const now = () => call("GET", "/api/phone/now", { query: { device_id: ID } });
+  assert.equal((await now()).body.zone_id, "z");
+  assert.equal(D.phoneName(zones.z, zones), "Rouen Pixel");
+  assert.equal(D.formatFor(zones.z, zones).kind, "opus");
+  assert.ok(D.containsPhone(zones.z));
+  delete zones.z;
+  zones.other = { zone_id: "other", display_name: "Rouen Pixel", outputs: [{ output_id: "speaker" }] };
+  assert.equal((await now()).body.zone_id, null, "never follow a different output with the old name");
+  zones.new = { zone_id: "new", display_name: "Changed again", outputs: [{ output_id: "out" }] };
+  assert.equal((await now()).body.zone_id, "new");
+  await call("POST", "/api/phone/control", { body: { device_id: ID, op: "next" } });
+  assert.deepEqual(asked, [["new", "next"]]);
+  zones.new.outputs.push({ output_id: "speaker2" });
+  assert.equal((await now()).body.zone_id, null, "a group is not a private phone destination");
+  assert.ok(D.containsPhone(zones.new));
+});
+
+test("duplicate source names cannot route a command by list order", () => {
+  const phone = id => ({ zone_id: id, display_name: id, outputs: [{ output_id: id,
+    source_controls: [{ display_name: "Rouen Pixel" }] }] });
+  assert.equal(zoneNamed({ a: phone("a"), b: phone("b") }, "Rouen Pixel"), null);
+});

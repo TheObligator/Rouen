@@ -6459,11 +6459,10 @@ function zoneSettings(zone) {
 }
 
 // The zone reads the screens poll (lib/routes/zones.js, moved out in v1.9.64).
-// The phones' formats come once the phones are mounted (mountAway, below): Now playing's badge (v1.9.72-t12; back, t67).
-/** @type {{ of: (zone: any) => any }} */
-const phoneFormats = { of: () => null };
+// The phone registry is mounted below, before any zone requests arrive.
 mountZoneReads(app, { connected: () => connection.reachable(), zones: () => zones, outputs: () => outputs, zoneSettings, noteLibraryClient, creditLinks,
-  phoneFormat: (zone) => phoneFormats.of(zone),
+  phoneFormat: zone => phoneDevices().formatFor(zone, zones),
+  phoneName: zone => phoneDevices().phoneName(zone, zones),
   preview: id => continueListening().preview(profiles.viewer()?.id, id) });
 
 // The genre/tag filter in a request: lib/filter-params.js since v1.9.72-t12.
@@ -11626,7 +11625,7 @@ const away = mountAway(app, { root: __dirname, port: PORT, version: pkg.version,
   transfer: radioTransfer.transfer,
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
   downloads: { dirOf: albumDirOf, readdir: filesIn, parseFile: wfParseFile, size: (f) => fs.statSync(f).size } });
-phoneFormats.of = away.devices.formatFor;
+function phoneDevices() { return away.devices; }
 // Reading a saved session never starts audio. A matched selection from
 // Recently played or the paused phone player is required to invoke it.
 const recovery = require("./lib/continue-listening").createContinue({
@@ -11636,8 +11635,7 @@ const recovery = require("./lib/continue-listening").createContinue({
     const prefs = loadPersistedSettings().transferQueue || {};
     return phone ? prefs.in !== false : prefs.out !== false;
   },
-  isPhone: z => (z.outputs || []).length <= 1 &&
-    away.devices.list().some(p => away.devices.zoneName(p.device_id) === z.display_name),
+  isPhone: z => !!away.devices.phoneName(z, zones),
   queue: peekQueueRaw, follow: radioTransfer.follow,
   refresh: id => handleRadioZone(zones[id], true),
   resolve: t => findSharedAlbum(t.album, t.artist),
@@ -11657,8 +11655,7 @@ async function restoreListeningSession(offset, zoneId, body) {
 }
 app.get("/api/phone/resume", (req,res) => {
   res.set("Cache-Control","no-store");
-  const name = away.devices.zoneName(String(req.query.device_id || ""));
-  const zone = name && Object.values(zones).find(z => z.display_name === name);
+  const zone = away.devices.zoneFor(String(req.query.device_id || ""), zones);
   res.json({ preview: zone ? recovery.preview(profiles.viewer()?.id,zone.zone_id) : null });
 });
 // Shuffle / repeat / Roon Radio for a zone: lib/routes/zone-settings.js (moved out in v1.9.72-t27, unchanged).

@@ -197,12 +197,15 @@ class CarLibrary(
 
     /** The phone's own Roon zone, by the name Rouen's hello gave it; waited for a few seconds after a cold start. */
     private fun phoneZone(a: Api): String? {
-        val name = Prefs.roonZone(context) ?: return null
         repeat(6) { i ->
-            val zones = a.get("/api/zones", 10_000).json()?.optJSONArray("zones")
-            if (zones != null) for (k in 0 until zones.length()) {
-                val z = zones.optJSONObject(k) ?: continue
-                if (z.optString("display_name") == name) return z.optString("zone_id").takeIf { it.isNotEmpty() }
+            val name = Prefs.roonZone(context)
+            if (name != null) {
+                val zones = a.get("/api/zones", 10_000).json()?.optJSONArray("zones")
+                if (zones != null) for (k in 0 until zones.length()) {
+                    val z = zones.optJSONObject(k) ?: continue
+                    val identity = if (z.has("phone_zone")) z.optString("phone_zone", "") else z.optString("display_name")
+                    if (identity == name) return z.optString("zone_id").takeIf { it.isNotEmpty() }
+                }
             }
             if (i < 5) Thread.sleep(1500)
         }

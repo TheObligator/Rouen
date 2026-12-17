@@ -5817,13 +5817,13 @@
       for (const z of zones) {
         const opt = document.createElement("option");
         opt.value = z.zone_id; opt.textContent = z.display_name;
+        if ("phone_zone" in z) opt.dataset.phoneZone = z.phone_zone || "";
         zoneSel.appendChild(opt);
       }
-      // When the last PC has gone away, prefer this phone to an arbitrary other room.
       let phone;
       try {
         const name = JSON.parse(window.RouenPhone?.localState?.() || "{}").roon_zone;
-        if (name) phone = zones.find(z => z.display_name === name);
+        if (name) phone = zones.find(z => ("phone_zone" in z ? z.phone_zone : z.display_name) === name);
       } catch { /* ordinary browser or no phone yet */ }
       selectedZoneId = (prev && zones.some(z => z.zone_id === prev)) ? prev : (phone || zones[0]).zone_id;
       zoneSel.value = selectedZoneId;

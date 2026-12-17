@@ -82,7 +82,7 @@
     try { mine = String(JSON.parse(b.localState()).roon_zone || ""); } catch (e) { return null; }   // no answer: no zone is the phone's
     const sel = /** @type {HTMLSelectElement | null} */ (document.getElementById("zone-select"));
     const opt = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
-    if (!mine || !opt || opt.textContent !== mine) return null;
+    if (!mine || !opt || (opt.dataset.phoneZone ?? opt.textContent) !== mine) return null;
     try { out = JSON.parse(b.output()).output; } catch (e) { out = null; }   // Android would not say: the step's name alone
     return { kind: "Phone", quality, name: "This phone", text: outWords(out) };
   }

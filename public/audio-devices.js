@@ -55,7 +55,7 @@
     const phone = z.zone_id === PHONE;
     const outputs = Array.isArray(z.outputs) ? z.outputs.map((/** @type {any} */ o) => o && o.display_name).filter(Boolean) : [];
     const name = String(z.display_name || "");
-    const ours = !phone && !!mine && name === mine;
+    const ours = !phone && !!mine && ("phone_zone" in z ? z.phone_zone : name) === mine;
     const sub = phone ? "Phone" : ours ? "This phone" : outputs.length > 1 ? outputs.join(" + ") : outputs[0] && outputs[0] !== name ? outputs[0] : "Roon";
     // Offline's This phone has no Roon settings: its card opens nothing (its streaming quality is on this page).
     const target = phone ? "" : "audio-device";

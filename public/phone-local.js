@@ -121,8 +121,8 @@
    * phone's own — its Roon zone ("Rouen <phone>", as the app's hello learned it) or This phone offline — and the app
    * moves the phone's own media volume; otherwise the press nudges the selected Roon zone, as before (window.__rouenVolumeKey,
    * app.js) and "roon" is answered. The phone plays Roon's stream at full gain, so its own volume is the volume. A
-   * group with the phone's zone in it is Roon's (its other outputs' volume); a zone renamed in Roon is not known as the
-   * phone's until the app's hello learns the new name.
+   * group with the phone's zone in it is Roon's (its other outputs' volume). A renamed phone keeps the identity
+   * supplied by the server alongside the visible name. Older servers only supply the visible name.
    * @param {number} delta  +1 or -1 @returns {"phone" | "roon"}
    */
   W.__rouenVolumeKeyAt = (delta) => {
@@ -130,7 +130,7 @@
     const sel = /** @type {HTMLSelectElement | null} */ (document.getElementById("zone-select"));
     const opt = sel && id ? Array.from(sel.options).find((o) => o.value === id) : null;
     const mine = String(state().roon_zone || "");
-    if (id === PHONE || (!!mine && !!opt && opt.textContent === mine)) return "phone";
+    if (id === PHONE || (!!mine && !!opt && (opt.dataset.phoneZone ?? opt.textContent) === mine)) return "phone";
     if (typeof W.__rouenVolumeKey === "function") W.__rouenVolumeKey(delta);
     return "roon";
   };
@@ -162,9 +162,11 @@
     const j = await res.clone().json().catch(() => null);
     if (!j || typeof j !== "object") return res;
     const mine = String(state().roon_zone || "");
-    const ours = (/** @type {any} */ name) => !!mine && name === mine;
-    if (Array.isArray(j.zones)) j.zones = j.zones.filter((/** @type {any} */ z) => z && ours(z.display_name));
-    if (Array.isArray(j.outputs)) j.outputs = j.outputs.filter((/** @type {any} */ o) => o && (ours(o.zone_name) || ours(o.display_name)));
+    // A null identity is authoritative, even if another room happens to have this phone's name.
+    const ours = (/** @type {any} */ z) => !!mine && z && ("phone_zone" in z
+      ? z.phone_zone === mine : z.display_name === mine || z.zone_name === mine);
+    if (Array.isArray(j.zones)) j.zones = j.zones.filter(ours);
+    if (Array.isArray(j.outputs)) j.outputs = j.outputs.filter(ours);
     return new Response(JSON.stringify(j), { status: res.status, statusText: res.statusText, headers: { "Content-Type": "application/json" } });
   };
   /**
@@ -237,10 +239,10 @@
     if (!sel || !sel.options.length) return;  // the page hasn't made its own pick yet
     const mine = String(state().roon_zone || "");
     const now = sel.options[sel.selectedIndex];
-    if (!mine || (now && now.value && now.textContent === mine)) return;
+    if (!mine || (now && now.value && (now.dataset.phoneZone ?? now.textContent) === mine)) return;
     if (Date.now() - Math.max(pickedAt, lastPick()) < AGAIN_MS) return;
     const j = await W.fetch("/api/zones", { cache: "no-store" }).then((/** @type {Response} */ r) => (r.ok ? r.json() : null)).catch(() => null);
-    if (!j || !Array.isArray(j.zones) || !j.zones.some((/** @type {any} */ z) => z && z.display_name === mine)) return;
+    if (!j || !Array.isArray(j.zones) || !j.zones.some((/** @type {any} */ z) => z && ("phone_zone" in z ? z.phone_zone : z.display_name) === mine)) return;
     pickedAt = Date.now();
     try { sessionStorage.setItem(AGAIN_KEY, String(pickedAt)); } catch (e) { /* storage refused: this page's own memory of it holds the 15 s */ }
     void zonesAgain();
