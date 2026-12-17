@@ -37,8 +37,8 @@ class PhoneLink(
         fun onCommand(cmd: JSONObject)
         /** Is a session open (the now-playing poll runs only then)? */
         fun sessionOpen(): Boolean
-        /** What Roon shows for this phone's zone, and its cover (null: none). Called on the link's thread. */
-        fun onNow(now: JSONObject, art: ByteArray?)
+        /** Publish timing immediately. The returned callback adds the cover if it is still loading. */
+        fun onNow(now: JSONObject, art: ByteArray?): (ByteArray) -> Unit
         /** Hello's answer (`away_address`, `away` among it). Called on the link's thread. */
         fun onHello(answer: JSONObject)
         /** Rouen did not answer at [Api.base] (nothing there, or no network). Called on the link's thread. */
@@ -215,13 +215,17 @@ class PhoneLink(
                 val j = if (r.code == 200) r.json() else null
                 if (j != null) {
                     val key = if (j.isNull("image_key")) "" else j.optString("image_key", "")
+                    if (!running) return
                     if (key != lastKey) {
-                        val art = if (key.isEmpty()) null else PageImages.cover(api, key, 512, IMAGE_MS)
-                        // A cover that did not come is asked for again on the next round.
-                        if (key.isEmpty() || art != null) lastKey = key
-                        lastArt = art
+                        lastKey = key
+                        lastArt = null
                     }
-                    if (running) host.onNow(j, lastArt)
+                    val updateCover = host.onNow(j, lastArt)
+                    if (key.isNotEmpty() && lastArt == null) {
+                        // A missing cover is retried on the next poll, without delaying the track clock.
+                        lastArt = PageImages.cover(api, key, 512, IMAGE_MS)
+                        if (running) lastArt?.let(updateCover)
+                    }
                 }
             } catch (e: IOException) {
                 Log.w(TAG, "now: ${e.message}")

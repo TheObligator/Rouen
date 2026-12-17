@@ -1,6 +1,5 @@
 package app.rouen.android
 
-import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -37,17 +36,16 @@ import kotlin.math.abs
 @OptIn(UnstableApi::class)
 class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) : ForwardingPlayer(inner) {
 
-    /** What Roon shows for this phone's zone; [at] is when [seekMs] was true. */
-    class Now(
+    /** What Roon shows for this phone's zone. */
+    data class Now(
         val title: String,
         val artist: String,
         val album: String,
-        val lengthMs: Long,
-        val seekMs: Long,
+        val progress: TrackProgress,
         val art: ByteArray?
-    ) {
-        val at: Long = SystemClock.elapsedRealtime()
-    }
+    )
+
+    private var sampleStreamMs = 0L
 
     private var now: Now? = null
     private var metadata: MediaMetadata? = null
@@ -68,6 +66,7 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
     /** Show [n] (main thread). */
     fun setNow(n: Now) {
         val before = currentPosition
+        sampleStreamMs = inner.currentPosition
         now = n
         val changed = publish(n)
         // A new track, or Roon seeking: the lock screen is told where it is now.
@@ -77,6 +76,14 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
             val new = positionInfo(after)
             for (l in proxies.values.toList()) l.onPositionDiscontinuity(old, new, Player.DISCONTINUITY_REASON_INTERNAL)
         }
+    }
+
+    /** Loading the cover can take seconds. Never let it reset progress or overwrite a newer song. */
+    fun setCover(sample: Now, art: ByteArray) {
+        if (now !== sample) return
+        val updated = sample.copy(art = art)
+        now = updated
+        publish(updated)
     }
 
     /** [text] said in the artist's place while Rouen can't be reached, or (null) what Roon shows again (main thread). */
@@ -92,7 +99,7 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
             .setTitle(n.title.ifEmpty { null })
             .setArtist(unreachable ?: n.artist.ifEmpty { null })
             .setAlbumTitle(n.album.ifEmpty { null })
-            .setDurationMs(if (n.lengthMs > 0) n.lengthMs else null)
+            .setDurationMs(n.progress.durationMs.takeIf { it > 0 })
             .setArtworkData(n.art, if (n.art != null) MediaMetadata.PICTURE_TYPE_FRONT_COVER else null)
             .build()
         val changed = md != metadata
@@ -185,6 +192,9 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
     // ---- What is shown: Roon's track, not the session stream -----------------------------
 
     override fun getMediaMetadata(): MediaMetadata = (if (local) null else metadata) ?: super.getMediaMetadata()
+    // Media3 hides the duration and position of live streams from Android Auto.
+    // The transport may be continuous even when the current song has a known duration.
+    override fun isCurrentMediaItemLive(): Boolean = roonLength() == null && super.isCurrentMediaItemLive()
     override fun getDuration(): Long = roonLength() ?: super.getDuration()
     override fun getContentDuration(): Long = roonLength() ?: super.getContentDuration()
     override fun getCurrentPosition(): Long = roonPosition() ?: super.getCurrentPosition()
@@ -198,15 +208,12 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
     }
     override fun isCurrentMediaItemSeekable(): Boolean = local && super.isCurrentMediaItemSeekable()
 
-    private fun roonLength(): Long? = if (local) null else now?.lengthMs?.takeIf { it > 0 }
+    private fun roonLength(): Long? = if (local) null else now?.progress?.durationMs?.takeIf { it > 0 }
 
     private fun roonPosition(): Long? {
         if (local) return null
         val n = now ?: return null
-        if (n.lengthMs <= 0) return null
-        var p = n.seekMs
-        if (inner.isPlaying) p += SystemClock.elapsedRealtime() - n.at
-        return p.coerceIn(0L, n.lengthMs)
+        return n.progress.positionAt(sampleStreamMs, inner.currentPosition)
     }
 
     private fun positionInfo(positionMs: Long): Player.PositionInfo {

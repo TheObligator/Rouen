@@ -1,0 +1,40 @@
+package app.rouen.android
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class TrackProgressTest {
+    @Test fun roonSecondsBecomeMediaSessionMilliseconds() {
+        val track = TrackProgress.fromRoon(JSONObject("""{"length":240,"seek":93.25}"""))
+        assertEquals(240000L, track.durationMs)
+        assertEquals(93250L, track.positionMs)
+        assertEquals(94250L, track.positionAt(500000, 501000))
+    }
+
+    @Test fun pauseBufferAndResumeUseTheAudioClock() {
+        val track = TrackProgress(240000, 90000)
+        assertEquals(93000L, track.positionAt(600000, 603000))
+        // A poll while paused supplies a new anchor at the same audio position.
+        val paused = TrackProgress.fromRoon(JSONObject("""{"length":240,"seek":93,"state":"paused"}"""))
+        assertEquals(93000L, paused.positionAt(603000, 603000))
+        assertEquals(94100L, paused.positionAt(603000, 604100))
+    }
+
+    @Test fun nextTrackAndRemoteSeekUseFreshAnchors() {
+        val next = TrackProgress.fromRoon(JSONObject("""{"length":180,"seek":0}"""))
+        assertEquals(0L, next.positionAt(450000, 450000))
+        assertEquals(1200L, next.positionAt(450000, 451200))
+        val seek = TrackProgress.fromRoon(JSONObject("""{"length":180,"seek":177}"""))
+        assertEquals(177000L, seek.positionAt(451200, 451200))
+        assertEquals(180000L, seek.positionAt(451200, 457000))
+        assertEquals(177000L, seek.positionAt(451200, 0))
+    }
+
+    @Test fun noDurationMeansNoInventedProgress() {
+        assertNull(TrackProgress.fromRoon(JSONObject("""{"length":null,"seek":5}""")).positionAt(0, 1000))
+        assertNull(TrackProgress.fromRoon(JSONObject()).positionAt(0, 1000))
+        assertEquals(0L, TrackProgress.fromRoon(JSONObject("""{"length":123,"seek":-1}""")).positionMs)
+        assertEquals(5000L, TrackProgress(5000, 5500).positionAt(20, 100))
+    }
+}

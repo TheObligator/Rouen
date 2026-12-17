@@ -548,7 +548,10 @@ A phone that plays a few seconds and moves on is diagnosed from the trail, not g
 
 **`GET /api/phone/now?device_id=`**
 - What Roon shows for the device's zone, from the official API's zones: `{title, artist, album, image_key, length,
-  seek, state}`. It feeds the notification and the lock screen.
+  seek, state}`. Both length and seek are in seconds. Android converts them to milliseconds for the media
+  session shared by Android Auto, the notification and the lock screen. Between samples the track position
+  advances by the audio played since the sample, so buffering and pauses do not count. A late cover updates
+  the artwork alone. Roon retains control of seeking during streaming.
 - Covers are `/api/image/<key>?size=512`, with the cookie.
 
 ### 4.11 Streaming and download settings (v1.9.72-t9)

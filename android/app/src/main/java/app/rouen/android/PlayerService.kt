@@ -167,7 +167,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 p.setMediaSource(SilenceMediaSource(duration * 1000L), item.positionMs)
                 p.prepare()
                 roon?.setNow(RoonPlayer.Now(item.title, item.artist, item.album,
-                    item.durationMs, item.positionMs, art))
+                    TrackProgress(item.durationMs, item.positionMs), art))
             }
         }
     }
@@ -424,16 +424,16 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         main.post { notSent(op) }
     }
 
-    override fun onNow(now: JSONObject, art: ByteArray?) {
+    override fun onNow(now: JSONObject, art: ByteArray?): (ByteArray) -> Unit {
         val n = RoonPlayer.Now(
             title = text(now, "title"),
             artist = text(now, "artist"),
             album = text(now, "album"),
-            lengthMs = now.optLong("length", 0L),
-            seekMs = now.optLong("seek", 0L),
+            progress = TrackProgress.fromRoon(now),
             art = art
         )
         main.post { if (!destroyed && session != null) roon?.setNow(n) }
+        return { cover -> main.post { if (!destroyed && session != null) roon?.setCover(n, cover) } }
     }
 
     private fun text(j: JSONObject, key: String): String = if (j.isNull(key)) "" else j.optString(key, "")

@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t6] — 2026-12-16
+
+- Report song duration and elapsed time to Android Auto and the lock screen in milliseconds. Keep progress steady through pauses, buffering and slow cover downloads.
+
 ## [2.1.1-t5] — 2026-12-16
 
 - Keep a renamed Android phone selectable over Tailscale and use its Roon output for queue transfers, playback controls and Android Auto.
