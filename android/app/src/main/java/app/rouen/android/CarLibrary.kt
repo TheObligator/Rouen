@@ -51,7 +51,7 @@ class CarLibrary(
     /** The item the phone's player holds now (main thread). */
     private val current: () -> MediaItem?,
     private val onBrowse: () -> Unit,
-) : MediaLibrarySession.Callback {
+) : CarControls() {
 
     // Threads that end when idle, so a service that stops leaves none behind. A tap has its own, never behind a listing.
     private val browse = pool(2)

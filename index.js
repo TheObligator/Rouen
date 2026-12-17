@@ -11618,11 +11618,11 @@ mountTransport(app, { connected: () => connection.reachable(), zones: () => zone
 // through your server itself, the official API otherwise and as the fallback (native-remote.md §19.8).
 const devicesFirst = createDevicesFirst({ official: () => (core ? core.services.RoonApiTransport : null), native: () => roonDirect.devices });
 function devicesTransferFirst() { return devicesFirst; }
-// The phones Rouen plays to, each a Roon zone of its own, and Tailscale built in for them away (lib/tailscale/mount.js,
-// dev/design/android-app.md §4.7, §4.9, §4.10, §4.23; v1.9.72-t7; back as a Roon zone in v1.9.72-t67).
+// Each phone has a Roon zone, with built-in Tailscale for use away from home (dev/design/android-app.md §4.10).
 const away = mountAway(app, { root: __dirname, port: PORT, version: pkg.version, ffmpeg: WFD.ffmpegPath, host: roonCoreHost,
   zones: () => zones, control: (zoneId, op, done) => nativeFirst.control(zoneId, op, (err) => done(err || null)),
   transfer: radioTransfer.transfer,
+  media: { transport: nativeFirst, settings: zoneSettings, applyAccepted: applyAcceptedZoneSettings },
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
   downloads: { dirOf: albumDirOf, readdir: filesIn, parseFile: wfParseFile, size: (f) => fs.statSync(f).size } });
 function phoneDevices() { return away.devices; }

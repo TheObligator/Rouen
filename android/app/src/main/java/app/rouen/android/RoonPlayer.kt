@@ -12,6 +12,7 @@ import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import kotlin.math.abs
+import org.json.JSONObject
 
 /**
  * The player as the media session sees it: the notification, the lock screen, headsets and
@@ -34,7 +35,11 @@ import kotlin.math.abs
  * this player's own.
  */
 @OptIn(UnstableApi::class)
-class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) : ForwardingPlayer(inner) {
+class RoonPlayer(
+    private val inner: Player,
+    private val media: (JSONObject) -> Unit = {},
+    private val ask: (String) -> Unit
+) : ForwardingPlayer(inner) {
 
     /** What Roon shows for this phone's zone. */
     data class Now(
@@ -42,7 +47,8 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
         val artist: String,
         val album: String,
         val progress: TrackProgress,
-        val art: ByteArray?
+        val art: ByteArray?,
+        val controls: TrackControls? = null
     )
 
     private var sampleStreamMs = 0L
@@ -57,18 +63,24 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
     var local = false
         set(on) {
             if (field == on) return
+            if (!on) {
+                // The continuous stream must never inherit a downloaded album's repeat or shuffle.
+                inner.repeatMode = Player.REPEAT_MODE_OFF
+                inner.shuffleModeEnabled = false
+            }
             field = on
             clearNow()
-            val c = availableCommands
-            for (l in proxies.values.toList()) l.onAvailableCommandsChanged(c)
+            notifyControls()
         }
 
     /** Show [n] (main thread). */
     fun setNow(n: Now) {
         val before = currentPosition
+        val previous = controls
         sampleStreamMs = inner.currentPosition
         now = n
         val changed = publish(n)
+        if (controls != previous) notifyControls()
         // A new track, or Roon seeking: the lock screen is told where it is now.
         val after = currentPosition
         if (changed || abs(after - before) > JUMP_MS) {
@@ -90,6 +102,7 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
     fun setUnreachable(text: String?) {
         if (text == unreachable) return
         unreachable = text
+        notifyControls()
         now?.let { publish(it) }
     }
 
@@ -113,6 +126,7 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
         if (now == null && metadata == null) return
         now = null
         metadata = null
+        notifyControls()
         val md = mediaMetadata
         for (l in proxies.values.toList()) l.onMediaMetadataChanged(md)
     }
@@ -128,6 +142,59 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
     override fun seekToNextMediaItem() = if (local) super.seekToNextMediaItem() else ask("next")
     override fun seekToPrevious() = if (local) super.seekToPrevious() else ask("previous")
     override fun seekToPreviousMediaItem() = if (local) super.seekToPreviousMediaItem() else ask("previous")
+
+    private val controls: TrackControls? get() = if (local || unreachable != null) null else now?.controls
+    private val canSeek: Boolean get() = controls?.seekable == true && roonLength() != null
+
+    private fun notifyControls() {
+        for (l in proxies.values.toList()) {
+            l.onAvailableCommandsChanged(availableCommands)
+            l.onShuffleModeEnabledChanged(shuffleModeEnabled)
+            l.onRepeatModeChanged(repeatMode)
+        }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        if (local) return super.seekTo(positionMs)
+        if (!canSeek || positionMs < 0) return
+        val sample = now ?: return
+        val c = sample.controls ?: return
+        val length = sample.progress.durationMs
+        val target = positionMs.coerceAtMost(length - 1)
+        media(c.request("seek", target / 1000.0))
+        // Consecutive jumps start from the requested position until Roon reports the result.
+        setNow(sample.copy(progress = TrackProgress(length, target)))
+    }
+
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        if (local) super.seekTo(mediaItemIndex, positionMs)
+        else if (mediaItemIndex == currentMediaItemIndex) seekTo(positionMs)
+    }
+
+    override fun seekToDefaultPosition(mediaItemIndex: Int) { if (local) super.seekToDefaultPosition(mediaItemIndex) }
+    override fun getSeekBackIncrement(): Long = if (local) super.getSeekBackIncrement() else TrackControls.JUMP_MS
+    override fun getSeekForwardIncrement(): Long = if (local) super.getSeekForwardIncrement() else TrackControls.JUMP_MS
+    override fun seekBack() = if (local) super.seekBack() else seekTo((currentPosition - seekBackIncrement).coerceAtLeast(0))
+    override fun seekForward() = if (local) super.seekForward() else seekTo(currentPosition + seekForwardIncrement)
+
+    override fun getShuffleModeEnabled(): Boolean = if (local) super.getShuffleModeEnabled() else controls?.shuffle == true
+    override fun setShuffleModeEnabled(enabled: Boolean) {
+        if (local) return super.setShuffleModeEnabled(enabled)
+        val c = controls ?: return
+        media(c.request("shuffle", enabled))
+        now = now?.copy(controls = c.copy(shuffle = enabled))
+        notifyControls()
+    }
+
+    override fun getRepeatMode(): Int = if (local) super.getRepeatMode() else controls?.repeatMode ?: Player.REPEAT_MODE_OFF
+    override fun setRepeatMode(mode: Int) {
+        if (local) return super.setRepeatMode(mode)
+        val c = controls ?: return
+        val loop = TrackControls.loopFor(mode) ?: return
+        media(c.request("loop", loop))
+        now = now?.copy(controls = c.copy(loop = loop))
+        notifyControls()
+    }
 
     // ---- Items set by a controller (Android Auto, §4.24): CarLibrary has already started what was tapped -----------
 
@@ -175,6 +242,11 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
             Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS,
             Player.COMMAND_SET_VOLUME
         )
+        .addIf(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, canSeek)
+        .addIf(Player.COMMAND_SEEK_BACK, canSeek)
+        .addIf(Player.COMMAND_SEEK_FORWARD, canSeek)
+        .addIf(Player.COMMAND_SET_SHUFFLE_MODE, controls != null)
+        .addIf(Player.COMMAND_SET_REPEAT_MODE, controls != null)
         .addAll(
             Player.COMMAND_PLAY_PAUSE,
             Player.COMMAND_STOP,
@@ -206,7 +278,7 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
         val length = roonLength() ?: return super.getBufferedPercentage()
         return ((roonPosition() ?: 0L) * 100 / length).toInt()
     }
-    override fun isCurrentMediaItemSeekable(): Boolean = local && super.isCurrentMediaItemSeekable()
+    override fun isCurrentMediaItemSeekable(): Boolean = if (local) super.isCurrentMediaItemSeekable() else canSeek
 
     private fun roonLength(): Long? = if (local) null else now?.progress?.durationMs?.takeIf { it > 0 }
 
@@ -254,6 +326,8 @@ class RoonPlayer(private val inner: Player, private val ask: (String) -> Unit) :
                 "hashCode" -> System.identityHashCode(self)
                 "toString" -> "RoonPlayer listener for $target"
                 "onAvailableCommandsChanged" -> { target.onAvailableCommandsChanged(availableCommands); null }
+                "onRepeatModeChanged" -> { target.onRepeatModeChanged(repeatMode); null }
+                "onShuffleModeEnabledChanged" -> { target.onShuffleModeEnabledChanged(shuffleModeEnabled); null }
                 "onMediaMetadataChanged" -> { target.onMediaMetadataChanged(mediaMetadata); null }
                 else -> try {
                     method.invoke(target, *(args ?: emptyArray()))

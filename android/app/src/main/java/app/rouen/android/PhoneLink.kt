@@ -6,6 +6,8 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -56,6 +58,7 @@ class PhoneLink(
     private val reports: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-state").apply { isDaemon = true } }
     private val controls: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-control").apply { isDaemon = true } }
     private val commandThread = Thread({ commandLoop() }, "phone-commands").apply { isDaemon = true }
+    private val refreshNow = Semaphore(0)
     private val nowThread = Thread({ nowLoop() }, "phone-now").apply { isDaemon = true }
 
     fun start() {
@@ -90,6 +93,19 @@ class PhoneLink(
             body.put("device_id", deviceId)
             val r = api.post("/api/phone/state", body, REQUEST_MS)
             if (r.code == 409) needHello = true
+        }
+    }
+
+    /** A track-specific action is never replayed on a new connection. Refresh even on rejection. */
+    fun media(action: JSONObject) {
+        if (!running) return
+        submit(controls) {
+            try {
+                val r = api.post("/api/phone/media", action.put("device_id", deviceId), REQUEST_MS)
+                if (r.code != 200) Log.w(TAG, "media command: HTTP ${r.code}")
+            } finally {
+                refreshNow.release()
+            }
         }
     }
 
@@ -230,7 +246,14 @@ class PhoneLink(
             } catch (e: IOException) {
                 Log.w(TAG, "now: ${e.message}")
             }
-            nap(NOW_MS)
+            try {
+                if (refreshNow.tryAcquire(NOW_MS, TimeUnit.MILLISECONDS)) {
+                    nap(300) // Allow Roon's zone subscription to report the new position.
+                    refreshNow.drainPermits()
+                }
+            } catch (_: InterruptedException) {
+                return
+            }
         }
     }
 

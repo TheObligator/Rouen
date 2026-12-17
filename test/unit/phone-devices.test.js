@@ -257,3 +257,51 @@ test("duplicate source names cannot route a command by list order", () => {
     source_controls: [{ display_name: "Rouen Pixel" }] }] });
   assert.equal(zoneNamed({ a: phone("a"), b: phone("b") }, "Rouen Pixel"), null);
 });
+
+test("phone media commands follow the displayed track on a renamed phone and never target a group", async (t) => {
+  const D = createDevices({ host: () => "h", makePlayer: fakePlayers().makePlayer });
+  t.after(() => D.stopAll());
+  D.hello({ device_id: ID, name: "Pixel", quality: "opus" });
+  const z = { zone_id: "z", display_name: "My phone", is_seek_allowed: true,
+    outputs: [{ output_id: "out", source_controls: [{ display_name: "Rouen Pixel" }] }],
+    now_playing: { length: 180, three_line: { line1: "Song" } },
+    settings: { shuffle: false, loop: "disabled", auto_radio: true } };
+  const sent = [];
+  let refused = false;
+  const call = api({ devices: D, zones: () => ({ z }), media: {
+    settings: zone => zone.settings, applyAccepted: (zone, patch) => Object.assign(zone.settings, patch),
+    transport: {
+      seek(zone, how, seconds, done) { sent.push([zone, how, seconds]); done(refused); },
+      change_settings(zone, patch, done) { sent.push([zone, patch]); done(refused); },
+    },
+  } });
+  const read = async () => (await call("GET", "/api/phone/now", { query: { device_id: ID } })).body.controls;
+  const { track, seekable } = await read();
+  assert.equal(seekable, true);
+  const send = async (op, value) => (await call("POST", "/api/phone/media", {
+    body: { device_id: ID, zone_id: "speaker", track, op, value },
+  })).code;
+  z.now_playing.seek_position = 15;
+  assert.equal(await send("seek", 64.8), 200);
+  assert.equal(await send("seek", 192), 200);
+  assert.equal(await send("shuffle", true), 200);
+  assert.equal(await send("loop", "loop_one"), 200);
+  assert.deepEqual(sent, [["z", "absolute", 65], ["z", "absolute", 179], ["z", { shuffle: true }], ["z", { loop: "loop_one" }]]);
+  refused = true;
+  assert.equal(await send("loop", "loop"), 502);
+  assert.deepEqual(await read(), { track, seekable: true, shuffle: true, loop: "loop_one" });
+  assert.equal(z.settings.auto_radio, true);
+  for (const [op, value] of [["seek", -1], ["seek", "45"], ["seek", Infinity], ["loop", "next"], ["shuffle", 1], ["auto_radio", false]]) {
+    assert.equal(await send(op, value), 400);
+  }
+  z.is_seek_allowed = false;
+  assert.equal((await read()).seekable, false);
+  assert.equal(await send("seek", 20), 409);
+  z.is_seek_allowed = true;
+  z.now_playing.three_line.line1 = "Another";
+  assert.equal(await send("seek", 20), 409);
+  z.now_playing.three_line.line1 = "Song";
+  z.outputs.push({ output_id: "other" });
+  assert.equal(await send("shuffle", false), 409);
+  assert.equal(sent.length, 5);
+});

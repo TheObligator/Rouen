@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t7] — 2026-12-16
+
+- Add Android Auto timeline seeking, 10-second jumps, shuffle and repeat for Roon playback and downloads. Check the phone zone and song before sending streaming controls to Roon.
+- Keep the playlist A–Z slider following scroll when a playlist is sorted before its first layout notification.
+
 ## [2.1.1-t6] — 2026-12-16
 
 - Report song duration and elapsed time to Android Auto and the lock screen in milliseconds. Keep progress steady through pauses, buffering and slow cover downloads.

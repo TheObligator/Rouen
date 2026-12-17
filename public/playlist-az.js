@@ -130,6 +130,9 @@
         if (typeof ResizeObserver === "function") sliders.delete(later);
         return;
       }
+      // Rows may first be built off the page. A sort can paint them after insertion
+      // before ResizeObserver runs, so restore scroll updates on that paint too.
+      sliders.add(later);
       const on = (mode() === "title" || mode() === "artist") && ol.getClientRects().length > 0 && rows().length > 1;
       const m = on ? measure() : null;
       const line0 = held || (m ? { top: m.top, height: m.floor - m.top } : null);
@@ -212,10 +215,10 @@
       .observe(ol, { attributes: true, attributeFilter: ["data-sort", "class"], subtree: true, childList: true, characterData: true });
     // The rows laid out again: back from an artist's page (on the shared listeners again), or grown.
     if (typeof ResizeObserver === "function") {
-      new ResizeObserver(() => { seen = null; if (ol.isConnected) sliders.add(later); later(); }).observe(ol);
+      new ResizeObserver(() => { seen = null; later(); }).observe(ol);
     }
-    // The rows scrolled, the screen resized: every slider's paint, through the one set of listeners below.
-    sliders.add(later);
+    // Without ResizeObserver even a detached list needs the shared listeners to see its first scroll.
+    if (typeof ResizeObserver !== "function") sliders.add(later);
     paint();
   }
 

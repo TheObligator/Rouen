@@ -207,7 +207,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         val player = buildPlayer()
         exo = player
         current = this
-        val r = RoonPlayer(player) { op -> ask(op) }
+        val r = RoonPlayer(player, { link?.media(it) }) { op -> ask(op) }
         roon = r
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
@@ -219,6 +219,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         AppLog.line("PLAYER", "the player started")
         val s = MediaLibrarySession.Builder(this, r, car).setSessionActivity(open).build()
         mediaSession = s
+        CarControls.attach(s)
         // The notification and lock screen follow a session only once it is added (or a
         // controller connects); playback started by Rouen has no controller, so it is added here.
         addSession(s)
@@ -355,6 +356,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         return ExoPlayer.Builder(this, renderers)
+            .setSeekBackIncrementMs(TrackControls.JUMP_MS)
+            .setSeekForwardIncrementMs(TrackControls.JUMP_MS)
             .setLoadControl(ahead)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(audio).setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(LOAD_RETRIES))
@@ -430,6 +433,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             artist = text(now, "artist"),
             album = text(now, "album"),
             progress = TrackProgress.fromRoon(now),
+            controls = TrackControls.fromRoon(now),
             art = art
         )
         main.post { if (!destroyed && session != null) roon?.setNow(n) }

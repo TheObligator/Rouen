@@ -548,11 +548,18 @@ A phone that plays a few seconds and moves on is diagnosed from the trail, not g
 
 **`GET /api/phone/now?device_id=`**
 - What Roon shows for the device's zone, from the official API's zones: `{title, artist, album, image_key, length,
-  seek, state}`. Both length and seek are in seconds. Android converts them to milliseconds for the media
+  seek, state, zone_id, controls}`. Both length and seek are in seconds. Android converts them to milliseconds for the media
   session shared by Android Auto, the notification and the lock screen. Between samples the track position
   advances by the audio played since the sample, so buffering and pauses do not count. A late cover updates
-  the artwork alone. Roon retains control of seeking during streaming.
+  the artwork alone. The optional controls include a track identifier, seek permission, shuffle and repeat.
 - Covers are `/api/image/<key>?size=512`, with the cookie.
+
+**`POST /api/phone/media`**
+- Send `{device_id, track, op, value}`. The server resolves the phone again and checks the zone, output and
+  track metadata against the identifier from the last sample. A mismatch returns 409. The app refreshes the
+  sample after each request and never retries a stale command.
+- `seek` takes absolute seconds, rounded and bounded to the track. Roon must allow seeking and report a duration.
+  `shuffle` takes a boolean. `loop` takes `disabled`, `loop` or `loop_one`.
 
 ### 4.11 Streaming and download settings (v1.9.72-t9)
 
@@ -1566,6 +1573,10 @@ this." Asked, they chose:
 
 - **The session.** The player service is a Media3 `MediaLibraryService`, and its session is a `MediaLibrarySession`
   whose callback is `CarLibrary.kt`. The tree, as data, is `CarTree.kt` (JVM-tested).
+- **Playback controls (2.1.1-t7).** Media3 advertises timeline seeking on seekable songs. `CarControls.kt` also
+  offers 10-second jumps, shuffle and repeat (off → all → one → off) as custom actions. The car chooses their
+  placement. Roon receives streamed commands through §4.10. ExoPlayer handles downloads locally and clears
+  local shuffle and repeat when Roon takes over.
 - **The manifest.** The service answers the library, session and `android.media.browse.MediaBrowserService` actions,
   and `com.google.android.gms.car.application` points to `res/xml/automotive_app_desc.xml` (`<uses name="media"/>`).
 - **Where each folder comes from.** Rouen's folders ask Rouen's own routes, as the page does:

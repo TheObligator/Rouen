@@ -19,6 +19,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         applicationId = "app.rouen.android"
         minSdk = 26
         targetSdk = 36
@@ -119,6 +120,8 @@ dependencies {
     implementation("androidx.media3:media3-session:1.8.0")
     // The home-or-away rules and the page's settings (Way.kt, InterfaceFeed.kt, PhoneChoices.kt),
     // tested on the JVM: src/test.
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("junit:junit:4.13.2")
     testImplementation("junit:junit:4.13.2")
     // The real org.json for local unit tests; android.jar's is a stub that throws. DspTest parses a JSON setting.
     testImplementation("org.json:json:20240303")
