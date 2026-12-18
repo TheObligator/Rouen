@@ -183,3 +183,31 @@ test("second car start prefers the renamed phone's queue after home listening an
   assert.deepEqual(calls,[["play_now","B","Night"],["seek","phone",145],
     ["queue","C","Night"],["queue","D","Morning"]]);
 });
+
+test("phone remembers a long queue across years, checkpoints and restarts until replaced",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"rouen-long-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let now=1;
+  const file=path.join(dir,"state.json");
+  const list=[item("B"),...Array.from({length:423},(_,i)=>item("Song "+i))];
+  const {r,zones,deps}=setup({file,now:()=>now,isPhone:z=>z.zone_id==="phone",
+    queue:async(id,n)=>list.slice(0,n)});
+  Object.assign(zones.phone,{state:"playing",now_playing:item("B"),queue_items_remaining:424});
+  r.observe(zones.phone);
+  await settled();
+  now+=365*86400000;
+  zones.phone.state="stopped";
+  zones.phone.queue_items_remaining=0;
+  delete zones.phone.now_playing;
+  r.checkpoint();
+  assert.equal(JSON.parse(fs.readFileSync(file,"utf8"))[0].next.length,423);
+  const restarted=createContinue(deps);
+  assert.equal(restarted.preview("me","phone").subtitle,"B · 1:32");
+  assert.equal(restarted.preview("other","phone"),null);
+  Object.assign(zones.phone,{state:"playing",now_playing:item("C"),queue_items_remaining:1});
+  restarted.observe(zones.phone);
+  restarted.gone(zones.phone);
+  zones.phone={zone_id:"phone",state:"stopped"};
+  now+=365*86400000;
+  assert.equal(createContinue(deps).preview("me","phone").subtitle,"C · 1:32");
+});
