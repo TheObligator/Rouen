@@ -10967,13 +10967,7 @@ function logZoneTransition(z) {
 // grown to confirm it landed.
 function radioAppendHoldMs() { return 30000; }
 
-// Is a top-up already in flight, or too soon after the last one?
-//
-// The two are deliberately separate. The old single "active + 30s" flag
-// conflated them, and once browse/load gained a 90s deadline a genuinely slow
-// top-up could exceed 30s — at which point the guard let a SECOND one start
-// concurrently. Given the recovery path issues a queue-REPLACING Play Now,
-// two overlapping top-ups is the one combination that can destroy a queue.
+// A slow append stays guarded even after the hold expires.
 function radioTopUpBlocked(zoneId) {
   const st = radioBusy[zoneId];
   if (!st) return false;
@@ -10981,11 +10975,17 @@ function radioTopUpBlocked(zoneId) {
   return !!(st.appendedAt && (Date.now() - st.appendedAt) < radioAppendHoldMs());
 }
 
+// Artist name → MusicBrainz artist MBID (cached per session).
+const artistMbidCache = new Map();
 const albumDiscovery = require("./lib/radio-discovery").createDiscovery({
   blocks: () => loadPersistedSettings().radioBlocks || [], save: radioBlocks => savePersistedSettings({ radioBlocks }),
   key: radioAlbumKey, memory: radioMemory, tune: radioMix.read, zone: id => zones[id],
   profile: id => profiles.picksOf(profiles.whose(id)), ready: () => albumIndex.albums.length && !!roonDirect.streamingLevels && smartPicksServiceReady(),
-  seeds: p => smartSeedsFor(new Set(), smartTune(p), p).seeds.filter(s => s.via === "listening"), mbid: fetchArtistMbid, similar: smartSimilarRows,
+  seeds: p => smartSeedsFor(new Set(), smartTune(p), p).seeds.filter(s => s.via === "listening"), mbid: fetchArtistMbid, similar: smartSimilarRows, cachedSeed: name => artistMbidCache.has(normalize(name)),
+  flagged: require("./lib/radio-ai").artistScreen({ get: smartCacheGet, put: smartCacheSet, read: async id => {
+    await mbWait();
+    return httpJson("https://musicbrainz.org/ws/2/artist/" + encodeURIComponent(id) + "?inc=tags&fmt=json", { "User-Agent": MB_USER_AGENT }, 3000);
+  } }),
   canon: canonArtist, excluded: smartBlockedSet, library: linkableArtistSet, resolve: resolveSmartAlbum,
   pool: async () => albumIndex.albums.length ? albumIndex.albums : (await pickRandomAlbums(1)).albums,
   find: findSharedAlbum, recent: cutoff => labelsDb ? playedAlbumKeysSince(cutoff) : new Set(),
@@ -11239,8 +11239,6 @@ mountAlbumExtras(app, { normalize, lookUpAlbumDay, fetchAlbumYear, fetchAlbumBio
 // track to the right video was too unreliable to keep — see the CHANGELOG.
 // ---------------------------------------------------------------------------
 
-// Artist name → MusicBrainz artist MBID (cached per session).
-const artistMbidCache = new Map();
 async function fetchArtistMbid(artistName) {
   if (!artistName) return null;
   const key = normalize(artistName);
