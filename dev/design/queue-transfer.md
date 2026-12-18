@@ -51,8 +51,8 @@ saying how a queue follows you. A change is saved on the server at once and put 
 
 They are the server's, so the page and every phone share them: `settings.json` key `transferQueue`
 (`{ out, in, homeZone }`), read and written at `GET`/`POST /api/settings/transfer`. Backups carry them in the settings
-part, which takes every key not denied. `homeZone` is a zone id of this Core; one that is no longer in Roon falls back
-to the last playing zone, and the list still shows it, by its id, so it can be changed.
+part, which takes every key not denied. `homeZone` is a zone id of this Core. When that zone is offline, Rouen
+waits for it to return and the list still shows its id so the setting can be changed.
 
 ### 2.2 The last zone that played
 
@@ -79,9 +79,10 @@ Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:
 ### 2.4 Coming home: `POST /api/phone/give { device_id }`
 
 1. Away from Home Transfer Queue off: the phone's zone is paused, keeping its queue; `{ none, why }`.
-2. The phone's zone not in Roon, or nothing on it: `{ none, why }`.
-3. The home zone is the Default Home Zone if it is in Roon, else the last zone that played. None: the phone's zone is
-   paused; `{ none, why }`.
+2. If the phone is still joining Roon, answer **503** for retry. An empty queue returns `{ none, why }`.
+3. Wait up to 24 hours for a configured Default Home Zone or the server's named home output to return.
+   Keep the phone paused and allow 30 seconds for its queue to reappear after a reconnect. If no destination is
+   configured, use the last zone that played. If there is none, pause the phone and report why.
 4. **The home zone is playing:** nothing moves, the phone's zone is paused, and the answer is **409** "B is playing".
    The app shows "B is playing, so your queue stayed on the phone."
 5. Otherwise the phone's zone is paused, its queue moved to the home zone, and the home zone paused, at once and again
@@ -90,6 +91,16 @@ Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:
 Both routes need Rouen's login, as every route does, and a phone that has said hello: one Rouen does not know yet (it
 has just restarted, the phone's hello still to come) is answered **503**, so the app asks again. A failure inside
 either is answered 500 with its reason. A setting that could not be saved is left as it was, in the store's memory too.
+
+#### When Android disconnects before reporting arrival
+
+Continue listening from an offline PC creates a separate queue on the phone. Wait up to three seconds for
+the track to be seekable and retry a definite `SeekNotAllowed` once while the saved track is still active.
+Keep the original queue with that phone session for up to 24 hours. If the PC is the configured home output
+and returns paused while the phone is offline, rejoin the phone’s software player for up to 30 seconds. Check both live queues against
+the saved tracks in order, including each current position. Use the normal paused transfer only when both
+match and the phone has advanced. A new phone connection, playback on the PC, a group, a different destination,
+an incomplete queue or a disabled return cancels recovery. Never start a saved track to recreate a missing queue.
 
 ### 2.5 The app
 

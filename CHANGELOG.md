@@ -6,6 +6,12 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t27] — 2026-12-18
+
+- Server only. When a sleeping PC returns after you continued its queue on the phone, Rouen can recover the later position even if Android disconnected before reporting your arrival. Both paused queues must still match their saved tracks and positions.
+- Wait for Roon to allow seeking when resuming a saved track. Retry a refused seek once while the same track is active.
+- Allow a reconnecting phone time to report its queue while a home transfer is waiting.
+
 ## [2.1.1-t26] — 2026-12-18
 
 - Android Auto prepares the phone connection and last track earlier. A matching cached start can keep playing while the live stream buffers. Keep short temporary resume clips for Opus and lossless playback.

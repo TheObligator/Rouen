@@ -11603,10 +11603,7 @@ function phoneDevices() { return away.devices; }
 const recovery = require("./lib/continue-listening").createContinue({
   file: path.join(__dirname, "data", "continue-listening.json"),
   zones: () => zones, owner: profiles.whose, radio: radioZones, pending: radioTransfer.pending,
-  allowed: phone => {
-    const prefs = loadPersistedSettings().transferQueue || {};
-    return phone ? prefs.in !== false : prefs.out !== false;
-  },
+  away, allowed: phone => away.handover.prefs()[phone ? "in" : "out"],
   isPhone: z => !!away.devices.phoneName(z, zones),
   queue: peekQueueRaw, follow: radioTransfer.follow,
   refresh: id => handleRadioZone(zones[id], true),
@@ -11616,7 +11613,7 @@ const recovery = require("./lib/continue-listening").createContinue({
   invoke: (a, index, t, id, kind, guard) => invokeTrackAction(a.offset, index, t.title, id, kind, null,
     {title:a.title, subtitle:a.subtitle}, guard),
   seek: (id, seconds) => new Promise((resolve, reject) => {
-    nativeFirst.seek(id, "absolute", seconds, err => err ? reject(new Error("Could not seek to the saved position")) : resolve()); }),
+    nativeFirst.seek(id, "absolute", seconds, err => err ? reject(new Error(typeof err === "string" ? err : err.message)) : resolve()); }),
 });
 setInterval(() => recovery.checkpoint(), 5000).unref();
 function continueListening() { return recovery; }

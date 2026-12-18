@@ -228,3 +228,139 @@ test("pause during a saved restore prevents a late play and releases the zone", 
   assert.deepEqual(calls,[]);
   assert.equal(r.busy("phone"),false);
 });
+
+async function commute(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),"rouen-return-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const { createHandover } = require("../../lib/phone/handover");
+  const device = {device_id:"a".repeat(32),name:"Galaxy",quality:"opus",online:true};
+  let now = 1, enabled = true, homeZone = "pc";
+  const events = [], away = {};
+  const queues = {pc:[item("B"),...Array.from({length:10},(_,i)=>item("Next "+i))]};
+  const {zones,deps} = setup({now:()=>now,file:path.join(dir,"state.json"),
+    isPhone:z=>z.zone_id==="phone", queue:async id=>queues[id] || []});
+  zones.pc.queue_items_remaining = queues.pc.length;
+  zones.pc.now_playing.seek_position = 181;
+  const pc = {...zones.pc, state:"paused",display_name:"PC"};
+  zones.pc.display_name = "PC";
+  const devices = away.devices = {
+    list:()=>[device], zoneFor:()=>zones.phone, zoneName:()=> "Rouen Galaxy", containsPhone:z=>z===zones.phone,
+    hello:d=>{assert.equal(d.device_id,device.device_id);events.push("join"); device.online=true;}
+  };
+  away.handover = createHandover({devices, zones:deps.zones, now:deps.now,
+    settings:{load:()=>({transferQueue:{homeZone,in:enabled}}),save:p=>{homeZone=p.transferQueue.homeZone;}}, every(){}, sleep:deps.sleep,log(){},
+    control:(id,op,done)=>{events.push([op,id]);done(null);},
+    transfer:(from,to,done)=>{
+      events.push([from,to]);
+      Object.assign(zones[to],{now_playing:zones[from].now_playing,queue_items_remaining:zones[from].queue_items_remaining});
+      delete zones[from];
+      done(null);
+    }});
+  deps.away = away;
+  const r = createContinue(deps);
+  r.observe({...zones.phone,state:"paused",now_playing:item("Older phone song")});
+  r.observe(zones.pc);
+  await settled();
+  r.gone(pc);
+  delete zones.pc;
+  const request = {...r.row("me"),kind:"play_now"};
+  queues.phone = [...queues.pc,...Array.from({length:9},(_,i)=>item("Radio "+i))];
+  zones.phone.queue_items_remaining = queues.phone.length;
+  await r.restore("me","phone",request);
+  await settled();
+  now += 6*3600000;
+  queues.phone = [item("Later"),item("Next"),item("Third"),item("Fourth"),item("Fifth")];
+  const phone = {...zones.phone,now_playing:{...item("Later"),seek_position:23},queue_items_remaining:queues.phone.length};
+  zones.phone = phone;
+  r.observe(phone);
+  await settled();
+  r.gone(phone);
+  delete zones.phone;
+  device.online = false;
+  const restarted = createContinue(deps);
+  const tick = async () => { restarted.checkpoint(); await settled(); };
+  return {events,zones,queues,phone:{...phone,state:"paused"},pc,device,tick,restarted,deps,
+    disable:()=>{enabled=false;},expire:()=>{now+=86400001;}};
+}
+
+test("a waking PC recovers the advanced phone queue even when Android never sent give",async t=>{
+  const {zones,pc,phone,tick,events,restarted}=await commute(t);
+  await tick();
+  assert.deepEqual(events,[]);
+  zones.pc=pc;
+  restarted.observe(pc);
+  await tick();
+  assert.deepEqual(events,["join"]);
+  zones.phone={...phone,state:"stopped",now_playing:null,queue_items_remaining:0};
+  restarted.observe(zones.phone);
+  await tick();
+  zones.phone=phone;
+  restarted.observe(phone);
+  await tick();
+  await tick();
+  assert.deepEqual(events,["join",["phone","pc"],["pause","pc"],["pause","pc"]]);
+  assert.equal(pc.state,"paused");
+  assert.deepEqual(pc.now_playing,phone.now_playing);
+  assert.equal(pc.queue_items_remaining,5);
+});
+
+test("a missed arrival cannot replace changed queues, interrupt playback or outrun a setting change",async t=>{
+  for (const reason of ["off","expired","renamed","group","pc","seek","online","profile","different phone","song","position","tail","pc tail","race","away"]) {
+    const {zones,pc,phone,tick,events,restarted,device,queues,disable,expire,deps}=await commute(t);
+    zones.pc=pc;
+    if(reason==="off") disable();
+    if(reason==="expired") expire();
+    if(reason==="renamed") deps.away.handover.setPrefs({homeZone:"kitchen"});
+    if(reason==="group") pc.outputs=[{},{}];
+    if(reason==="seek") pc.now_playing.seek_position+=30;
+    if(reason==="pc") {
+      restarted.observe({...pc,state:"playing"});
+      restarted.observe(pc);
+    }
+    if(reason==="online") device.online=true;
+    if(reason==="profile") deps.owner=()=>"someone else";
+    await tick();
+    zones.phone=phone;
+    if(reason==="different phone") deps.away.devices.zoneFor=()=>null;
+    if(reason==="song") phone.now_playing=item("Replacement");
+    if(reason==="position") phone.now_playing.seek_position=0;
+    if(reason==="tail") queues.phone[1]=item("Replacement");
+    if(reason==="pc tail") queues.pc[1]=item("Replacement");
+    if(reason==="away") deps.away.devices.superseded=()=>true;
+    if(reason==="race") deps.queue=async id=>{pc.state="playing";return queues[id];};
+    restarted.observe(phone);
+    await tick();
+    assert.deepEqual(events.filter(Array.isArray),[],reason);
+    if(["off","expired","renamed","group","pc","seek","online","profile"].includes(reason)) assert.deepEqual(events,[],reason);
+  }
+});
+
+test("wait for a loading output to allow seeking and retry only a definite SeekNotAllowed", async () => {
+  for (const reason of ["loading","SeekNotAllowed","unknown","changed","cancelled"]) {
+    const attempts=[];
+    let opened;
+    const opening = new Promise(resolve=>{opened=resolve;});
+    const {r,zones,leave,deps}=setup({sleep:async()=>{opened();}});
+    deps.invoke=async (a,i,t,id,kind)=>{
+      if(kind==="play_now") Object.assign(zones.phone,{state:reason==="loading"?"loading":"playing",
+        is_seek_allowed:reason!=="loading",now_playing:{...item("B"),seek_position:0}});
+    };
+    deps.seek=async (id,seconds)=>{
+      attempts.push([zones.phone.state,seconds]);
+      if(reason==="unknown") throw new Error("timeout");
+      if(reason==="changed") zones.phone.now_playing=item("Other");
+      if(reason==="cancelled") r.cancel(id);
+      if(reason!=="loading" && attempts.length===1) throw new Error("SeekNotAllowed");
+    };
+    const request=await leave();
+    const restoring=r.restore("me","phone",request);
+    if(reason==="loading") {
+      await opening;
+      Object.assign(zones.phone,{state:"playing",is_seek_allowed:true});
+      r.observe(zones.phone);
+    }
+    if(["changed","cancelled"].includes(reason)) await assert.rejects(restoring);
+    else await restoring;
+    assert.deepEqual(attempts,Array(reason==="SeekNotAllowed"?2:1).fill(["playing",92]),reason);
+  }
+});

@@ -341,3 +341,38 @@ test("leaving preserves an existing phone queue", async () => {
     assert.deepEqual(r.asked,[]);
   }
 });
+
+test("a phone rejoining empty after a restart can still give the later track to the waking PC", async () => {
+  const r = pendingRig();
+  r.zones.phone.now_playing.seek_position = 127;
+  await r.h.give(DEV);
+  const restarted = rig(r.options);
+  restarted.h.pending.changed(restarted.zones.phone);
+  restarted.zones.pc = {...r.pc(), state:"paused", now_playing:NP("Before work")};
+  await restarted.tick();
+  assert.deepEqual(restarted.asked, []);
+  restarted.zones.phone = {...r.zones.phone};
+  restarted.h.pending.changed(restarted.zones.phone);
+  await restarted.tick();
+  assert.deepEqual(restarted.zones.pc.now_playing, r.zones.phone.now_playing);
+  assert.equal(restarted.zones.pc.state, "paused");
+});
+
+test("a cleared phone queue does not stay pinned indefinitely or hand over replacement music", async () => {
+  for (const reason of ["timeout","replacement","play"]) {
+    const r = pendingRig();
+    await r.h.give(DEV);
+    const phone = {...r.zones.phone};
+    r.zones.phone = {...phone, state:"stopped", now_playing:null, queue_items_remaining:0};
+    r.h.pending.changed(r.zones.phone);
+    await r.tick();
+    if (reason === "timeout") { r.advance(31000); await r.tick(); }
+    if (reason === "replacement") r.h.pending.changed({...phone, now_playing:NP("Other")});
+    if (reason === "play") r.h.pending.changed({...phone, state:"playing"});
+    r.zones.phone = phone;
+    r.zones.pc = r.pc();
+    await r.tick();
+    assert.equal(r.h.pending.pinned(DEV),false,reason);
+    assert.deepEqual(r.asked,[["pause","phone"]],reason);
+  }
+});
