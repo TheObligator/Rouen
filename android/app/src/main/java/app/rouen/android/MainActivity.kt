@@ -278,7 +278,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::web.isInitialized && PlaybackBridge.remote != PlaybackSetup.enabled(this) && PlaybackSetup.present(this)) PlaybackSetup.start(this)
+        // Returning from the server screen may only resume the activity.
+        if (::web.isInitialized && PlaybackBridge.remote && !PlaybackSetup.enabled(this)) PlaybackSetup.start(this)
     }
 
     override fun onStop() {

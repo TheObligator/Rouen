@@ -55,20 +55,29 @@ object PlaybackSetup {
         val state = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         for (name in listOf(PlayerService::class.java.name, "androidx.media3.session.MediaButtonReceiver", UpdatePlayback::class.java.name)) {
             val component = ComponentName(c, name)
-            if (pm.getComponentEnabledSetting(component) != state)
-                pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+            val desired = if (name == PlayerService::class.java.name) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT else state
+            if (pm.getComponentEnabledSetting(component) != desired)
+                pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
         }
     }
 
     private fun useBuiltIn(a: Activity) {
+        prefs(a).edit().remove("configured").apply()
         PlaybackBridge.remote = false
         fallback(a, true)
         if (!a.isFinishing && !a.isDestroyed) runCatching { a.startService(Intent(a, PlayerService::class.java)) }
             .onFailure { AppLog.line("PLAYER", "Built-in player unavailable: $it", anomaly = true) }
     }
 
+    fun recoverBuiltIn(c: Context) {
+        select(c, false)
+        PlaybackBridge.remote = false
+        fallback(c, true)
+        work.execute { if (!enabled(c) && trusted(c)) PlaybackBridge.park(c) }
+    }
+
     fun restoreCar(c: Context, done: () -> Unit) {
-        if (enabled(c)) { done(); return }
+        if (routed(c)) { fallback(c, false); done(); return }
         fallback(c, true)
         work.execute {
             try {
@@ -77,10 +86,19 @@ object PlaybackSetup {
         }
     }
 
-    fun enabled(c: Context) = prefs(c).getBoolean("useCompanion", false)
+    fun enabled(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && prefs(c).getBoolean("useCompanion", present(c))
+
+    fun routed(c: Context) = enabled(c) && prefs(c).getBoolean("configured", false) && trusted(c)
+
+    fun configured(c: Context) {
+        prefs(c).edit().putBoolean("configured", true).apply()
+        fallback(c, false)
+    }
 
     fun select(c: Context, useCompanion: Boolean) {
-        prefs(c).edit().putBoolean("useCompanion", useCompanion).apply()
+        val edit = prefs(c).edit().putBoolean("useCompanion", useCompanion)
+        if (!useCompanion) edit.remove("configured")
+        edit.apply()
     }
 
     fun start(a: Activity) {
@@ -97,6 +115,11 @@ object PlaybackSetup {
             }
             return
         }
+        if (PlaybackBridge.remote && routed(a)) {
+            refresh(a.applicationContext)
+            runCatching { wake(a) }.onFailure { AppLog.line("PLAYER", "Could not wake companion: $it", anomaly = true) }
+            return
+        }
         val current = PlayerService.current
         if (current != null && (current.local.on || current.sessionOpen())) return
         work.execute {
@@ -108,8 +131,8 @@ object PlaybackSetup {
                 if (player != null && (player.local.on || player.sessionOpen())) return@runOnUiThread
                 runCatching {
                     a.stopService(Intent(a, PlayerService::class.java))
-                    fallback(a, false)
                     wake(a)
+                    configured(a)
                     PlaybackBridge.remote = true
                 }.onFailure {
                     AppLog.line("PLAYER", "Companion unavailable: $it", anomaly = true)

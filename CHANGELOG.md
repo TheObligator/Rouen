@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t21] — 2026-12-17
+
+- Android Auto keeps the Rouen entry while the installed playback companion runs the queue through UI updates. Open Rouen on the phone once to connect it. Android 10 or later is required for this connection. Explicit built-in player choices are preserved.
+
 ## [2.1.1-t20] — 2026-12-17
 
 - Restore the built-in Android player by default after reports of immediate pauses. Opening Rouen retires the companion connection and keeps the existing phone identity and server queue. Companion playback is opt-in under Server & playback.

@@ -99,7 +99,7 @@ class ConnectActivity : Activity() {
                 } else PlaybackSetup.offer(this@ConnectActivity, true)
             }
         }
-        column.addView(playbackSetup)
+        if (android.os.Build.VERSION.SDK_INT >= 29) column.addView(playbackSetup)
         away = AwaySection(this, column)
 
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(column) }

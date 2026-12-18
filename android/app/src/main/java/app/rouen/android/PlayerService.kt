@@ -236,9 +236,25 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }
     }
 
+    private var carLink: CarServiceLink? = null
+
     override fun onCreate() {
         super.onCreate()
-        if (!setUp()) stopSelf()
+        if (!PlaybackBridge.standalone && PlaybackSetup.routed(this)) {
+            carLink = CarServiceLink(this)
+        } else if (!setUp()) stopSelf()
+    }
+
+    override fun onBind(intent: Intent?): android.os.IBinder? {
+        carLink?.let { link ->
+            if (!link.accepts(intent?.action)) return null
+            link.connect(intent?.action)?.let { return it }
+            link.close()
+            carLink = null
+            PlaybackSetup.recoverBuiltIn(this)
+            if (!setUp()) return null
+        }
+        return super.onBind(intent)
     }
 
     // Android 15 checks foreground status synchronously when ExoPlayer requests focus.
@@ -278,6 +294,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Started again after an idle stop that has not yet ended the service (a controller
         // still bound): the player is made afresh.
+        if (carLink != null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (exo == null && !destroyed && !setUp()) stopSelf()
         if (PlaybackBridge.standalone && intent?.action == "app.rouen.android.READY") beforeAudio()
         UpdatePlayback.handle()
@@ -520,7 +540,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         artworkWork.shutdownNow()
         previewWork.shutdownNow()
         main.removeCallbacksAndMessages(null)
-        shutdown()
+        carLink?.close() ?: shutdown()
         super.onDestroy()
     }
 

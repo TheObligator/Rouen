@@ -624,8 +624,11 @@ versioned APK. GitHub Latest stays with the server. The existing public debug ke
 upgrades, so install only from a trusted source.
 
 **Rouen Playback (2.1.1-t19).** The main APK bundles a separately signed Android package
-built from the same player sources. Starting with t20, keep the built-in player as default and offer the experimental companion
-only from Server & playback. Clear the companion server before restarting built-in playback
+built from the same player sources. From t21, on Android 10 and later, opening the phone UI activates an installed
+companion unless the owner explicitly chose the built-in player. Offer setup in Server & playback.
+Keep the original Rouen service discoverable in Android Auto. After configuration, pass the
+companion’s browser binder to the car. The car receives the real playback session, including
+after a UI update. Use the built-in service on older Android versions or a failed connection. Clear the companion server before restarting built-in playback
 so the two players do not compete for the same phone zone.
 Android confirms installation. Pin the offered APK digest across UI upgrades. Once installed,
 the companion owns the phone session, queue, playback notification and Android Auto service.
