@@ -53,3 +53,48 @@ test("official recovery reads a track list once and refuses duplicate names", as
   await assert.rejects(play());
   assert.deepEqual(calls,["b","go"]);
 });
+
+test("an explicit resume validates the connection and track before dispatch and falls back only before sending", () => {
+  const {startup} = require("../../lib/phone/start");
+  const device_id = "a".repeat(32), link_id = "b".repeat(32);
+  const zone = {zone_id:"z",state:"paused",now_playing:{three_line:{line1:"A",line2:"B",line3:"C"},seek_position:5}};
+  const plays = [];
+  let saved;
+  const api = startup({lookup:id=>id===device_id ? zone : null, current:(id,link)=>link===link_id,
+    preview:()=>saved,play:id=>plays.push(id)});
+  function run(extra) {
+    let outcome;
+    const req = {method:"POST",url:"/api/phone/resume-play",get path(){return this.url;},
+      body:{device_id,link_id,title:"A",artist:"B",album:"C",image:"",position:5100,...extra}};
+    api.middleware(req,{status(code){assert.equal(code,409);return this;}, json(data){outcome = data;}},
+      ()=>{outcome = [req.path,req.body];});
+    return outcome;
+  }
+  for (const wrong of [{link_id:"old"},{device_id:"other"},{title:"X"},{position:9000},{image:"other"}])
+    assert.deepEqual(run(wrong),{refresh:true});
+  assert.deepEqual(run(),["/api/phone/control",{device_id,link_id,op:"play"}]);
+  zone.state="playing";
+  assert.deepEqual(run(),{refresh:true});
+  zone.state="stopped";
+  saved = {kind:"play_now",zone_or_output_id:"z",now_playing:{...zone.now_playing.three_line,seek_position:5}};
+  assert.deepEqual(run(),["/api/play",saved]);
+  assert.deepEqual(plays,["z"]);
+});
+
+test("registration wakes a waiting phone immediately and includes the preview in hello", () => {
+  const {startup} = require("../../lib/phone/start");
+  let zone;
+  const api = startup({lookup:()=>zone,preview:()=>({offset:15})});
+  const got = [];
+  const res = {statusCode:200, set(){},once(){},json(value){got.push(value);}};
+  api.resume({query:{device_id:"id",wait:"1"}},res);
+  assert.equal(got.length,0);
+  zone = {zone_id:"z"};
+  api.changed();
+  api.changed();
+  assert.equal(got.length,1);
+  api.middleware({method:"POST",path:"/api/phone/hello",body:{device_id:"id",startup:true}},res,()=>res.json({device_id:"id"}));
+  assert.equal(got[1].resume_play,true);
+  assert.equal(got[1].preview.offset,15);
+  assert.equal(got[0].zone.zone_id,"z");
+});

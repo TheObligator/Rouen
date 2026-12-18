@@ -82,11 +82,13 @@ object DownloadStore {
         return File(a.dir, t.file).takeIf { it.isFile && it.length() > 0 && !it.name.endsWith(".part") }
     }
 
-    internal fun resumeFile(c: Context, server: String, song: LastTrack): File? {
+    internal fun resumeFile(c: Context, server: String, song: LastTrack, automatic: Boolean): File? {
         if (server != Prefs.server(c)) return null
-        val key = DownloadPlan.cacheKey(server, song.album, song.artist)
-        val auto = read(File(cacheRoot(c), key))
-        if (auto?.key == key) resumeFile(auto, song)?.let { return it }
+        if (automatic) {
+            val key = DownloadPlan.cacheKey(server, song.album, song.artist)
+            val auto = read(File(cacheRoot(c), key))
+            return if (auto?.key == key) resumeFile(auto, song) else null
+        }
         val manual = find(c, DownloadPlan.key(song.album, song.artist)) ?: return null
         return resumeFile(manual, song)
     }

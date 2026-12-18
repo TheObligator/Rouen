@@ -16,6 +16,7 @@ import java.net.URL
 class Api(val base: String, private val cookies: CookieManager, private val loginAt: String = base, val server: String = base) {
 
     @Volatile internal var phonePlay = false
+    @Volatile internal var registered = false
 
     class Reply(val code: Int, val text: String, val etag: String? = null) {
         /** The body as a JSON object, or null when it is not one. */

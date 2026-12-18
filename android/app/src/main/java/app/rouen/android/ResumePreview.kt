@@ -15,7 +15,8 @@ internal class ResumePreview private constructor(
             val data = reply.json()
             if (data?.optBoolean("phone_play") == true) api.phonePlay = true
             read(data)?.let { return it }
-            val zone = data?.optJSONObject("zone") ?: run {
+            if (data?.has("zone") == true) return fromZone(data.optJSONObject("zone"))
+            val zone = run {
                 val old = api.get("/api/phone/now?device_id=$device", 5000)
                 if (old.code != 200) error("Phone still joining")
                 old.json()

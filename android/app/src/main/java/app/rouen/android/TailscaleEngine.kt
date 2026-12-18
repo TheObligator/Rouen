@@ -195,6 +195,7 @@ object TailscaleEngine {
             // which the rebind puts right without cutting off the music.
             if (i > 0) { json("POST", "/down?on=1"); json("POST", "/down?on=0") }
             // And Tailscale rebinds its sockets: a tunnel can go stale with nothing on the phone changed.
+            if (i == 0) sendInterfaces(force = true)
             json("POST", "/rebind", timeoutMs = 12_000)
         }
         // An engine that was running and still can't reach Rouen has most likely gone stale: started
@@ -213,8 +214,10 @@ object TailscaleEngine {
      * server answers it), or else Rouen's `/api/login` through the forwarded port (a Rouen without
      * `/api/health` answers the probe 404).
      */
-    private fun reaches(): Boolean =
-        json("GET", "/probe", timeoutMs = 10_000).optBoolean("ok") || Finder.isRouen(FORWARD, 4000, 4000)
+    private fun reaches(): Boolean {
+        val result = json("GET", "/probe", timeoutMs = 10_000)
+        return result.optBoolean("ok") || (result.optInt("status", 404) == 404 && Finder.isRouen(FORWARD, 4000, 4000))
+    }
 
     /** Running, joined, forwarding to [target] and open for connections; false when it can't join (not signed in, or not in time). */
     private fun join(c: Context, target: String, hostname: String): Boolean {
@@ -237,7 +240,7 @@ object TailscaleEngine {
         if (st.optInt("_status") >= 400) fault("starting it answered HTTP ${st.optInt("_status")}: ${st.optString("error").take(300)}")
         var last = ""
         for (i in 0 until 40) {
-            last = json("GET", "/status", timeoutMs = 4000).optString("state")
+            last = if (i == 0 && st.has("state")) st.optString("state") else json("GET", "/status", timeoutMs = 4000).optString("state")
             when (last) {
                 "Running" -> { needsLogin = false; signInSince = 0L; Prefs.setEngineJoined(c, true); return true }
                 "NeedsLogin", "NeedsMachineAuth" -> {

@@ -99,6 +99,7 @@ test("a replacement phone connection takes over the open queue and retires the o
   assert.equal((await hello(first)).body.open.session, 5);
   const old = poll(first);
   await hello(next);
+  assert.equal((await hello({...first, verify:true})).code,410);
   const active = poll(next);
   P.made[0].send({ op: "play" });
   assert.equal((await pending).code, 410);
@@ -355,4 +356,25 @@ test("Android can resume a growing phone stream without downloading the prefix o
   session.finished = true;
   assert.equal((await fetchAt(900)).headers["Content-Range"], "bytes 900-999/1000");
   assert.equal((await fetchAt(1000)).code, 416);
+});
+
+test("the same long session offers an indexed suffix only to capable phones", async t => {
+  const P = fakePlayers();
+  const devices = createDevices({host:()=>"h", makePlayer:P.makePlayer});
+  t.after(()=>devices.stopAll());
+  const call = api({devices,zones:()=>({})});
+  const hello = startup => call("POST","/api/phone/hello",{body:{device_id:ID,name:"Pixel",quality:"opus",startup}});
+  await hello(true);
+  const player = P.made[0];
+  player.send({op:"open",session:1,play:false,url:"/audio?session=1"});
+  player.info = () => ({device:{session:1,position:65000}});
+  player.session = () => ({rejoin:{near:()=>({ms:63000})}});
+  const joined = (await hello(true)).body;
+  assert.ok(joined.epoch);
+  assert.equal(joined.open.url,"/audio?session=1&from=63000");
+  assert.equal(joined.open.origin+joined.open.position,65000);
+  assert.equal(joined.open.play,false);
+  const old = (await hello(false)).body;
+  assert.equal(old.open.position,65000);
+  assert.equal(old.open.url,"/audio?session=1");
 });

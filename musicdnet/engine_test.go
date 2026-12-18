@@ -209,7 +209,7 @@ func TestEngine(t *testing.T) {
 		if !strings.HasPrefix(string(who), "100.") {
 			t.Fatalf("MusicD saw %q, want a 100.x tailnet address", who)
 		}
-		if _, m := a.call("GET", "/probe", ""); m["ok"] != true {
+		if _, m := a.call("GET", "/probe", ""); m["ok"] != true || m["status"] != float64(200) {
 			t.Fatalf("probe: %v", m)
 		}
 		// The app's page relay speaks to it as to a web proxy: the whole address in the request line.

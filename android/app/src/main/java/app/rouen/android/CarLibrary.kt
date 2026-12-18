@@ -53,6 +53,7 @@ class CarLibrary(
     /** The item the phone's player holds now (main thread). */
     private val current: () -> MediaItem?,
     private val onBrowse: () -> Unit,
+    private val refresh: () -> Unit,
     private val starting: (Boolean) -> Unit,
 ) : CarControls() {
 
@@ -148,6 +149,7 @@ class CarLibrary(
 
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
         if (controller.packageName in CARS || session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)) {
+            AppLog.line("CAR", "Controller connected")
             Away.carReady(context)
             onBrowse()
         }
@@ -160,6 +162,7 @@ class CarLibrary(
         lastUsed = SystemClock.elapsedRealtime()
         this.session = session
         if (browser.packageName in CARS || params?.isRecent == true) {
+            AppLog.line("CAR", "Controller connected")
             Away.carReady(context)
             onBrowse()
         }
@@ -291,7 +294,6 @@ class CarLibrary(
      * on the phone ([opened]), or failed after 20 seconds.
      */
     private fun playOnRoon(kind: String, offset: Int?, row: CarTree.Row): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-        val a = api() ?: return Futures.immediateFailedFuture(IllegalStateException("Rouen not reached"))
         if (offset == null) return Futures.immediateFailedFuture(IllegalArgumentException("no offset"))
         val f = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
         pending?.setException(IllegalStateException("another album was asked for"))
@@ -300,6 +302,7 @@ class CarLibrary(
         f.addListener({ if (pending == null || pending === f) starting(false) }, { main.post(it) })
         taps.execute {
             val failed = runCatching {
+                val a = awaitRegistration(f) ?: throw IllegalStateException("Rouen not reached")
                 val direct = a.phonePlay
                 val zone = if (direct) null else phoneZone(a) ?: throw IllegalStateException("the phone's zone isn't in Roon yet")
                 // Given up on (20 seconds) or overtaken by another tap: Roon isn't asked late.
@@ -318,6 +321,7 @@ class CarLibrary(
                 }
                 if (r.code !in 200..299) throw IllegalStateException("Rouen answered ${r.code}")
                 AppLog.line("CAR", "Roon asked to play ${if (kind == CarTree.ALBUM) "an album" else "a playlist"} to the phone")
+                main.post { if (pending === f && api() === a) refresh() }
                 // Roon may play it in the session already open (no new "open" comes): with Roon's session on the
                 // player, the tap is answered with it after a moment. The player keeps its item either way.
                 main.postDelayed({
@@ -355,7 +359,7 @@ class CarLibrary(
 
     /** One level of the tree (off the main thread: it may ask Rouen). */
     private fun children(session: MediaLibrarySession, parentId: String): List<MediaItem> {
-        val reached = api()
+        val reached = api()?.takeIf { it.registered }
         val online = reached != null && Prefs.roonZone(context) != null
         if (parentId == CarTree.ROOT) {
             if (!online) whenOnline(session)
@@ -391,32 +395,37 @@ class CarLibrary(
         return if (page < 0 || size <= 0 || from >= all.size) emptyList() else all.subList(from.toInt(), minOf(from + size, all.size.toLong()).toInt())
     }
 
-    /**
-     * The car shown the root without Rouen's folders, as when it starts the app cold and Rouen isn't reached yet: for
-     * three minutes (Tailscale coming up away from home), once Rouen is, the car is told the root has changed, and it asks
-     * again.
-     */
-    @Volatile private var watching = false
+    // Hello wakes both the root and an explicit tap. Register, then recheck to
+    // cover hello arriving between children() and the main-thread callback.
+    private var waitingRoot: MediaLibrarySession? = null
+    private val registration = Object()
+
     private fun whenOnline(session: MediaLibrarySession) {
-        if (watching) return
-        watching = true
-        browse.execute {
-            try {
-                repeat(90) {
-                    Thread.sleep(2000)
-                    val a = api()
-                    if (a != null && Prefs.roonZone(context) != null) {
-                        main.post {
-                            runCatching { session.notifyChildrenChanged(CarTree.ROOT, CarTree.root(true).size + 1, null) }
-                            // A failure means the session was released with the service: no car is left to tell.
-                        }
-                        return@execute
-                    }
-                }
-            } catch (_: InterruptedException) {
-                // The service is going: nothing is waiting for the root any more.
-            } finally { watching = false }
+        main.post {
+            waitingRoot = session
+            if (api()?.registered == true) online()
         }
+    }
+
+    fun online() {
+        synchronized(registration) { registration.notifyAll() }
+        val session = waitingRoot ?: return
+        waitingRoot = null
+        runCatching { session.notifyChildrenChanged(CarTree.ROOT, CarTree.root(true).size + 1, null) }
+    }
+
+    private fun awaitRegistration(tap: ListenableFuture<*>): Api? {
+        tap.addListener({ synchronized(registration) { registration.notifyAll() } }, { it.run() })
+        val deadline = SystemClock.elapsedRealtime() + 12000
+        synchronized(registration) {
+            while (!tap.isDone) {
+                api()?.takeIf { it.registered && Away.active(context)?.reach == Way.Reach.YES }?.let { return it }
+                val left = deadline - SystemClock.elapsedRealtime()
+                if (left <= 0) break
+                registration.wait(left)
+            }
+        }
+        return null
     }
 
     /** The library A–Z, 200 at a time, kept ten minutes. */

@@ -411,7 +411,7 @@ const zoneLive = createZoneLive({
       desktopRadio.observe(z, true);
       handleRadioZone(z, true); // isInitial=true: never auto-start on a zone first seen
       scrobbleUpdate(z);
-      recovery.observe(z);
+      continueListening().observe(z); phoneStartup.changed();
     },
     changed(z) {
       (z.outputs || []).forEach(o => { outputs[o.output_id] = o; });
@@ -421,7 +421,7 @@ const zoneLive = createZoneLive({
       away.handover.pending.changed(z);
       desktopRadio.observe(z);
       handleRadioZone(z); scrobbleUpdate(z);
-      recovery.observe(z);
+      continueListening().observe(z); phoneStartup.changed();
       // Warm the NEXT track's waveform while this one plays (gated on the track changing inside wfPrefetchNext).
       wfPrefetchNext(z).catch(() => { /* best effort; the endpoint retries */ });
     },
@@ -434,7 +434,7 @@ function zoneGone(zid) {
   desktopRadio.clear(zid);
   // Only when the outputs feed isn't live: a grouped-away zone's output is still a real output.
   const z = zones[zid];
-  if (z) { recovery.gone(z); playsChanged(); }
+  if (z) { continueListening().gone(z); playsChanged(); }
   if (z && !outputsFeedLive) (z.outputs || []).forEach(o => delete outputs[o.output_id]);
   delete zonePrevState[zid]; // zone offline — reset so it won't auto-start if it returns
   delete zoneLogPrev[zid];   // and so its return reads as a first sighting, not a transition
@@ -6335,7 +6335,10 @@ const app = express();
 app.use(express.json({ limit: "1mb" }));
 // Before every route: nothing guarded before the one-time choice; then, with accounts, nothing without a login.
 app.use(choices.guard);
-app.use(profiles.middleware, require("./lib/phone/start").destination(id => phoneDevices().zoneFor(id, zones), id => continueListening().cancel(id)), profiles.playStarts);   // each request as its device's profile; a play started, whose (2.0.7-t2)
+const phoneStartup = require("./lib/phone/start").startup({
+  lookup:id => phoneDevices().zoneFor(id,zones), current:(id,link) => !phoneDevices().superseded(id,link),
+  preview:id => continueListening().preview(profiles.viewer()?.id,id), cancel:id => continueListening().cancel(id), play:id => away.handover.explicitPlay(id) });
+app.use(profiles.middleware, phoneStartup.middleware, profiles.playStarts);
 // Every debug answer withheld before any route is mounted (lib/roon-direct/withhold.js, v1.9.70-t9): a probe's walk
 // can reach the server's Roon account and the home's addresses, and a debug route added later is covered too.
 app.use("/api/debug", withholdDebug);
@@ -11565,6 +11568,7 @@ app.get("/api/debug/label-scan", async (req, res) => {
 });
 
 // Playing library albums: /api/play, /api/play-track, /api/play-multi (lib/routes/play.js, moved out in 2.0.10-t4).
+const restoreListeningSession = require("./lib/phone/start").restoreHandler({ recovery:continueListening, ensure:ensureAlbumIndex, viewer:() => profiles.viewer()?.id, changed:playsChanged });
 mountPlay(app, { connected: () => connection.connected(), parseFilter, playAlbumByOffset, invokeTrackAction, sendOrderFor, restore: restoreListeningSession, oneByOne, isLive });
 
 // ---------------------------------------------------------------------------
@@ -11609,7 +11613,7 @@ const recovery = require("./lib/continue-listening").createContinue({
   refresh: id => handleRadioZone(zones[id], true),
   resolve: t => findSharedAlbum(t.album, t.artist),
   directRestore: () => !roonDirect.play && officialTrackAction,
-  tracks: async a => (await openAlbum(a.offset, null, { title: a.title, subtitle: a.subtitle })).tracks,
+  tracks: async a => (await openAlbum(a.offset, null, { title: a.title, subtitle: a.subtitle }, true)).tracks,
   invoke: (a, index, t, id, kind, guard) => invokeTrackAction(a.offset, index, t.title, id, kind, null,
     {title:a.title, subtitle:a.subtitle}, guard),
   seek: (id, seconds) => new Promise((resolve, reject) => {
@@ -11617,13 +11621,7 @@ const recovery = require("./lib/continue-listening").createContinue({
 });
 setInterval(() => recovery.checkpoint(), 5000).unref();
 function continueListening() { return recovery; }
-async function restoreListeningSession(offset, zoneId, body) {
-  if (!recovery.reserved(offset)) return null;
-  await ensureAlbumIndex();
-  const result = await recovery.restore(profiles.viewer()?.id, zoneId, body);
-  playsChanged(); return result;
-}
-app.get("/api/phone/resume", require("./lib/phone/start").resume(id => phoneDevices().zoneFor(id, zones), id => recovery.preview(profiles.viewer()?.id, id)));
+app.get("/api/phone/resume", phoneStartup.resume);
 // Shuffle / repeat / Roon Radio for a zone: lib/routes/zone-settings.js (moved out in v1.9.72-t27, unchanged).
 mountZoneSettings(app, { connected: () => connection.reachable(), zones: () => zones, outputs: () => outputs, transport: nativeFirst, applyAccepted: applyAcceptedZoneSettings,
   radio: { toTurnOff: radioToTurnOff, isOn: (id) => radioZones.has(id), report: radioReport,

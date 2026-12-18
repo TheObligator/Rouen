@@ -85,25 +85,25 @@ internal class FlacWindow {
     }
 
     /** Snapshot the selected frames under the buffer lock. Rebuild checksums on the file worker. */
-    fun clip(position: Long, duration: Long): Clip? {
+    fun clip(position: Long, duration: Long, pre: Long = 0L): Clip? {
         val h = header?.copyOf() ?: return null
-        val first = (position * rate / 1000 / block).toInt()
+        val first = maxOf(number - frames.size, ((position - pre) * rate / 1000 / block).toInt())
         val last = minOf(number, ((position+duration) * rate / 1000 / block).toInt())
         val base = number - frames.size
-        if (first < base || last * block.toLong() * 1000 / rate < position + 2000) return null
+        if (first * block.toLong() * 1000 / rate > position || first < base || last * block.toLong() * 1000 / rate < position + 2000) return null
         val selected = frames.subList(first-base,last-base).toList()
         val samples = selected.size.toLong() * block
         h.fill(0,12,18)
         h[21] = (h[21].toInt() and 240).toByte()
         for (i in 0..3) h[25-i] = (samples ushr (8*i)).toByte()
         h.fill(0,26,42)
-        return Clip(position - first * block.toLong()*1000/rate) { out ->
+        return Clip(position - first * block.toLong()*1000/rate, samples * 1000 / rate) { out ->
             out.write(h)
             selected.forEachIndexed { index, frame -> out.write(rebase(frame, index)) }
         }
     }
 
-    class Clip(val offset: Long, val write: (OutputStream) -> Unit)
+    class Clip(val offset: Long, val duration: Long, val write: (OutputStream) -> Unit)
 
     companion object {
         private fun Int.countLeadingZeroBitsInverted() = (this xor 255).countLeadingZeroBits() - 24

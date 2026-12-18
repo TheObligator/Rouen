@@ -48,8 +48,11 @@ class PlaybackBridge : ContentProvider() {
             if (standalone) send(c, LIBRARY, "wake", Bundle())
         }
 
-        fun forwardReady(c: Context, server: String): Boolean =
-            standalone && send(c, LIBRARY, "forward", Bundle().apply { putString("server", server) }) == "true"
+        fun forwardReady(c: Context, server: String, car: Boolean): String? =
+            if (!standalone) null else send(c, LIBRARY, "forward", Bundle().apply {
+                putString("server", server)
+                putBoolean("car", car)
+            })
 
         private fun send(c: Context, authority: String, method: String, data: Bundle): String? = runCatching {
             val expected = if (authority == ENGINE) PLAYER else UI
@@ -164,8 +167,18 @@ class PlaybackBridge : ContentProvider() {
                     val target = Prefs.awayAddress(c)
                     val ready = Prefs.server(c) == data.getString("server") && target != null &&
                         Prefs.engineOn(c) && TailscaleEngine.signedIn(c)
-                    if (ready && !Away.following()) Handler(Looper.getMainLooper()).post { Away.start(c) }
-                    return Bundle().apply { putString("result", (ready && TailscaleEngine.reached(target)).toString()) }
+                    val car = data.getBoolean("car")
+                    if (ready && (car || !Away.following())) Handler(Looper.getMainLooper()).post {
+                        if (!Away.following()) Away.start(c)
+                        if (car) Away.carReady(c)
+                    }
+                    val state = when {
+                        !ready -> "false"
+                        TailscaleEngine.reached(target) -> "true"
+                        car && !TailscaleEngine.needsLogin -> "connecting"
+                        else -> "false"
+                    }
+                    return Bundle().apply { putString("result", state) }
                 }
                 require(method == "albums")
                 val key = data.getString("key")

@@ -4475,3 +4475,6 @@ Keep one active turn, the request's listener and command order, and allow waitin
 after eight priority turns. A filtered Play Now may use the existing PlayAlbum method when one
 whole-library record matches the exact title, artist and nonempty image key. Keep the filtered
 offset for replies and public fallback. An uncertain send is never repeated.
+
+Playback-triggered track lookups share the bounded control priority. Ordinary album
+browsing and background reads keep their normal place.

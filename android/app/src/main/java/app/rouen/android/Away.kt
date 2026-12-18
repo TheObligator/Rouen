@@ -173,10 +173,17 @@ object Away {
     }
 
     @Volatile private var carUntil = 0L
+    @Volatile private var bridgeUntil = 0L
     fun carReady(c: Context) {
         val now = SystemClock.elapsedRealtime()
         if (now + 90000 < carUntil) return
         carUntil = now + 120000
+        bridgeUntil = now + 12000
+        if (!PlaybackBridge.standalone) repairs.execute {
+            val at = Prefs.awayAddress(c) ?: return@execute
+            if (watching && !TailscaleEngine.ready(at) && !TailscaleEngine.signingIn() &&
+                Prefs.engineOn(c) && !TailscaleEngine.needsLogin) TailscaleEngine.prepare(c, at, Way.hostname(Prefs.name(c)))
+        }
         retry(c)
     }
 
@@ -255,11 +262,11 @@ object Away {
         val looks = Way.looksBeforeAway(wasAway = was != null && was.kind != Way.Kind.HOME, onWifi = onWifi(c), onServerSubnet = onLan)
         // Off the subnet, asked only with a VPN up, which may route home (Way.askHome; the owner's report of 2026-11-10).
         val car = SystemClock.elapsedRealtime() < carUntil
-        if (car && awayAt != null && !TailscaleEngine.alive() && !TailscaleEngine.signingIn() &&
-            Way.engineReady(Prefs.engineOn(c), TailscaleEngine.signedIn(c), TailscaleEngine.needsLogin, false)) {
-            repairs.execute { if (watching && Prefs.engineOn(c)) TailscaleEngine.ensureRunning(c) }
-        }
-        val homeOk = if (!Way.askHome(onLan, vpn)) false else answers(home, if (car && awayAt != null && (vpn || Prefs.engineOn(c))) 1 else looks)
+        // A companion waiting on the UI process can check its loopback forward
+        // without repeating the failed LAN/VPN probes on each 300 ms tick.
+        val waitingForUi = PlaybackBridge.standalone && !fresh && was?.kind == Way.Kind.ENGINE &&
+            was.reach == Way.Reach.CONNECTING && SystemClock.elapsedRealtime() < bridgeUntil
+        val homeOk = if (waitingForUi || !Way.askHome(onLan, vpn)) false else answers(home, if (car && awayAt != null && (vpn || PlaybackBridge.standalone || Prefs.engineOn(c))) 1 else looks)
         // Tailscale wanting the phone signed in again is not ready: said so, not tried every 20 s; nor is an engine
         // waiting on Tailscale's page for the owner to sign in.
         val signingIn = TailscaleEngine.signingIn()
@@ -267,10 +274,19 @@ object Away {
         // again, PhoneTailscale) without the settings page being open.
         if (signingIn && TailscaleEngine.alive()) PhoneTailscale.look(c)
         val engineReady = Way.engineReady(Prefs.engineOn(c), TailscaleEngine.signedIn(c), TailscaleEngine.needsLogin, signingIn)
-        val direct = !homeOk && awayAt != null && awayAt != home && vpn && Finder.isRouen(awayAt, 3000, 3000)
-        if (!homeOk && !direct && PlaybackBridge.forwardReady(c, home)) {
-            settle(Active(home, Way.Kind.ENGINE, Prefs.base(TailscaleEngine.FORWARD), Way.Reach.YES, onLan = onLan))
-            return
+        val direct = !waitingForUi && !homeOk && awayAt != null && awayAt != home && vpn && Finder.isRouen(awayAt, 3000, 3000)
+        if (!homeOk && !direct) {
+            val state = PlaybackBridge.forwardReady(c, home, car)
+            if (state == "true" || state == "connecting") {
+                val reach = when {
+                    state == "true" -> Way.Reach.YES
+                    SystemClock.elapsedRealtime() < bridgeUntil -> Way.Reach.CONNECTING
+                    else -> Way.Reach.NO
+                }
+                settle(Active(home, Way.Kind.ENGINE, Prefs.base(TailscaleEngine.FORWARD), reach, onLan = onLan))
+                later(if (reach == Way.Reach.CONNECTING) 300L else 20000L)
+                return
+            }
         }
         val kind = Way.choose(homeOk, awayAt != null, direct, engineReady)
         val found = Way.reach(kind, homeOk, engineReached = kind == Way.Kind.ENGINE && awayAt != null && TailscaleEngine.reached(awayAt))
@@ -298,7 +314,10 @@ object Away {
             else -> was?.why   // the engine's NO standing: its own why
         }
         settle(Active(home, kind, base, reach, why, onLan))
-        if (kind == Way.Kind.ENGINE && awayAt != null) repair(c, awayAt) else engineAtHome(c, awayAt, engineReady)
+        if (kind == Way.Kind.ENGINE && awayAt != null) {
+            if (was?.kind == Way.Kind.HOME && TailscaleEngine.alive()) repairs.execute { TailscaleEngine.sendInterfaces(true) }
+            repair(c, awayAt)
+        } else engineAtHome(c, awayAt, engineReady)
     }
 
     /** Rouen lost on one look only: the way kept as told, and looked at again in a few seconds (§4.15). */
@@ -436,7 +455,12 @@ object Away {
             if (Finder.isRouen(server, 1500, 1500)) return true
             if (i < looks) {
                 try {
-                    Thread.sleep(1000)
+                    repeat(10) {
+                        val c = app
+                        if (SystemClock.elapsedRealtime() < carUntil && c != null && Prefs.awayAddress(c) != null &&
+                            (PlaybackBridge.standalone || Prefs.engineOn(c))) return false
+                        Thread.sleep(100)
+                    }
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return false

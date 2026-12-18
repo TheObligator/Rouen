@@ -36,10 +36,13 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
     /** File lookup runs on the cache worker. A download in the UI app uses its existing descriptor bridge. */
     fun source(server: String, track: LastTrack): Pair<Uri, Long>? {
         if (server != Prefs.server(context)) return null
-        runCatching { DownloadStore.resumeFile(context, server, track) }.getOrNull()?.let {
+        runCatching { DownloadStore.resumeFile(context, server, track, true) }.getOrNull()?.let {
             return Uri.fromFile(it) to track.position
         }
         runCatching { buffer.load(dir, server, track) }.getOrNull()?.let { return Uri.fromFile(it.first) to it.second }
+        runCatching { DownloadStore.resumeFile(context, server, track, false) }.getOrNull()?.let {
+            return Uri.fromFile(it) to track.position
+        }
         if (!PlaybackBridge.standalone) return null
         val key = DownloadPlan.key(track.album, track.artist)
         val album = runCatching { PlaybackBridge.albums(context, key).singleOrNull() }.getOrNull() ?: return null

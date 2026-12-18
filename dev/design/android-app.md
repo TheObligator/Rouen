@@ -1846,3 +1846,18 @@ regular live stream if alignment fails. Keep the current quality and rebuffer th
 The car reports a pending request immediately. A confirmed track change can acknowledge a
 selection within the same session. The main browser transport marks a pending request until
 the zone confirms, the request fails, or the deadline expires. A second tap requests pause.
+
+### Car startup and reconnects (2.1.1-t28)
+
+Keep one short-lived explicit Play while a fresh session reconnects. The same buffered
+session can sound immediately. Pause, Stop, a different session or lost ownership cancels
+the request. Browsing alone never starts music. The UI process prepares its signed-in tunnel
+in parallel with the home probe and reports readiness to the companion. Only a confirmed
+route determines transfers. Use connection events to wake registration and browsing.
+
+Prefer local starts with a verified position inside the clip, at least three seconds remaining
+and up to one second of pre-roll, including FLAC. Keep the 15 second lookahead and 24 hour expiry.
+Confirm the live track independently from artwork. During saved-track recovery tell the server
+when matching cached audio is actually running so Roon can progress to its seek. A new decoder
+rejoining a long session can request a framed suffix with its own stream clock. Reports remain
+absolute. Existing decoders retain their buffer. Preserve quality and rebuffer settings.

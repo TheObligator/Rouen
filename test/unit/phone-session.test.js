@@ -201,7 +201,7 @@ test("pace: a segment that comes faster than it plays, and a closed session's se
   assert.deepEqual(done, [], "a session closed first says nothing of its segments' sound");
 });
 
-test("session bytes become readable only after write completion, including the final buffer", async t => {
+test("session prefix arrives before a slow write but completion waits for the final buffer", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phone-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let release;
@@ -214,13 +214,13 @@ test("session bytes become readable only after write completion, including the f
   const s = createSession({ ffmpeg: "fake", spawn: fakeSpawn(), fs: held }, { n: 10, quality: "opus", file: path.join(dir, "held") });
   const a = s.add(() => {}), res = sink();
   s.pipeTo(res);
-  a.feed(Buffer.from("last")); a.end(); s.end();
+  a.feed(Buffer.alloc(160 * 1024, 42)); a.end(); s.end();
   await until(() => release);
-  const early = [s.bytes,s.finished,res.ended];
+  const early = [s.bytes,s.finished,res.ended,res.text().length];
   release();
   await until(() => res.ended);
-  assert.deepEqual(early,[0,false,false]);
-  assert.equal(res.text(),"last");
+  assert.deepEqual(early,[131072,false,false,131072]);
+  assert.equal(res.text(),"*".repeat(160 * 1024));
 });
 
 test("a blocked phone waits for drain and is released if the session stops first", async t => {

@@ -37,6 +37,11 @@ class ResumeBufferTest {
             assertFalse(raw.contains("sample-30."))
             assertFalse(raw.contains("sample-55."))
             assertEquals(1400L, clip.second)
+            assertEquals(6400L, b.load(dir, "home", song.copy(position = 29000))!!.second)
+            assertEquals(11400L, b.load(dir, "home", song.copy(position = 34000))!!.second)
+            assertNull(b.load(dir, "home", song.copy(position = 37000)))
+            assertNull(b.load(dir, "home", song.copy(position = 22000)))
+            assertNull(b.load(dir, "home", song.copy(length = 100000)))
             assertNull(b.load(dir, "other", song))
             assertNull(b.load(dir, "home", song.copy(title = "Other")))
             assertNull(b.load(dir, "home", song.copy(position = 50000)))
@@ -86,6 +91,7 @@ class ResumeBufferTest {
             val window = FlacWindow()
             for (i in stream.indices step 7) window.read(stream, i, minOf(7, stream.size - i))
             assertNull(window.clip(2500, 15000))
+            assertEquals(515L, window.clip(515, 15000, 515)!!.offset)
             return window.clip(515, 15000)!!
         }
         val result = clip()

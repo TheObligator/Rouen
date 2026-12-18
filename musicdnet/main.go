@@ -19,7 +19,7 @@
 //	POST /login                ask for a sign-in link (after an expiry, say)
 //	POST /logout               sign this phone out of the tailnet
 //	POST /forward?target=ip:port[&port=n]   open the loopback port (n, or an error if taken) → {"addr"}
-//	GET  /probe                is the server answering, directly? → {"ok","ms"}
+//	GET  /probe                is the server answering, directly? → {"ok","ms","status"}
 //	POST /down?on=1|0          the app's verdict: drop and refuse, or let through
 //	GET  /log                  recent log lines, for the diagnostics screen
 //	POST /serve?port=n&upstream=http://127.0.0.1:n   (the server) take the tailnet's
@@ -315,8 +315,8 @@ func (e *engine) handler(secret string) http.Handler {
 			return
 		}
 		t0 := time.Now()
-		ok := fw.Probe(4 * time.Second)
-		reply(w, map[string]any{"ok": ok, "ms": time.Since(t0).Milliseconds()})
+		status := fw.Probe(4 * time.Second)
+		reply(w, map[string]any{"ok": status == 200, "status": status, "ms": time.Since(t0).Milliseconds()})
 	})
 	mux.HandleFunc("POST /down", func(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()

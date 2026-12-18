@@ -100,10 +100,10 @@ internal class ResumeBuffer {
         if (remaining < 3000 || position < 0) return
         val lossless = synchronized(this) {
             if (session != id) return
-            flac?.clip(position, minOf(15000L, remaining - 500))
+            flac?.clip(position, minOf(15000L, remaining - 500), minOf(position, song.position, 1000L))
         }
         if (lossless != null) {
-            store(dir, server, song, lossless.offset, "flac", lossless.write)
+            store(dir, server, song, lossless.offset, lossless.duration, "flac", lossless.write)
             return
         }
         val (head, body) = synchronized(this) {
@@ -114,7 +114,7 @@ internal class ResumeBuffer {
         }
         val start = body.firstOrNull()?.start ?: return
         if (start > position * 48 || body.last().end < (position + 2000) * 48) return
-        store(dir, server, song, position - start / 48, "ogg") { out ->
+        store(dir, server, song, position - start / 48, (body.last().end-start)/48, "ogg") { out ->
             head.forEach { out.write(it) }
             body.forEachIndexed { i, p ->
                 val copy = p.bytes.copyOf()
@@ -131,7 +131,8 @@ internal class ResumeBuffer {
         }
     }
 
-    private fun store(dir: File, server: String, song: LastTrack, offset: Long, type: String, write: (java.io.OutputStream) -> Unit) {
+    private fun store(dir: File, server: String, song: LastTrack, offset: Long, duration: Long, type: String, write: (java.io.OutputStream) -> Unit) {
+        if (duration - offset < 3000) return
         val data = File(dir, "start.$type")
         val meta = File(dir, "start.json")
         val temp = File(dir, "start.part")
@@ -140,7 +141,7 @@ internal class ResumeBuffer {
         if (meta.exists() && !meta.delete()) return
         if (!temp.renameTo(data)) return
         File(dir, if (type == "ogg") "start.flac" else "start.ogg").delete()
-        meta.writeText(JSONObject(song.encode(server)).put("type",type).put("offset", offset)
+        meta.writeText(JSONObject(song.encode(server)).put("type",type).put("duration",duration).put("offset", offset)
             .put("bytes", data.length()).toString())
     }
 
@@ -155,12 +156,12 @@ internal class ResumeBuffer {
         }
         val raw = meta.readText()
         val saved = LastTrack.decode(raw, server) ?: return null
-        if (!song.matches(saved) || kotlin.math.abs(song.position - saved.position) > 1500 ||
+        if (!song.matches(saved) || song.position - saved.position < -1500 ||
             kotlin.math.abs(song.length - saved.length) > 3000) return null
         val details = JSONObject(raw)
         val audio = File(dir, if (details.optString("type") == "flac") "start.flac" else "start.ogg")
         val offset = details.getLong("offset") + song.position - saved.position
-        if (offset < 0 || !audio.isFile || audio.length() != details.getLong("bytes")) return null
+        if (offset < 0 || offset + 3000 > details.optLong("duration", 0L) || !audio.isFile || audio.length() != details.getLong("bytes")) return null
         return audio to offset
     }
 

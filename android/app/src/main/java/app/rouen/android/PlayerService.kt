@@ -99,15 +99,17 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private var exo: ExoPlayer? = null
     private var roon: RoonPlayer? = null
     private var mediaSession: MediaLibrarySession? = null   // with Android Auto's screen, [car] (§4.24)
-    private val car by lazy { CarLibrary(this, { api }, local, main, { exo?.currentMediaItem }, ::requestPreview) { on ->
+    private val car by lazy { CarLibrary(this, { api }, local, main, { exo?.currentMediaItem }, ::requestPreview, { link?.streamOpened() }) { on ->
         if (on) {
+            cancelReconnect()
+            cancelResume()
             markPlay()
             beforeAudio()
             link?.retryNow()
         }
         showStarting(on)
     } }
-    private var link: PhoneLink? = null
+    @Volatile private var link: PhoneLink? = null
     @Volatile private var api: Api? = null
     /** The way to Rouen in use ("http://host:port"); read by the audio's loader thread too. */
     @Volatile private var base = ""
@@ -117,6 +119,24 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     @Volatile private var baseOnLan: Boolean? = null
     /** The open session, as Rouen numbered it (null: none). Main thread. */
     private var session: Any? = null
+    private var sessionOrigin = 0L
+    private var workerEpoch = ""
+    private var sessionEpoch = ""
+    private var triedResume = false
+    private val reconnect = ReconnectPlay()
+    private fun cancelReconnect() {
+        if (!reconnect.pending) return
+        reconnect.cancel()
+        exo?.pause()
+        showStarting(false)
+    }
+    @Volatile private var attempt = 0L
+    private fun cancelResume() {
+        attempt++
+        pendingPlayUntil = 0
+        openingUntil = 0
+        if (session == null && exo?.currentMediaItem?.mediaId == "cached-start") exo?.pause()
+    }
     @Volatile private var sessionIsOpen = false
     /** The session paused or stopped on the phone while Rouen couldn't be reached (null: none), till Roon hears it. Main thread. */
     private var pausedHere: Any? = null
@@ -129,9 +149,18 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     /** A paused item makes the previous song visible to Media3 even before the zone reconnects. */
     private fun preparePrevious(p: ExoPlayer, track: LastTrack, server: String) {
-        if (track.matches(displayed) && p.currentMediaItem?.mediaId == "cached-start" &&
-            p.playerError == null && (displayed?.position == track.position ||
-                (p.playWhenReady && kotlin.math.abs(track.position - (displayed?.position ?: 0L)) <= 1500))) return
+        if (track.matches(displayed) && kotlin.math.abs(track.length - (displayed?.length ?: 0L)) <= 3000 && p.currentMediaItem?.mediaId == "cached-start" &&
+            p.playerError == null) {
+            val delta = track.position - (displayed?.position ?: 0L)
+            val target = cachedStart + delta
+            if (delta == 0L || (p.playWhenReady && kotlin.math.abs(delta) <= 1500)) return
+            if (target >= 0 && target + 3000 <= p.duration) {
+                displayed = track
+                cachedStart = target
+                p.seekTo(target)
+                return
+            }
+        }
         displayed = track
         p.playWhenReady = false
         p.setMediaSource(SilenceMediaSource(maxOf(track.length, track.position + 1000L) * 1000L), track.position)
@@ -161,7 +190,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     }
     private fun loadCached(p: ExoPlayer, track: LastTrack, server: String) {
         fileWork.execute {
-            val (uri, start) = cache.source(server, track) ?: return@execute
+            val hit = cache.source(server, track)
+            AppLog.line("PLAYER", if (hit == null) "Resume audio unavailable" else "Resume audio found at ${hit.second} ms")
+            val (uri, start) = hit ?: return@execute
             main.post {
                 if (destroyed || exo !== p || displayed !== track || local.on || session != null || p.playWhenReady ||
                     p.currentMediaItem?.mediaId == "cached-start" || Prefs.server(this) != server) return@post
@@ -191,26 +222,61 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }, 1500)
     }
 
+    private var previewAgain = false
     private fun requestPreview() {
+        if (checking) previewAgain = true
         previewUntil = SystemClock.elapsedRealtime() + 30_000L
         nextCheck = 0L
         link?.retryNow()
         checkPreview()
     }
 
-    private fun checkPreview() {
+    private fun fastResume(now: Long): Boolean {
+        val owner = link ?: return false
+        val track = displayed ?: return false
+        if (triedResume || preview != null || !owner.canResume() || pendingPlayUntil <= now || Away.active(this)?.reach != Way.Reach.YES) return false
+        triedResume = true
+        val token = ++attempt
+        val deadline = pendingPlayUntil
+        pendingPlayUntil = 0
+        openingUntil = now + 20000
+        owner.resume(track, { token == attempt && SystemClock.elapsedRealtime() < deadline }) { ok, refresh ->
+            main.post {
+                if (destroyed || link !== owner || token != attempt || session != null || staging || local.on || ok) return@post
+                openingUntil = 0
+                if (refresh && deadline > SystemClock.elapsedRealtime()) {
+                    pendingPlayUntil = deadline
+                    nextCheck = 0
+                    checkPreview(allowFast = false)
+                } else {
+                    cancelResume()
+                    showStarting(false)
+                }
+            }
+        }
+        return true
+    }
+
+    private fun checkPreview(joined: ResumePreview? = null, allowFast: Boolean = true) {
         val now = SystemClock.elapsedRealtime()
         val a = api ?: return
-        if (destroyed || staging || checking || resuming || now < openingUntil || session != null || local.on ||
+        if (!a.registered || destroyed || staging || resuming || now < openingUntil || session != null || local.on ||
             now < nextCheck || (!appVisible && now > previewUntil && preview == null)) return
+        if (allowFast && joined == null && fastResume(now)) return
+        if (checking) { previewAgain = true; return }
         checking = true
         nextCheck = now + if (pendingPlayUntil > now) 150L else if (preview == null && now <= previewUntil) 2500L else 15000L
         val device = Prefs.deviceId(this)
         val prior = preview
         previewWork.execute {
-            val result = runCatching { ResumePreview.fetch(a, device) }
+            val result = runCatching { joined ?: ResumePreview.fetch(a, device) }
             main.post {
                 checking = false
+                if (previewAgain) {
+                    previewAgain = false
+                    nextCheck = 0
+                    main.post { checkPreview() }
+                }
                 if (!destroyed && pendingPlayUntil > SystemClock.elapsedRealtime())
                     main.postDelayed({ checkPreview() }, 160)
                 val p = exo ?: return@post
@@ -225,6 +291,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 if (pendingPlayUntil == 0L && prior?.request?.optInt("offset") == item.request.optInt("offset") &&
                     prior.title == item.title && prior.album == item.album && prior.artist == item.artist && prior.positionMs == item.positionMs) return@post
                 if (pendingPlayUntil > SystemClock.elapsedRealtime() && Away.active(this)?.reach != Way.Reach.YES) return@post
+                AppLog.line("PLAYER", "Resume position confirmed at ${item.positionMs} ms")
                 preview = item
                 val track = LastTrack(item.title, item.artist, item.album, item.durationMs, item.positionMs, item.cover.orEmpty())
                 Prefs.remember(this, a.server, track)
@@ -275,7 +342,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     override fun onCreate() {
         super.onCreate()
-        if (!PlaybackBridge.standalone && PlaybackSetup.selected(this)) {
+        if (!PlaybackBridge.standalone && PlaybackSetup.candidate(this)) {
             carLink = CarServiceLink(this)
         } else if (!setUp()) stopSelf()
     }
@@ -295,7 +362,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     internal fun handOff() {
         main.removeCallbacks(tick)
         shutdown()
-        if (!PlaybackBridge.standalone && PlaybackSetup.selected(this)) carLink = CarServiceLink(this)
+        if (!PlaybackBridge.standalone && PlaybackSetup.candidate(this)) carLink = CarServiceLink(this)
         if (appVisible) Away.start(this)
     }
 
@@ -321,7 +388,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Started again after an idle stop that has not yet ended the service (a controller
         // still bound): the player is made afresh.
-        if (carLink != null && !PlaybackSetup.selected(this)) {
+        if (carLink != null && !PlaybackSetup.candidate(this)) {
             carLink?.close()
             carLink = null
         }
@@ -397,6 +464,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             roon?.setUnreachable(cantReach(a))
             if (a.reach == Way.Reach.YES) {
                 link?.retryNow()
+                if (api?.registered == true) car.online()
+                if (reconnect.pending) link?.verifySession()
                 if (session == null && !local.on) requestPreview()
             }
             // Paused on the phone while Rouen couldn't be reached: Roon is told now (kept till Roon's pause comes back).
@@ -414,6 +483,12 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     /** One of the phone's own buttons: asked of Roon, or, while Rouen can't be reached, said so (§4.15). */
     private fun ask(op: String) {
         val waiting = roon?.isStarting == true
+        if (op != "play") {
+            if (reconnect.pending && (op == "pause" || op == "stop")) pausedHere = session
+            cancelReconnect()
+            attempt++
+            pendingPlayUntil = 0
+        } else if (reconnect.pending || openingUntil > SystemClock.elapsedRealtime()) return
         if (staging && (op == "pause" || op == "stop")) {
             car.cancelTap()
             live.pause((exo?.currentPosition ?: cachedStart) - cachedStart)
@@ -457,6 +532,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                     if (track != null && server != null) loadCached(player, track, server)
                 }
                 if (preview == null || Away.active(this)?.reach != Way.Reach.YES) {
+                    if (pendingPlayUntil <= SystemClock.elapsedRealtime()) triedResume = false
                     pendingPlayUntil = SystemClock.elapsedRealtime() + 15000L
                     if (Away.active(this)?.reach != Way.Reach.YES) Away.retry(this)
                     requestPreview()
@@ -465,6 +541,16 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
         }
         val a = Away.active(this)
+        val id = session
+        if (op == "play" && id != null && !local.on && a?.reach != Way.Reach.YES && api?.server == Prefs.server(this)) {
+            val now = SystemClock.elapsedRealtime()
+            reconnect.hold(api?.server ?: return, id, now)
+            pausedHere = null
+            if (player != null && player.playbackState == Player.STATE_READY && player.bufferedPosition - player.currentPosition >= 350 &&
+                link?.recent(now) == true) player.play()
+            Away.retry(this)
+            return
+        }
         if (a != null && a.reach != Way.Reach.YES) {
             AppLog.line("LINK", "the phone's button: $op, not sent: Rouen can't be reached", anomaly = true)
             notSent(op)
@@ -514,6 +600,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         // The same address on another network (home through a VPN, then the Wi-Fi at home): the next hello says it.
         baseOnLan = w.onLan
         if (link != null && w.base == base && api?.server == w.server) return
+        if (api?.server != w.server) cancelReconnect()
         if (staging) { pendingPlayUntil = SystemClock.elapsedRealtime() + 15000L; openingUntil = 0L }
         live.cancel(); staging = false
         link?.stop()
@@ -521,7 +608,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         baseKind = w.kind
         val a = Api(w.base, CookieManager.getInstance(), PageRelay.loginBase(w.base), w.server)
         api = a
-        link = PhoneLink(a, Prefs.deviceId(this), Prefs.name(this), { Prefs.helloQuality(this, baseKind, baseOnLan) }, this).also { it.start() }
+        link = PhoneLink(a, Prefs.deviceId(this), Prefs.name(this), { Prefs.helloQuality(this, baseKind, baseOnLan) }, this)
+        link?.start()
         Log.i(TAG, "talking to Rouen at ${w.base}")
     }
 
@@ -554,6 +642,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 // Paused by the phone itself (headphones out, a call): Roon is asked to pause too.
                 if (!local.on && !playWhenReady && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
                         reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) {
+                    cancelReconnect()
+                    cancelResume()
+                    live.cancel(); staging = false
+                    pauseOpening = session == null
                     link?.control("pause")
                 }
             }
@@ -572,7 +664,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     @Volatile private var staging = false
     private val live by lazy {
-        LiveStart(main, ::buildPlayer, ::setStream, ::promoteLive) { cmd ->
+        LiveStart(main, ::buildPlayer, ::setStream, ::promoteLive, { link?.streamOpened() }, { cmd ->
+            val position = cmd.optLong("origin") + cmd.optLong("position")
+            link?.report(JSONObject().put("session", cmd.opt("session")).put("position", position).put("state", "playing"))
+        }) { cmd ->
             apply(cmd.put("preparedFallback", true))
         }
     }
@@ -586,6 +681,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         exo = player
         roon = wrapper
         session = cmd.opt("session")
+        sessionOrigin = cmd.optLong("origin")
+        sessionEpoch = workerEpoch
         sessionIsOpen = true
         displayed = null
         pausedHere = null
@@ -657,6 +754,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     }
 
     private fun shutdown() {
+        reconnect.cancel(); attempt++
         live.cancel(); staging = false
         UpdatePlayback.clear(this)
         showStarting(false)
@@ -696,29 +794,47 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }
     }
 
-    override fun onCommand(cmd: JSONObject) {
+    override fun onCommand(source: PhoneLink, cmd: JSONObject) {
         // The visible UI can promote a companion that has been idle between albums.
         if (appVisible && !playing && (cmd.optString("op") == "play" ||
                 cmd.optString("op") == "open" && cmd.optBoolean("play", true))) PlaybackBridge.wakeFromUi(this)
-        main.post { if (!destroyed && current === this) apply(cmd) }
+        main.post { if (!destroyed && current === this && link === source) apply(cmd) }
     }
 
     override fun sessionOpen(): Boolean = sessionIsOpen || staging
 
-    override fun onHello(answer: JSONObject) {
+    override fun onHello(source: PhoneLink, answer: JSONObject) {
+        if (source !== link) return
         // Rouen's tailnet address, kept for away from home (the last one given; null: Rouen is on no tailnet).
         val at = if (answer.isNull("away_address")) null else answer.optString("away_address", "")
         if (Prefs.setAwayAddress(this, at)) Away.recheck(this)
         // The phone's zone in Roon: what This phone stands for on Rouen's page (public/phone-local.js, v1.9.72-t32).
         Prefs.setRoonZone(this, answer.optString("zone_name"))
-        main.post { if (!destroyed && preview == null) requestPreview() }
+        main.post {
+            if (destroyed || source !== link) return@post
+            workerEpoch = answer.optString("epoch")
+            if (session != null && sessionEpoch != workerEpoch) cancelReconnect()
+            api?.registered = true
+            car.online()
+            if (answer.optJSONObject("open") == null) {
+                val stale = session != null && (reconnect.pending || workerEpoch != sessionEpoch)
+                cancelReconnect()
+                if (stale) apply(JSONObject().put("op", "stop"))
+                if (preview == null) {
+                    val joined = ResumePreview.read(answer) ?: ResumePreview.fromZone(answer.optJSONObject("zone"))
+                    nextCheck = 0
+                    checkPreview(joined)
+                }
+            }
+        }
         Away.serverSaysAway = if (answer.has("away")) answer.optBoolean("away") else null
     }
 
     override fun onUnreachable() = Away.trouble(this)
 
-    override fun onControlLost(op: String) {
+    override fun onControlLost(source: PhoneLink, op: String) {
         main.post {
+            if (link !== source) return@post
             if (op == "play") {
                 openingUntil = 0L
                 live.cancel(); staging = false
@@ -728,7 +844,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }
     }
 
-    override fun onNow(now: JSONObject, art: ByteArray?): (ByteArray) -> Unit {
+    override fun onNow(owner: PhoneLink, now: JSONObject, art: ByteArray?): (ByteArray) -> Unit {
         val n = RoonPlayer.Now(
             title = text(now, "title"),
             artist = text(now, "artist"),
@@ -739,9 +855,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         )
         val source = api
         main.post {
+            if (link !== owner) return@post
             if (staging && source === api && n.title.isNotBlank()) {
                 live.confirm(LastTrack(n.title, n.artist, n.album, n.progress.durationMs, n.progress.positionMs, n.imageKey))
-                if (staging && !live.confirmed) main.postDelayed({ if (staging) link?.streamOpened() }, 300)
                 return@post
             }
             if (!destroyed && session != null && source != null && api === source) {
@@ -756,7 +872,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 }
             }
         }
-        return { cover -> main.post { if (!destroyed && session != null) roon?.setCover(n, cover) } }
+        return { cover -> main.post { if (!destroyed && session != null && link === owner) roon?.setCover(n, cover) } }
     }
 
     private fun text(j: JSONObject, key: String): String = if (j.isNull(key)) "" else j.optString(key, "")
@@ -766,6 +882,16 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         val p = exo ?: return
         val op = cmd.optString("op")
         if (op == "open" || op == "pause") recoverUntil = 0
+        if (op == "pause" || op == "stop" || op == "play") reconnect.cancel()
+        if (op == "pause" && !staging && session == null) {
+            pauseOpening = openingUntil > SystemClock.elapsedRealtime()
+            cancelResume()
+        }
+        if (op == "open") {
+            AppLog.line("PLAYER", "Opened session at ${cmd.optLong("position")} ms, origin ${cmd.optLong("origin")} ms")
+            attempt++
+            if (cmd.opt("session") != session || !cmd.optBoolean("replay")) reconnect.cancel()
+        }
         // Home or away alike (§4.23, v1.9.72-t72): the phone is a Roon zone, and what Roon plays to it is played, over
         // Rouen's Tailscale when away. (The split head's away guard of 2026-10-31, §4.20, refused it; it went.)
         // While the phone plays its own files, Roon's commands are for a session the phone hasn't: only Roon opening one
@@ -793,7 +919,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 val lead = cmd.optLong("position", 0L).coerceAtLeast(0L)
                 val cached = displayed
                 if (continuingPreview && cached != null && maxOf(pendingPlayUntil, openingUntil) > SystemClock.elapsedRealtime() &&
-                    p.currentMediaItem?.mediaId == "cached-start" && p.isPlaying && !pauseOpening &&
+                    p.currentMediaItem?.mediaId == "cached-start" && p.playWhenReady && !pauseOpening &&
                     cmd.optBoolean("play", true) && !cmd.optBoolean("preparedFallback") && (!replay || cmd.has("position"))) {
                     staging = true
                     live.begin(p, cachedStart, cached, cmd, url)
@@ -808,11 +934,14 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 local.end()
                 // The session this phone already has (hello again, after a lost login): kept, not restarted.
                 // On a new address too: its audio is fetched from there as each load opens (rebase).
-                if (session != null && cmd.opt("session") == session && p.mediaItemCount > 0) {
+                if (session != null && sessionEpoch == workerEpoch && cmd.opt("session") == session && p.mediaItemCount > 0) {
                     if (p.playbackState == Player.STATE_IDLE) p.prepare()
                     // Paused on the phone while Rouen couldn't be reached: Roon never heard it, so it says play.
                     // The phone stays paused, and Roon is told now (§4.15).
-                    if (pausedHere != null && pausedHere == session && cmd.optBoolean("play", true)) {
+                    if (reconnect.consume(api?.server, session, SystemClock.elapsedRealtime())) {
+                        if (!cmd.optBoolean("play", true)) link?.control("play")
+                        p.play()
+                    } else if (pausedHere != null && pausedHere == session && cmd.optBoolean("play", true)) {
                         p.playWhenReady = false
                         AppLog.line("LINK", "paused on this phone while Rouen couldn't be reached: Roon told now")
                         link?.control("pause")
@@ -824,6 +953,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 }
                 pausedHere = null
                 session = cmd.opt("session")
+                sessionOrigin = cmd.optLong("origin")
+                sessionEpoch = workerEpoch
                 sessionIsOpen = true
                 // Keep the session metadata visible while the silent preview gives way to real audio.
                 if (!continuingPreview) roon?.clearNow()
@@ -892,6 +1023,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     /** The phone's own play, downloaded albums on the phone (§4.19): [LocalPlay], asked through the bridge. */
     val local = LocalPlay({ exo }, { roon }) {
+        reconnect.cancel(); attempt++
         live.cancel(); staging = false
         displayed = null
         pendingPlayUntil = 0L
@@ -912,9 +1044,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }
         val r = JSONObject()
             .put("session", s)
-            .put("position", p.currentPosition)
+            .put("position", sessionOrigin + p.currentPosition)
             .put("state", state)
-            .put("buffered", p.bufferedPosition)
+            .put("buffered", sessionOrigin + p.bufferedPosition)
         // On every report for 5 s: the link sends only the newest, so one report alone could be overtaken.
         lastError?.let { if (SystemClock.elapsedRealtime() - lastErrorAt < 5_000) r.put("error", it.take(200)) else lastError = null }
         link?.report(r)
@@ -939,6 +1071,12 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private val tick = object : Runnable {
         override fun run() {
             if (destroyed) return
+            val now = SystemClock.elapsedRealtime()
+            if (reconnect.expired(now)) cancelReconnect()
+            if (session == null && !staging && !local.on && maxOf(pendingPlayUntil, openingUntil) in 1..now) {
+                cancelResume()
+                showStarting(false)
+            }
             if (local.on) preview = null
             checkPreview()
             val p = exo

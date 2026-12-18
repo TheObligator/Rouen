@@ -88,7 +88,8 @@ object PlaybackSetup {
 
     fun enabled(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && prefs(c).getBoolean("useCompanion", present(c))
 
-    fun selected(c: Context) = enabled(c) && trusted(c) && Prefs.server(c) != null
+    fun candidate(c: Context) = enabled(c) && Prefs.server(c) != null
+    fun selected(c: Context) = candidate(c) && trusted(c)
 
     fun routed(c: Context) = prefs(c).getBoolean("configured", false) && selected(c)
 
@@ -164,7 +165,7 @@ object PlaybackSetup {
     // UI and player releases have separate lifetimes. Only request a player
     // replacement for a change the installed playback service actually needs.
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
-        c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode < 201001126L
+        c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode < 201001128L
     }.getOrDefault(false)
 
     fun offer(a: Activity, manual: Boolean = false) {

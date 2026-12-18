@@ -122,3 +122,9 @@ does. The player service starts it; it follows `Away`'s way to Rouen.
 One difference from Mandarin: its **Stop Transfer Zone Playing** switch leaves the home room playing a copy unless it
 is on. Roon's `transfer_zone` moves the queue and never copies it, so the zone left behind always stops. Rouen leaves
 the switch out.
+
+### Explicit playback during a transfer (2.1.1-t28)
+
+The delayed pause only guards against an automatic start. A newer explicit Play on the
+destination supersedes that hold. Continue to protect the source, unrelated zones and
+pending transfers back to the home output.

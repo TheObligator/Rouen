@@ -16,6 +16,8 @@ internal class LiveStart(
     private val build: () -> ExoPlayer,
     private val setStream: (ExoPlayer, MediaItem, Long) -> Unit,
     private val promote: (ExoPlayer, JSONObject, Long) -> Unit,
+    private val refresh: () -> Unit,
+    private val audible: (JSONObject) -> Unit,
     private val fallback: (JSONObject) -> Unit
 ) {
     private var warming: ExoPlayer? = null
@@ -23,7 +25,7 @@ internal class LiveStart(
     private var song: LastTrack? = null
     private var matched = false
     private var origin = 0L
-    val confirmed get() = matched
+    private var waitingForSeek = false
 
     fun cancel() {
         val old = warming
@@ -53,6 +55,7 @@ internal class LiveStart(
         }
         // A restore can first open at zero, then seek the saved track.
         // Do not advance the transient stream using the local clip's clock.
+        waitingForSeek = expected.position > 2000 && track.position < 2000 && !matched
         if (!matched && kotlin.math.abs(expected.position - track.position) <= 2000) {
             matched = true
             origin = expected.position - track.position
@@ -66,12 +69,15 @@ internal class LiveStart(
         pending = cmd
         song = track
         matched = false
+        waitingForSeek = false
         origin = 0
         val began = SystemClock.elapsedRealtime()
         val base = cmd.optLong("position", 0L).coerceAtLeast(0L)
         val item = MediaItem.Builder().setMediaId("rouen-session-${cmd.opt("session")}").setUri(url).build()
         setStream(next, item, base)
         next.prepare()
+        var nextRefresh = 300L
+        var reported = false
         var target = -1L
         fun check() {
             if (warming !== next) return
@@ -84,6 +90,15 @@ internal class LiveStart(
                 cancel()
                 fallback(JSONObject(cmd.toString()).put("play",play).put("position",if (matched) at else base))
                 return
+            }
+            if (!matched && elapsed >= nextRefresh) {
+                refresh()
+                nextRefresh = elapsed + 300L
+            }
+            // Roon waits for actual playback before seeking the restored track.
+            if (!reported && waitingForSeek && !matched && local.isPlaying && next.playbackState == Player.STATE_READY) {
+                reported = true
+                audible(cmd)
             }
             if (matched && next.playbackState == Player.STATE_READY) {
                 if ((target < 0 || at > target + 100) && next.bufferedPosition >= at + 550) {

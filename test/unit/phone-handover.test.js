@@ -42,7 +42,7 @@ function rig(o = {}) {
     },
     // As settings.js does: the cache is assigned before the write, which can then fail.
     settings: { load: () => stored, save: (p) => { Object.assign(stored, p); return !o.failSave; } },
-    log: (l) => logs.push(l), sleep: async () => { if (o.startOnMove) for (const z of Object.values(zones)) if (z.now_playing && z.zone_id !== "other") z.state = "playing"; },
+    log: (l) => logs.push(l), sleep: async () => { o.onHold?.(); if (o.startOnMove) for (const z of Object.values(zones)) if (z.now_playing && z.zone_id !== "other") z.state = "playing"; },
     every: (fn) => { tick = fn; },
   });
   const play = (id, t) => { zones[id].state = "playing"; zones[id].now_playing = NP(t); tick(); };
@@ -374,5 +374,14 @@ test("a cleared phone queue does not stay pinned indefinitely or hand over repla
     await r.tick();
     assert.equal(r.h.pending.pinned(DEV),false,reason);
     assert.deepEqual(r.asked,[["pause","phone"]],reason);
+  }
+});
+
+test("a deliberate Play during the hold supersedes only the matching destination pause", async () => {
+  for (const id of ["phone","kitchen"]) {
+    const r = rig({startOnMove:true, onHold:() => r.h.explicitPlay(id)});
+    r.play("lounge","Blue Train");
+    await r.h.take(DEV);
+    assert.equal(r.zones.phone.state, id === "phone" ? "playing" : "paused");
   }
 });

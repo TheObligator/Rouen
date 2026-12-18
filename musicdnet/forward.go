@@ -116,16 +116,16 @@ func (f *Forwarder) DropConnections() int {
 }
 
 // Probe asks the server directly over the tailnet (not through the gate), so
-// the app can tell when it's back: true when /api/health answers 200.
-func (f *Forwarder) Probe(timeout time.Duration) bool {
+// the app can tell when it's back: a transport failure has status zero.
+func (f *Forwarder) Probe(timeout time.Duration) int {
 	hc := f.TS.HTTPClient()
 	hc.Timeout = timeout
 	res, err := hc.Get("http://" + f.Target + "/api/health")
 	if err != nil {
-		return false
+		return 0
 	}
 	res.Body.Close()
-	return res.StatusCode == 200
+	return res.StatusCode
 }
 
 // Close stops listening and drops open connections.

@@ -93,8 +93,14 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
       next();
     });
     app.use((req, res, next) => req.headers.cookie === "test=1" ? next() : res.sendStatus(401));
-    const o = { host: () => "127.0.0.1", zones: () => ({ phone: { display_name: "Rouen Test", zone_id: "phone" } }),
+    const o = { host: () => "127.0.0.1", zones: () => ({ phone: { display_name: "Rouen Test", zone_id: "phone", state:"paused",
+        now_playing:{three_line:{line1:"A",line2:"B",line3:"C"},seek_position:12} } }),
       control: (z, op, done) => { actions.push([z, op]); done(null); } };
+    const startup = require("../../lib/phone/start").startup({
+      lookup:device=>client.devices.zoneFor(device,o.zones()), current:(device,owner)=>!client.devices.superseded(device,owner),
+      preview:()=>null,play:()=>{},cancel:()=>{}
+    });
+    app.use(startup.middleware);
     const client = connectPlayer(app, dir, o, true);
     mountPhone(app, { ...o, devices: client.devices });
     await client.tailscale.start();
@@ -116,8 +122,13 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
       headers: { cookie: "test=1", "content-type": "application/json", ...headers },
       body: body && JSON.stringify({ device_id: id, link_id: link, ...body }) });
   }
-  const hello = await (await call("phone/hello", { name: "Test", quality: "opus" })).json();
+  const hello = await (await call("phone/hello", { name: "Test", quality: "opus", startup:true })).json();
   assert.equal(hello.away_address, tailscale.address());
+  assert.equal(hello.resume_play,true);
+  assert.equal(hello.zone.zone_id,"phone");
+  const match = {title:"A",artist:"B",album:"C",position:12000,image:""};
+  assert.equal((await call("phone/resume-play",{...match,title:"Other"})).status,409);
+  assert.equal((await call("phone/resume-play",match)).status,200);
   push({ op: "open", session: 1, play: true });
   const stream = await call("phone/audio?device_id=" + id + "&session=1");
   assert.equal(stream.status, 200);
@@ -157,7 +168,7 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
   assert.equal(position, 321);
   assert.equal((await call("phone/control", { op: "pause", link_id: "d".repeat(32) })).status, 410);
   assert.equal((await call("phone/control", { op: "pause" })).status, 200);
-  assert.deepEqual(actions, [["phone", "pause"]]);
+  assert.deepEqual(actions, [["phone", "play"],["phone", "pause"]]);
   assert.equal(players, 1);
   audio.end("end");
   assert.equal(await stream.text(), "openingmiddleend");

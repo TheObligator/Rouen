@@ -1,6 +1,7 @@
 package app.rouen.android
 
 import android.util.Log
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -36,19 +37,19 @@ class PhoneLink(
 ) {
     interface Host {
         /** One command, in order. Called on the link's thread. */
-        fun onCommand(cmd: JSONObject)
+        fun onCommand(source: PhoneLink, cmd: JSONObject)
         /** Another service now owns this phone's Roon stream. */
         fun onReplaced(previous: PhoneLink)
         /** Is a session open (the now-playing poll runs only then)? */
         fun sessionOpen(): Boolean
         /** Publish timing immediately. The returned callback adds the cover if it is still loading. */
-        fun onNow(now: JSONObject, art: ByteArray?): (ByteArray) -> Unit
+        fun onNow(owner: PhoneLink, now: JSONObject, art: ByteArray?): (ByteArray) -> Unit
         /** Hello's answer (`away_address`, `away` among it). Called on the link's thread. */
-        fun onHello(answer: JSONObject)
+        fun onHello(source: PhoneLink, answer: JSONObject)
         /** Rouen did not answer at [Api.base] (nothing there, or no network). Called on the link's thread. */
         fun onUnreachable()
         /** One of the phone's own buttons ([op]) could not be sent: Rouen did not answer. Called on the link's thread. */
-        fun onControlLost(op: String)
+        fun onControlLost(source: PhoneLink, op: String)
     }
 
     private val linkId = java.util.UUID.randomUUID().toString().replace("-", "")
@@ -63,6 +64,29 @@ class PhoneLink(
     private val reports: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-state").apply { isDaemon = true } }
     private val controls: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-control").apply { isDaemon = true } }
     private val commandThread = Thread({ commandLoop() }, "phone-commands").apply { isDaemon = true }
+    private val covers = Executors.newSingleThreadExecutor()
+    @Volatile private var cover: Pair<String, ByteArray>? = null
+    private val loading = AtomicReference<String?>(null)
+    @Volatile private var contact = 0L
+    @Volatile private var fast = false
+    fun recent(now: Long) = running && !needHello && contact > 0 && now - contact < 30000
+    fun canResume() = running && !needHello && fast
+
+    // Recheck an existing poll without letting an obsolete service reclaim the phone.
+    fun verifySession() {
+        retryNow()
+        if (running && !needHello) submit(controls) { if (running && !needHello && !hello(true)) needHello = true }
+    }
+
+    internal fun resume(track: LastTrack, valid: () -> Boolean, done: (Boolean, Boolean) -> Unit) {
+        submit(controls) {
+            if (!canResume() || !valid()) { done(false, true); return@submit }
+            val body = identify().put("title",track.title).put("artist",track.artist).put("album",track.album)
+                .put("image",track.image).put("position",track.position)
+            val reply = runCatching { api.post("/api/phone/resume-play", body, 20000) }.getOrNull()
+            done(reply?.code in 200..299, reply?.code == 409 && reply.json()?.optBoolean("refresh") == true)
+        }
+    }
     private val refreshNow = Semaphore(0)
     private val retry = Semaphore(0)
 
@@ -79,6 +103,7 @@ class PhoneLink(
         running = false
         commandThread.interrupt()
         nowThread.interrupt()
+        covers.shutdownNow()
         reports.shutdownNow()
         controls.shutdownNow()
     }
@@ -101,6 +126,7 @@ class PhoneLink(
             val body = pending.getAndSet(null) ?: return@submit
             identify(body)
             val r = api.post("/api/phone/state", body, REQUEST_MS)
+            if (r.code == 200) contact = SystemClock.elapsedRealtime()
             if (r.code == 409) needHello = true
         }
     }
@@ -130,11 +156,11 @@ class PhoneLink(
                 if (r.code != 200) {
                     Log.w(TAG, "control $op: HTTP ${r.code}")
                     AppLog.line("LINK", "Roon refused $op: HTTP ${r.code}", anomaly = true)
-                    if (running && op == "play") host.onControlLost(op)
+                    if (running && op == "play") host.onControlLost(this, op)
                 }
             } catch (e: IOException) {
                 AppLog.line("LINK", "$op not sent: Rouen didn't answer (${e.javaClass.simpleName})", anomaly = true)
-                if (running) { host.onControlLost(op); host.onUnreachable() }
+                if (running) { host.onControlLost(this, op); host.onUnreachable() }
             }
         }
     }
@@ -164,17 +190,23 @@ class PhoneLink(
 
     /** Hello: (re)starts this phone's player in Rouen. False when Rouen did not take it. */
     @Synchronized
-    private fun hello(): Boolean {
+    private fun hello(verify: Boolean = false): Boolean {
         if (!running) return false
         val q = quality()
-        val body = identify().put("name", name).put("quality", q)
+        val body = identify().put("name", name).put("quality", q).put("startup", true)
+        if (verify) body.put("verify", true)
         val r = api.post("/api/phone/hello", body, REQUEST_MS)
+        if (r.code == 410 && running) { stop(); host.onReplaced(this); return false }
         if (r.code != 200) {
             Log.i(TAG, "hello: HTTP ${r.code}" + if (r.code == 401) " (not logged in yet)" else "")
             AppLog.line("LINK", "hello refused: HTTP ${r.code}" + if (r.code == 401) " (not logged in yet)" else if (r.code == 503) " (Rouen has no Roon Core)" else "", anomaly = r.code != 401)
             return false
         }
         val j = r.json() ?: return false
+        if (!running) return false
+        contact = SystemClock.elapsedRealtime()
+        if (j.optBoolean("phone_play")) api.phonePlay = true
+        fast = j.optBoolean("resume_play")
         after = j.optLong("seq", 0L)
         needHello = false
         sentQuality = q
@@ -182,10 +214,10 @@ class PhoneLink(
         AppLog.line("LINK", "hello: quality $q, seq $after, Rouen sees this phone " + (if (j.optBoolean("away")) "away (over the tailnet)" else "at home") +
             ", Rouen's tailnet address ${if (j.isNull("away_address")) "none" else "given"}" +
             (j.optJSONObject("open")?.let { ", playing session ${it.optLong("session")} to it" } ?: ""))
-        if (running) host.onHello(j)
+        if (running) host.onHello(this, j)
         // A session Roon is already playing to this phone (the app restarted mid-album): picked up again. Marked as
         // Rouen's own memory of it, not Roon starting it now: it doesn't take the player from the phone's own play.
-        j.optJSONObject("open")?.let { if (running) host.onCommand(it.put("replay", true)) }
+        j.optJSONObject("open")?.let { if (running) host.onCommand(this, it.put("replay", true)) }
         return true
     }
 
@@ -197,7 +229,7 @@ class PhoneLink(
                 val r = api.get("/api/phone/commands?device_id=$deviceId&link_id=$linkId&after=$after&wait=$WAIT_MS", WAIT_MS + 10_000)
                 if (!running) return
                 when (r.code) {
-                    200 -> take(r.json())
+                    200 -> { contact = SystemClock.elapsedRealtime(); take(r.json()) }
                     410 -> {
                         AppLog.line("LINK", "Another player took over this phone")
                         stop()
@@ -220,7 +252,7 @@ class PhoneLink(
     }
 
     /** The answer's commands, in order, each once; then the answer's seq is where the next poll starts. */
-    private fun take(j: JSONObject?) {
+    @Synchronized private fun take(j: JSONObject?) {
         if (j == null) return
         var last = after
         val cmds = j.optJSONArray("commands")
@@ -234,7 +266,7 @@ class PhoneLink(
                     (if (c.has("session")) ", session ${c.optLong("session")}" else "") +
                     (if (c.has("play")) if (c.optBoolean("play", true)) ", play" else ", paused" else "") +
                     (if (c.has("gain")) ", gain ${c.optDouble("gain")}" else ""))
-                host.onCommand(c)
+                host.onCommand(this, c)
                 if (seq > last) last = seq
             }
         }
@@ -244,8 +276,6 @@ class PhoneLink(
     fun streamOpened() = refreshNow.release()
 
     private fun nowLoop() {
-        var lastKey: String? = null
-        var lastArt: ByteArray? = null
         while (running) {
             if (!host.sessionOpen()) {
                 try { refreshNow.tryAcquire(1000, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return }
@@ -257,15 +287,16 @@ class PhoneLink(
                 if (j != null) {
                     val key = if (j.isNull("image_key")) "" else j.optString("image_key", "")
                     if (!running) return
-                    if (key != lastKey) {
-                        lastKey = key
-                        lastArt = null
-                    }
-                    val updateCover = host.onNow(j, lastArt)
-                    if (key.isNotEmpty() && lastArt == null) {
-                        // A missing cover is retried on the next poll, without delaying the track clock.
-                        lastArt = PageImages.cover(api, key, 512, IMAGE_MS)
-                        if (running) lastArt?.let(updateCover)
+                    val lastArt = cover?.takeIf { it.first == key }?.second
+                    val updateCover = host.onNow(this, j, lastArt)
+                    if (key.isNotEmpty() && lastArt == null && loading.getAndSet(key) != key) submit(covers) {
+                        try {
+                            if (!running || loading.get() != key) return@submit
+                            PageImages.cover(api, key, 512, IMAGE_MS)?.let {
+                                cover = key to it
+                                if (running) updateCover(it)
+                            }
+                        } finally { loading.compareAndSet(key, null) }
                     }
                 }
             } catch (e: IOException) {
