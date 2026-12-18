@@ -65,6 +65,27 @@ object DownloadStore {
 
     internal fun cacheRoot(c: Context) = File(c.cacheDir, "current-album")
 
+    /** Only a fully written file from an unambiguous track can start a resume. */
+    internal fun resumeFile(a: Album, song: LastTrack): File? {
+        if (a.title != song.album || a.artist != song.artist || song.title.isBlank()) return null
+        if (song.image.isNotBlank() && a.imageKey.isNotBlank() && song.image != a.imageKey) return null
+        val t = a.tracks.singleOrNull { it.title.trim().equals(song.title.trim(), true) } ?: return null
+        if (t.length > 0 && song.position >= t.length * 1000L) return null
+        if (t.length > 0 && song.length > 0 && kotlin.math.abs(t.length * 1000L - song.length) > 3000) return null
+        if (!t.done && !a.key.startsWith("auto_")) return null
+        // The downloader renames .part only after finishing the track, even during an album download.
+        return File(a.dir, t.file).takeIf { it.isFile && it.length() > 0 && !it.name.endsWith(".part") }
+    }
+
+    internal fun resumeFile(c: Context, server: String, song: LastTrack): File? {
+        if (server != Prefs.server(c)) return null
+        val key = DownloadPlan.cacheKey(server, song.album, song.artist)
+        val auto = read(File(cacheRoot(c), key))
+        if (auto?.key == key) resumeFile(auto, song)?.let { return it }
+        val manual = find(c, DownloadPlan.key(song.album, song.artist)) ?: return null
+        return resumeFile(manual, song)
+    }
+
     internal fun cached(c: Context): Album? {
         val last = Prefs.lastTrack(c) ?: return null
         val server = Prefs.server(c) ?: return null

@@ -9,6 +9,27 @@ import org.junit.Test
 
 /** The rules of a download from Rouen to the phone (dev/design/android-app.md §4.19, v1.9.72-t28). */
 class DownloadPlanTest {
+    @Test fun cachedStartRequiresAnUnambiguousFinishedFileForTheSameRecording() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val song = LastTrack("Song", "Band", "Album", 120000, 24000, "cover")
+            val t = DownloadStore.Track(1, "Song", 1, 1, 120, 4, "ogg", "001.ogg", false)
+            val a = DownloadStore.Album("auto_key", "Album", "Band", "cover", "opus",
+                "downloading", listOf(t), "", 0, dir)
+            val f = java.io.File(dir, t.file)
+            java.io.File(dir, t.file + ".part").writeText("test")
+            assertNull(DownloadStore.resumeFile(a, song))
+            f.writeText("test")
+            assertEquals(f, DownloadStore.resumeFile(a, song))
+            assertNull(DownloadStore.resumeFile(a.copy(tracks = listOf(t, t)), song))
+            assertNull(DownloadStore.resumeFile(a, song.copy(position = 120000)))
+            assertNull(DownloadStore.resumeFile(a, song.copy(image = "other")))
+            assertNull(DownloadStore.resumeFile(a, song.copy(artist = "other")))
+            assertFalse(song.matches(song.copy(title = "Other")))
+            assertTrue(song.matches(song.copy(position = 45000)))
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun currentAlbumIsSeparateAndStartsWithThePlayingTrack() {
         val key = DownloadPlan.cacheKey("home", "Night", "Band")
         assertEquals(key to 3, LocalQueue.parse(LocalQueue.id(key, 3)))

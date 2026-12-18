@@ -1623,6 +1623,9 @@ this." Asked, they chose:
 - **Current album cache:** On Wi-Fi and cellular, the phone temporarily keeps one downloadable library album
   as Opus, starting with the current track. It appears in Downloaded albums once complete. Manual downloads
   retain their own storage and Wi-Fi settings. Streaming-only releases are excluded.
+- **Cached start:** Keep the last phone song across empty reconnect responses. Prepare a paused timeline at
+  startup and substitute a matching complete local track when available. An explicit Play can start that file
+  while the phone reconnects. Only a validated preview can restore the remote queue.
 - **Preview to playback:** Keep the preview visible through the stream opening and the first matching live
   sample. Replace artwork when it arrives, and discard it for a different track or cover key.
 - **Resume:** Android Auto can show the last track from phone storage for the configured server while reconnecting.
