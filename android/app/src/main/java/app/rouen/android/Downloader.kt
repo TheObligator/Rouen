@@ -72,12 +72,12 @@ object Downloader {
                 if (order.isEmpty() || wanted != key) return@run
                 if (previous?.tracks?.map { it.title } != album.tracks.map { it.title }) dir.deleteRecursively()
                 DownloadStore.save(album)
-                runCatching { cover(api, album) }
                 for (i in order) {
                     if (wanted != key || Prefs.server(context) != api.server) return@run
                     val t = album.tracks[i]
                     if (File(dir, t.file).length() == 0L && !fetch(api, album, t) { wanted != key }) return@run
                 }
+                runCatching { cover(api, album) }
                 DownloadStore.save(album.copy(state = "done", tracks = album.tracks.map { it.copy(done = true) }))
             } catch (_: NotLocal) {
                 // Streaming-only releases have no downloadable files.

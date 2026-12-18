@@ -11628,7 +11628,7 @@ async function restoreListeningSession(offset, zoneId, body) {
 app.get("/api/phone/resume", (req,res) => {
   res.set("Cache-Control","no-store");
   const zone = away.devices.zoneFor(String(req.query.device_id || ""), zones);
-  res.json({ preview: zone ? recovery.preview(profiles.viewer()?.id,zone.zone_id) : null });
+  res.json({ preview: zone ? recovery.preview(profiles.viewer()?.id,zone.zone_id) : null, zone: require("./lib/phone/routes").phoneNow(zone) });
 });
 // Shuffle / repeat / Roon Radio for a zone: lib/routes/zone-settings.js (moved out in v1.9.72-t27, unchanged).
 mountZoneSettings(app, { connected: () => connection.reachable(), zones: () => zones, outputs: () => outputs, transport: nativeFirst, applyAccepted: applyAcceptedZoneSettings,

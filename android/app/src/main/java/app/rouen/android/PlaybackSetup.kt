@@ -161,8 +161,15 @@ object PlaybackSetup {
 
     fun present(c: Context) = installed(c) != null
 
+    // UI and player releases have separate lifetimes. Only request a player
+    // replacement for a change the installed playback service actually needs.
+    fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
+        c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode < 201001125L
+    }.getOrDefault(false)
+
     fun offer(a: Activity, manual: Boolean = false) {
-        if (installed(a) != null || a.isFinishing || a.isDestroyed) return
+        val updating = needsResumeUpdate(a)
+        if ((!updating && installed(a) != null) || a.isFinishing || a.isDestroyed) return
         val p = prefs(a)
         if (p.getBoolean("permission", false)) {
             p.edit().remove("permission").apply()
@@ -170,10 +177,11 @@ object PlaybackSetup {
             return
         }
         if (!manual) return
-        AlertDialog.Builder(a).setTitle("Keep music playing during updates")
-            .setMessage("Install Rouen Playback to run your queue separately. Android may ask you to allow installs from Rouen. Playback has no launcher icon.")
-            .setPositiveButton("Install") { _, _ ->
-                select(a, true)
+        AlertDialog.Builder(a).setTitle(if (updating) "Update Rouen Playback" else "Keep music playing during updates")
+            .setMessage(if (updating) "Update the player for faster resume in Android Auto. Updating the player stops any music playing now."
+                else "Install Rouen Playback to run your queue separately. Android may ask you to allow installs from Rouen. Playback has no launcher icon.")
+            .setPositiveButton(if (updating) "Update" else "Install") { _, _ ->
+                if (!updating) select(a, true)
                 if (a.packageManager.canRequestPackageInstalls()) install(a)
                 else {
                     p.edit().putBoolean("permission", true).apply()
@@ -190,7 +198,9 @@ object PlaybackSetup {
                 val file = File(a.cacheDir, "updates/playback.apk")
                 file.parentFile!!.mkdirs()
                 a.assets.open("playback.apk").use { input -> file.outputStream().use { input.copyTo(it) } }
-                check(prefs(a).edit().putString("digest", digest(file)).commit())
+                // A cancelled replacement must leave the existing companion trusted.
+                // trusted() recognizes the new APK by its bundled digest after install.
+                if (!present(a)) check(prefs(a).edit().putString("digest", digest(file)).commit())
                 val uri = FileProvider.getUriForFile(a, a.packageName + ".files", file)
                 a.runOnUiThread {
                     if (!a.isFinishing && !a.isDestroyed) runCatching {
@@ -203,7 +213,7 @@ object PlaybackSetup {
     }
 
     private fun failed(a: Activity, error: Throwable) {
-        select(a, false)
+        if (!present(a)) select(a, false)
         AppLog.line("PLAYER", "Companion setup failed: $error", anomaly = true)
     }
 }

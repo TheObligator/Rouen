@@ -9,6 +9,20 @@ internal class ResumePreview private constructor(
 ) {
     val live get() = request.optBoolean("live")
     companion object {
+        fun fetch(api: Api, device: String): ResumePreview? {
+            val reply = api.get("/api/phone/resume?device_id=$device", 5000)
+            if (reply.code != 200) error("resume unavailable")
+            val data = reply.json()
+            read(data)?.let { return it }
+            val zone = data?.optJSONObject("zone") ?: run {
+                val old = api.get("/api/phone/now?device_id=$device", 5000)
+                if (old.code != 200) error("Phone still joining")
+                old.json()
+            }
+            if (zone == null || zone.isNull("zone_id")) error("Phone still joining")
+            return fromZone(zone)
+        }
+
         // Roon still holds the queue. Play goes to the transport, never through queue reconstruction.
         fun fromZone(zone: JSONObject?): ResumePreview? {
             if (zone == null || zone.optString("state") !in setOf("paused", "stopped")) return null

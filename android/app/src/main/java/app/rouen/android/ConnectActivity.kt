@@ -44,6 +44,7 @@ class ConnectActivity : Activity() {
     private lateinit var opus: RadioButton
     private lateinit var lossless: RadioButton
     private lateinit var playbackSetup: Button
+    private lateinit var playbackUpdate: Button
     private lateinit var connect: Button
     private lateinit var away: AwaySection
     private var searching = false
@@ -100,6 +101,11 @@ class ConnectActivity : Activity() {
             }
         }
         if (android.os.Build.VERSION.SDK_INT >= 29) column.addView(playbackSetup)
+        playbackUpdate = Button(this).apply {
+            text = "Update Rouen Playback"
+            setOnClickListener { PlaybackSetup.offer(this@ConnectActivity, true) }
+        }
+        column.addView(playbackUpdate)
         away = AwaySection(this, column)
 
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(column) }
@@ -121,6 +127,7 @@ class ConnectActivity : Activity() {
             PlaybackSetup.enabled(this) -> "Use built-in player"
             else -> "Use Rouen Playback (experimental)"
         }
+        playbackUpdate.visibility = if (PlaybackSetup.needsResumeUpdate(this)) View.VISIBLE else View.GONE
         PlaybackSetup.offer(this)
     }
 

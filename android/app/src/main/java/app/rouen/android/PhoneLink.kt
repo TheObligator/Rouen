@@ -64,6 +64,10 @@ class PhoneLink(
     private val controls: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-control").apply { isDaemon = true } }
     private val commandThread = Thread({ commandLoop() }, "phone-commands").apply { isDaemon = true }
     private val refreshNow = Semaphore(0)
+    private val retry = Semaphore(0)
+
+    /** A car can connect before the network. Wake a retry without starting another poller. */
+    fun retryNow() { if (retry.availablePermits() == 0) retry.release() }
     private val nowThread = Thread({ nowLoop() }, "phone-now").apply { isDaemon = true }
 
     fun start() {
@@ -189,6 +193,7 @@ class PhoneLink(
         while (running) {
             try {
                 if (needHello && !hello()) { nap(RETRY_MS); continue }
+                retry.drainPermits()
                 val r = api.get("/api/phone/commands?device_id=$deviceId&link_id=$linkId&after=$after&wait=$WAIT_MS", WAIT_MS + 10_000)
                 if (!running) return
                 when (r.code) {
@@ -279,7 +284,7 @@ class PhoneLink(
 
     private fun nap(ms: Long) {
         try {
-            Thread.sleep(ms)
+            retry.tryAcquire(ms, TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
             // Interrupted by stop(): the loop checks `running` next and ends.
         }

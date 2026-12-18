@@ -61,6 +61,28 @@ class RoonPlayer(
     }
 
     private var sampleStreamMs = 0L
+    fun rebasePreview(start: Long) { sampleStreamMs = start }
+    private var starting = false
+    val isStarting get() = starting
+
+    // Android Auto reads both the legacy playback state and Media3 listener events.
+    // Only the session sees the pending tap. The actual decoder remains paused.
+    fun starting(value: Boolean) {
+        if (starting == value) return
+        starting = value
+        now?.let { publish(it) }
+        val events = Player.Events(androidx.media3.common.FlagSet.Builder().addAll(
+            Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+            Player.EVENT_MEDIA_METADATA_CHANGED).build())
+        for (listener in proxies.values.toList()) {
+            listener.onPlayWhenReadyChanged(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            listener.onPlaybackStateChanged(playbackState)
+            listener.onEvents(this, events)
+        }
+    }
+
+    override fun getPlayWhenReady() = starting || super.getPlayWhenReady()
+    override fun getPlaybackState() = if (starting) Player.STATE_BUFFERING else super.getPlaybackState()
 
     private var now: Now? = null
     private var latestSample: Now? = null
@@ -122,7 +144,7 @@ class RoonPlayer(
     private fun publish(n: Now): Boolean {
         val md = MediaMetadata.Builder()
             .setTitle(n.title.ifEmpty { null })
-            .setArtist(unreachable ?: n.artist.ifEmpty { null })
+            .setArtist(if (starting) "Starting playback…" else unreachable ?: n.artist.ifEmpty { null })
             .setAlbumTitle(n.album.ifEmpty { null })
             .setDurationMs(n.progress.durationMs.takeIf { it > 0 })
             .setArtworkData(n.art, if (n.art != null) MediaMetadata.PICTURE_TYPE_FRONT_COVER else null)
@@ -339,6 +361,8 @@ class RoonPlayer(
                 "equals" -> args?.getOrNull(0) === self
                 "hashCode" -> System.identityHashCode(self)
                 "toString" -> "RoonPlayer listener for $target"
+                "onPlaybackStateChanged" -> { target.onPlaybackStateChanged(playbackState); null }
+                "onPlayWhenReadyChanged" -> { target.onPlayWhenReadyChanged(playWhenReady, args!![1] as Int); null }
                 "onAvailableCommandsChanged" -> { target.onAvailableCommandsChanged(availableCommands); null }
                 "onRepeatModeChanged" -> { target.onRepeatModeChanged(repeatMode); null }
                 "onShuffleModeEnabledChanged" -> { target.onShuffleModeEnabledChanged(shuffleModeEnabled); null }

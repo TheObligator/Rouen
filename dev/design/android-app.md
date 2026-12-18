@@ -1674,6 +1674,13 @@ this." Asked, they chose:
 - **Cached start:** Keep the last phone song across empty reconnect responses. Prepare a paused timeline at
   startup and substitute a matching complete local track when available. An explicit Play can start that file
   while the phone reconnects. Only a validated preview can restore the remote queue.
+- **Car resume (2.1.1-t25).** A Play tap reports buffering and “Starting playback…” to Media3 until
+  playback starts, the request fails, the user cancels or the 20-second wait expires. Wake the existing
+  command poller's retry and read the live zone and saved preview in one response. Keep the older server fallback.
+  The companion can use the UI app's download provider. On pause, keep up to 15 seconds of already received
+  Opus audio and a short decoder lead-in in the player's private cache. This single temporary file expires
+  after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
+  A previously installed companion needs a separate Android package update for this change.
 - **Preview to playback:** Keep the preview visible through the stream opening and the first matching live
   sample. Replace artwork when it arrives, and discard it for a different track or cover key.
 - **Resume:** Android Auto can show the last track from phone storage for the configured server while reconnecting.

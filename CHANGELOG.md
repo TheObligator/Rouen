@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t25] — 2026-12-18
+
+- Android Auto shows when Play is starting. Resume can use a matching download or up to 15 seconds of buffered Opus audio while Roon reconnects. The phone checks the saved and live queues together.
+- Rouen can update an installed playback companion from Server & playback.
+
 ## [2.1.1-t24] — 2026-12-18
 
 - Server only. Managed installations can keep the phone player, audio streams and Tailscale connection running in a separate container while the Rouen app updates.
