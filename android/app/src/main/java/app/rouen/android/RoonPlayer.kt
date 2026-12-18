@@ -48,12 +48,22 @@ class RoonPlayer(
         val album: String,
         val progress: TrackProgress,
         val art: ByteArray?,
-        val controls: TrackControls? = null
-    )
+        val controls: TrackControls? = null,
+        val imageKey: String = ""
+    ) {
+        /** The first stream sample often arrives before its cover. Never borrow from a different song. */
+        fun withArtworkFrom(previous: Now?): Now {
+            if (art != null || previous?.art == null || title.isBlank()) return this
+            if (title != previous.title || artist != previous.artist || album != previous.album) return this
+            if (imageKey.isNotBlank() && previous.imageKey.isNotBlank() && imageKey != previous.imageKey) return this
+            return copy(art = previous.art)
+        }
+    }
 
     private var sampleStreamMs = 0L
 
     private var now: Now? = null
+    private var latestSample: Now? = null
     private var metadata: MediaMetadata? = null
     /** Said in the artist's place while Rouen can't be reached (null: it can). */
     private var unreachable: String? = null
@@ -78,8 +88,10 @@ class RoonPlayer(
         val before = currentPosition
         val previous = controls
         sampleStreamMs = inner.currentPosition
-        now = n
-        val changed = publish(n)
+        latestSample = n
+        val display = n.withArtworkFrom(now)
+        now = display
+        val changed = publish(display)
         if (controls != previous) notifyControls()
         // A new track, or Roon seeking: the lock screen is told where it is now.
         val after = currentPosition
@@ -92,7 +104,7 @@ class RoonPlayer(
 
     /** Loading the cover can take seconds. Never let it reset progress or overwrite a newer song. */
     fun setCover(sample: Now, art: ByteArray) {
-        if (now !== sample) return
+        if (latestSample !== sample) return
         val updated = sample.copy(art = art)
         now = updated
         publish(updated)
@@ -124,6 +136,7 @@ class RoonPlayer(
     /** Nothing to show: the session has ended (main thread). */
     fun clearNow() {
         if (now == null && metadata == null) return
+        latestSample = null
         now = null
         metadata = null
         notifyControls()

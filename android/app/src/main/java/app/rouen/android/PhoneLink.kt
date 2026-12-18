@@ -118,7 +118,11 @@ class PhoneLink(
             try {
                 var r = api.post("/api/phone/control", body, REQUEST_MS)
                 if (r.code == 409 && hello()) r = api.post("/api/phone/control", body, REQUEST_MS)
-                if (r.code != 200) { Log.w(TAG, "control $op: HTTP ${r.code}"); AppLog.line("LINK", "Roon refused $op: HTTP ${r.code}", anomaly = true) }
+                if (r.code != 200) {
+                    Log.w(TAG, "control $op: HTTP ${r.code}")
+                    AppLog.line("LINK", "Roon refused $op: HTTP ${r.code}", anomaly = true)
+                    if (running && op == "play") host.onControlLost(op)
+                }
             } catch (e: IOException) {
                 AppLog.line("LINK", "$op not sent: Rouen didn't answer (${e.javaClass.simpleName})", anomaly = true)
                 if (running) { host.onControlLost(op); host.onUnreachable() }
@@ -221,11 +225,16 @@ class PhoneLink(
         after = if (j.has("seq")) maxOf(last, j.optLong("seq", last)) else last
     }
 
+    fun streamOpened() = refreshNow.release()
+
     private fun nowLoop() {
         var lastKey: String? = null
         var lastArt: ByteArray? = null
         while (running) {
-            if (!host.sessionOpen()) { nap(1_000); continue }
+            if (!host.sessionOpen()) {
+                try { refreshNow.tryAcquire(1000, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return }
+                continue
+            }
             try {
                 val r = api.get("/api/phone/now?device_id=$deviceId", REQUEST_MS)
                 val j = if (r.code == 200) r.json() else null

@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TrackProgressTest {
+    @Test fun previewArtworkSurvivesStreamOpenUntilTheMatchingCoverArrives() {
+        val cover = byteArrayOf(1, 2, 3)
+        val old = RoonPlayer.Now("Song", "Artist", "Album", TrackProgress(200000, 41000), cover, imageKey = "A")
+        val live = old.copy(art = null, progress = TrackProgress(200000, 42000))
+        val shown = live.withArtworkFrom(old)
+        assertSame(cover, shown.art)
+        assertSame(live.progress, shown.progress)
+        assertNull(live.copy(album = "Other").withArtworkFrom(old).art)
+        assertNull(live.copy(title = "Next").withArtworkFrom(old).art)
+        assertNull(live.copy(imageKey = "B").withArtworkFrom(old).art)
+        val fresh = byteArrayOf(4)
+        assertSame(fresh, live.copy(art = fresh).withArtworkFrom(shown).art)
+    }
+
     @Test fun roonSecondsBecomeMediaSessionMilliseconds() {
         val track = TrackProgress.fromRoon(JSONObject("""{"length":240,"seek":93.25}"""))
         assertEquals(240000L, track.durationMs)

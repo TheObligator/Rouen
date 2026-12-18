@@ -17,6 +17,31 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /** Drive the same platform media session that car hosts see, without a Roon server or real audio. */
 class ControlsSessionTest {
+    @Test fun streamReplacementKeepsPreviewArtworkAndRejectsLateCovers() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val inner = ExoPlayer.Builder(instrumentation.targetContext).build()
+            try {
+                val player = RoonPlayer(inner) {}
+                val bytes = byteArrayOf(1, 2)
+                val preview = RoonPlayer.Now("Song", "Band", "Album", TrackProgress(240000, 93000), bytes)
+                inner.setMediaSource(SilenceMediaSource(240000000L), 93000)
+                player.setNow(preview)
+                inner.setMediaSource(SilenceMediaSource(240000000L))
+                assertArrayEquals(bytes, player.mediaMetadata.artworkData)
+                val live = preview.copy(art = null)
+                player.setNow(live)
+                assertArrayEquals(bytes, player.mediaMetadata.artworkData)
+                val replacement = byteArrayOf(3, 4)
+                player.setCover(live, replacement)
+                assertArrayEquals(replacement, player.mediaMetadata.artworkData)
+                player.setNow(live.copy(title = "Next"))
+                player.setCover(live, bytes)
+                assertNull(player.mediaMetadata.artworkData)
+            } finally { inner.release() }
+        }
+    }
+
     @Test fun platformControlsFollowTheActivePlayer() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
