@@ -142,7 +142,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             val result = runCatching {
                 val reply = a.get("/api/phone/resume?device_id=$device", 5000)
                 if (reply.code != 200) throw IllegalStateException("resume unavailable")
-                val item = ResumePreview.read(reply.json())
+                val item = ResumePreview.read(reply.json()) ?: run {
+                    val nowReply = a.get("/api/phone/now?device_id=$device", 5000)
+                    if (nowReply.code == 200) ResumePreview.fromZone(nowReply.json()) else null
+                }
                 val art = item?.cover?.takeIf { it != prior?.cover }?.let {
                     runCatching { PageImages.cover(a, it, 300, 3000) }.getOrNull()
                 }
@@ -158,7 +161,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                     return@post
                 }
                 if (prior?.request?.optInt("offset") == item.request.optInt("offset") &&
-                    prior.positionMs == item.positionMs) return@post
+                    prior.title == item.title && prior.album == item.album && prior.artist == item.artist && prior.positionMs == item.positionMs) return@post
                 preview = item
                 // A paused local timeline gives Media3 a current item without
                 // opening the network stream or requesting audio focus.
@@ -243,7 +246,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
         })
         running = true
-        if (appVisible) requestPreview()
+        requestPreview()
         Away.listen(onWay)
         Away.start(this)
         // The queue follows the phone as it leaves home and comes back (queue-transfer.md §2.5, 2.0.9-t12).
@@ -283,7 +286,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }
         val saved = preview
         if (saved != null && session == null && !local.on) {
-            if (op == "play") resumeSaved(saved)
+            if (op == "play") { if (saved.live) link?.control("play") else resumeSaved(saved) }
             return
         }
         link?.control(op)

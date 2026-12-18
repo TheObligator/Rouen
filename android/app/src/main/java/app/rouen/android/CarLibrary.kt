@@ -131,8 +131,8 @@ class CarLibrary(
     ): ListenableFuture<LibraryResult<MediaItem>> {
         lastUsed = SystemClock.elapsedRealtime()
         this.session = session
-        // Android Auto's "resume what was playing" asks for a recent root: Roon's queue isn't the phone's to offer.
-        if (params?.isRecent == true) return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_NOT_SUPPORTED))
+        if (browser.packageName in CARS || params?.isRecent == true) onBrowse()
+        if (params?.isRecent == true) return Futures.immediateFuture(LibraryResult.ofItem(folder(RECENT, "Resume"), params))
         return Futures.immediateFuture(LibraryResult.ofItem(folder(CarTree.ROOT, "Rouen"), params))
     }
 
@@ -141,7 +141,13 @@ class CarLibrary(
         page: Int, pageSize: Int, params: LibraryParams?
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
         lastUsed = SystemClock.elapsedRealtime()
-        // Background connection and recent-item queries alone do not select Rouen.
+        if (parentId == RECENT) {
+            val result = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            awaitCurrent(session) { item ->
+                result.set(LibraryResult.ofItemList(ImmutableList.copyOf(onePage(listOfNotNull(item), page, pageSize)), params))
+            }
+            return result
+        }
         if (parentId == CarTree.ROOT && params?.isRecent != true && browser.packageName in CARS) onBrowse()
         val f = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
         browse.execute {
@@ -154,6 +160,34 @@ class CarLibrary(
         return f
     }
 
+    // A cold start has to join Roon before the server can validate the phone queue.
+    // Only expose metadata here. Media3 sends Play separately.
+    private fun awaitCurrent(session: MediaSession, done: (MediaItem?) -> Unit) {
+        onBrowse()
+        val deadline = SystemClock.elapsedRealtime() + 8000
+        fun read() {
+            val player = session.player
+            val metadata = player.mediaMetadata
+            if (current() != null && !metadata.title.isNullOrBlank()) {
+                done(MediaItem.Builder().setMediaId(RESUME).setMediaMetadata(metadata.buildUpon()
+                    .setIsBrowsable(false).setIsPlayable(true).build()).build())
+            } else if (SystemClock.elapsedRealtime() >= deadline) done(null)
+            else main.postDelayed({ read() }, 200)
+        }
+        read()
+    }
+
+    override fun onPlaybackResumption(
+        mediaSession: MediaSession, controller: MediaSession.ControllerInfo
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+        awaitCurrent(mediaSession) { item ->
+            if (item == null) result.setException(IllegalStateException("No phone session available"))
+            else result.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, mediaSession.player.currentPosition))
+        }
+        return result
+    }
+
     override fun onSetMediaItems(
         mediaSession: MediaSession, controller: MediaSession.ControllerInfo,
         mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long
@@ -162,6 +196,7 @@ class CarLibrary(
         downloadTap?.cancel(false)
         downloadTap = null
         val id = mediaItems.firstOrNull()?.mediaId ?: ""
+        if (id == RESUME) return onPlaybackResumption(mediaSession, controller)
         if (id.startsWith("album-action:") && controller.packageName in CARS) {
             val command = id.substringAfter(":")
             if (command in setOf("add", "skip", "remove")) return albumCommand(mediaSession.player, command)
@@ -383,6 +418,8 @@ class CarLibrary(
 
     private companion object {
         /** Android Auto, and Android Automotive's media app. */
+        const val RECENT = "phone-recent"
+        const val RESUME = "phone-resume"
         val CARS = setOf("com.google.android.projection.gearhead", "com.android.car.media")
     }
 

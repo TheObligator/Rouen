@@ -54,6 +54,12 @@
             android:label="@string/connect_title"
             android:windowSoftInputMode="adjustResize" />
 
+        <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!-- The phone's player (§4.10). Exported so the system's media controls, Bluetooth and Android Auto reach its
              session; a library session, so Android Auto lists Rouen's albums (CarLibrary.kt, §4.24). -->
         <service

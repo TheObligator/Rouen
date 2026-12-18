@@ -1615,8 +1615,8 @@ this." Asked, they chose:
   of twenty, 150 px for the library's runs of a hundred.
 - **Lifetime.** The service stays up while Android Auto is connected, and for §4.10's 15 minutes after the car last
   asked for anything. Otherwise its session would be released under a car still bound to it.
-- **Not offered:** Android Auto's "recent" root (resuming what played last) is refused, because Roon's queue is not
-  the phone's to resume. The library A–Z is kept only when read whole; a Rouen still building its list fails the
+- **Resume:** Android Auto's recent root and playback resumption callback wait for the phone's current item or
+  validated preview, including on cold starts. Browsing never starts playback. Play uses the phone player. The library A–Z is kept only when read whole; a Rouen still building its list fails the
   folder rather than showing it empty.
 - **A sideloaded build** shows in Android Auto only with Android Auto's developer setting "Unknown sources" on
   (Android Auto → About → tap the version ten times → ⋮ → Developer settings).

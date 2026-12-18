@@ -211,3 +211,13 @@ test("phone remembers a long queue across years, checkpoints and restarts until 
   now+=365*86400000;
   assert.equal(createContinue(deps).preview("me","phone").subtitle,"C · 1:32");
 });
+
+test("first sight of a paused phone saves it without replacing the home suggestion",async()=>{
+  const {r,zones,leave}=setup({isPhone:z=>z.zone_id==="phone"});
+  const home=await leave();
+  Object.assign(zones.phone,{state:"paused",now_playing:item("C"),queue_items_remaining:1});
+  r.observe(zones.phone);
+  assert.equal(r.row("me").offset,home.offset);
+  zones.phone={zone_id:"phone",state:"stopped"};
+  assert.equal(r.preview("me","phone").now_playing.line1,"C");
+});

@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t12] — 2026-12-17
+
+- Android Auto can request the last phone track without opening Rouen. Play resumes an existing paused Roon queue directly. The server can save a phone first seen paused.
+
 ## [2.1.1-t11] — 2026-12-17
 
 - Phone queues and positions no longer expire. Rouen asks Roon for the full remaining phone queue, including tracks past the first 40.

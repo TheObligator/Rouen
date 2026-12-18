@@ -20,6 +20,16 @@ class ResumePreviewTest {
         assertEquals(1600000000, p.request.getInt("offset"))
     }
 
+    @Test fun existingQueueUsesTransportAndKeepsPosition() {
+        val zone = JSONObject("""{"zone_id":"phone","state":"paused","title":"North","seek":92,"length":245}""")
+        val item = ResumePreview.fromZone(zone)!!
+        assertTrue(item.live)
+        assertFalse(ResumePreview.read(reply())!!.live)
+        assertEquals(92000L, item.positionMs)
+        assertNull(ResumePreview.fromZone(zone.put("state", "playing")))
+        assertNull(ResumePreview.fromZone(zone.put("state", "stopped").put("title", JSONObject.NULL)))
+    }
+
     @Test fun missingOrUnmarkedSessionIsIgnored() {
         assertNull(ResumePreview.read(null))
         assertNull(ResumePreview.read(JSONObject()))

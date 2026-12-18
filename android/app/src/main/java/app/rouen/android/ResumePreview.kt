@@ -7,7 +7,19 @@ internal class ResumePreview private constructor(
     val request: JSONObject, val title: String, val artist: String, val album: String,
     val positionMs: Long, val durationMs: Long, val cover: String?
 ) {
+    val live get() = request.optBoolean("live")
     companion object {
+        // Roon still holds the queue. Play goes to the transport, never through queue reconstruction.
+        fun fromZone(zone: JSONObject?): ResumePreview? {
+            if (zone == null || zone.optString("state") !in setOf("paused", "stopped")) return null
+            if (zone.isNull("zone_id") || zone.isNull("title") || zone.optString("title").isBlank()) return null
+            val length = zone.optLong("length").coerceIn(0L, 86400L) * 1000
+            val position = zone.optLong("seek").coerceIn(0L, 86400L) * 1000
+            return ResumePreview(JSONObject().put("live", true), zone.getString("title"),
+                zone.optString("artist", ""), zone.optString("album", ""), position, length,
+                if (zone.isNull("image_key")) null else zone.optString("image_key"))
+        }
+
         fun read(reply: JSONObject?): ResumePreview? {
             val request = reply?.optJSONObject("preview") ?: return null
             val item = request.optJSONObject("now_playing") ?: return null
