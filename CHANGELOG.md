@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t17] — 2026-12-17
+
+- Android Auto puts Skip album, Add album to Roon library, and Remove album and exclude from radio in Now Playing. Each button has a distinct record icon.
+
 ## [2.1.1-t16] — 2026-12-17
 
 - Android Auto keeps the current cover and track details visible when Play opens the phone stream.

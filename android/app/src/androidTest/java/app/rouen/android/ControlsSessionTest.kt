@@ -5,6 +5,8 @@ import android.media.session.PlaybackState
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.media3.session.MediaController as SessionController
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.SilenceMediaSource
@@ -49,14 +51,21 @@ class ControlsSessionTest {
         lateinit var player: RoonPlayer
         lateinit var session: MediaLibrarySession
         lateinit var controller: MediaController
+        val albums = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<JSONObject>()
         val sample = RoonPlayer.Now("Song", "Band", "Album", TrackProgress(240000, 93000), null,
             TrackControls.fromRoon(JSONObject("""{"controls":{"track":"song","seekable":true,"loop":"disabled","shuffle":false}}""")))
         instrumentation.runOnMainSync {
             inner = ExoPlayer.Builder(context).build()
             player = RoonPlayer(inner, { requests.add(it) }) { error("Unexpected control: $it") }
-            session = MediaLibrarySession.Builder(context, player, CarControls()).build()
-            CarControls.attach(session)
+            val controls = object : CarControls() {
+                override fun checkAlbum(title: String, artist: String, done: (Boolean, Boolean) -> Unit) =
+                    done(true, title == "Album")
+                override fun albumCommand(player: Player, action: String) =
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS)).also { albums.add(action) }
+            }
+            session = MediaLibrarySession.Builder(context, player, controls).build()
+            controls.attach(session)
             controller = MediaController(context, session.platformToken)
             inner.setMediaSource(SilenceMediaSource(1200000000L), 300000)
             inner.prepare()
@@ -82,6 +91,15 @@ class ControlsSessionTest {
             assertTrue(buttons().isEmpty())
             instrumentation.runOnMainSync { player.setNow(sample) }
             await("seek and custom actions") { seekEnabled() && buttons().containsAll(listOf("BACK_10", "FORWARD_10", "SHUFFLE", "REPEAT")) }
+            val albumIds = listOf("SKIP_ALBUM", "ADD_ALBUM", "REMOVE_ALBUM")
+            await("album actions") { buttons().containsAll(albumIds) }
+            val icons = controller.playbackState!!.customActions.filter { it.action.endsWith("_ALBUM") }.map { it.icon }
+            assertEquals(setOf(R.drawable.album_skip, R.drawable.album_add, R.drawable.album_exclude), icons.toSet())
+            albumIds.forEach { tap(it) }
+            await("album commands") { albums.toList() == listOf("skip", "add", "remove") }
+            instrumentation.runOnMainSync { player.setNow(sample.copy(album = "Owned")) }
+            await("library album") { "ADD_ALBUM" !in buttons() && "REMOVE_ALBUM" in buttons() }
+            instrumentation.runOnMainSync { player.setNow(sample) }
             val transport = PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
             assertEquals(transport, controller.playbackState!!.actions and transport)
             remote.seekTo(67000)
@@ -101,7 +119,7 @@ class ControlsSessionTest {
                 assertEquals(300000L, inner.currentPosition)
                 player.setNow(sample.copy(controls = sample.controls!!.copy(seekable = false)))
             }
-            await("non-seekable song") { !seekEnabled() && buttons().toSet() == setOf("SHUFFLE", "REPEAT") }
+            await("non-seekable song") { !seekEnabled() && buttons().toSet() == setOf("SHUFFLE", "REPEAT") + albumIds }
             instrumentation.runOnMainSync {
                 player.seekTo(1000)
                 player.setNow(sample.copy(progress = TrackProgress(0, 0)))

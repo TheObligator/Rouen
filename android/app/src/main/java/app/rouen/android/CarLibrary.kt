@@ -15,6 +15,7 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionError
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -88,14 +89,25 @@ class CarLibrary(
         else f.setException(IllegalStateException("no session item"))
     }
 
-    private fun albumCommand(player: Player, action: String): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-        val f = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+    override fun checkAlbum(title: String, artist: String, done: (Boolean, Boolean) -> Unit) {
+        browse.execute {
+            val reply = runCatching {
+                val body = JSONObject().put("title", title).put("artist", artist).put("action", "service")
+                api()?.post("/api/radio/album", body, 5000)?.takeIf { it.code == 200 }?.json()
+            }.getOrNull()
+            main.post { done(reply != null, reply?.optString("service") in setOf("qobuz", "tidal")) }
+        }
+    }
+
+    private var albumBusy = false
+
+    override fun albumCommand(player: Player, action: String): ListenableFuture<SessionResult> {
+        if (albumBusy) return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+        albumBusy = true
+        val f = SettableFuture.create<SessionResult>()
         fun finish(ok: Boolean) {
-            val item = current()
-            if (ok && item != null && player.playWhenReady)
-                f.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, C.TIME_UNSET))
-            else if (ok) f.cancel(false)
-            else f.setException(IllegalStateException("Album action failed"))
+            albumBusy = false
+            f.set(SessionResult(if (ok) SessionResult.RESULT_SUCCESS else SessionError.ERROR_IO))
         }
         val md = player.mediaMetadata
         val title = md.albumTitle?.toString().orEmpty()
@@ -200,10 +212,6 @@ class CarLibrary(
         downloadTap = null
         val id = mediaItems.firstOrNull()?.mediaId ?: ""
         if (id == RESUME) return onPlaybackResumption(mediaSession, controller)
-        if (id.startsWith("album-action:") && controller.packageName in CARS) {
-            val command = id.substringAfter(":")
-            if (command in setOf("add", "skip", "remove")) return albumCommand(mediaSession.player, command)
-        }
         val (kind, rest) = CarTree.kind(id)
         return when (kind) {
             CarTree.DOWNLOAD -> playDownload(rest)
@@ -302,15 +310,7 @@ class CarLibrary(
         val online = reached != null && Prefs.roonZone(context) != null
         if (parentId == CarTree.ROOT) {
             if (!online) whenOnline(session)
-            return listOf(folder("album-actions", "Current album")) + CarTree.root(online).map { (id, title) -> folder(id, title) }
-        }
-        if (parentId == "album-actions") return buildList {
-            fun command(id: String, label: String) = playable("album-action:$id", label, "Current album", null, MediaMetadata.MEDIA_TYPE_MUSIC)
-            add(command("skip", "Skip album"))
-            if (reached != null) {
-                add(command("add", "Add discovery to Roon"))
-                add(command("remove", "Remove and exclude album"))
-            }
+            return CarTree.root(online).map { (id, title) -> folder(id, title) }
         }
         if (parentId == CarTree.DOWNLOADS) return (listOfNotNull(DownloadStore.cached(context)) + DownloadStore.all(context)).filter { it.state == "done" }
             .sortedBy { it.title.lowercase() }

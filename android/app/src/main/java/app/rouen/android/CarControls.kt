@@ -15,10 +15,20 @@ import com.google.common.util.concurrent.ListenableFuture
 
 /** Offer explicit buttons to car hosts that only render custom actions alongside play and track changes. */
 @OptIn(UnstableApi::class)
-open class CarControls : MediaLibrarySession.Callback {
+abstract class CarControls : MediaLibrarySession.Callback {
+    protected abstract fun checkAlbum(title: String, artist: String, done: (Boolean, Boolean) -> Unit)
+    private var canSave = false
+    private var canExclude = false
+    protected abstract fun albumCommand(player: Player, action: String): ListenableFuture<SessionResult>
+
+    private fun albumController(session: MediaSession, controller: MediaSession.ControllerInfo) =
+        session.isAutoCompanionController(controller) || session.isAutomotiveController(controller) ||
+            session.isMediaNotificationController(controller) || controller.uid == android.os.Process.myUid()
+
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
         val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
         for (action in actions.keys) commands.add(SessionCommand(action, Bundle.EMPTY))
+        if (albumController(session, controller)) for (album in albums) commands.add(album.command)
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
             .setAvailableSessionCommands(commands.build()).build()
     }
@@ -27,6 +37,10 @@ open class CarControls : MediaLibrarySession.Callback {
         session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle
     ): ListenableFuture<SessionResult> {
         val p = session.player
+        albums.firstOrNull { it.command.customAction == customCommand.customAction }?.let {
+            if (!albumController(session, controller) || !available(p, it)) return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+            return albumCommand(p, it.action)
+        }
         val command = actions[customCommand.customAction]
         if (command == null || !p.isCommandAvailable(command)) {
             return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
@@ -54,41 +68,87 @@ open class CarControls : MediaLibrarySession.Callback {
             SHUFFLE to Player.COMMAND_SET_SHUFFLE_MODE, REPEAT to Player.COMMAND_SET_REPEAT_MODE
         )
 
-        fun attach(session: MediaSession) {
-            val player = session.player
-            val listener = object : Player.Listener {
-                private var last: List<CommandButton>? = null
-                fun update() {
-                    val buttons = buttons(player)
-                    if (buttons == last) return
-                    last = buttons
-                    session.setMediaButtonPreferences(buttons)
-                }
-                override fun onAvailableCommandsChanged(availableCommands: Player.Commands) = update()
-                override fun onRepeatModeChanged(repeatMode: Int) = update()
-                override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = update()
-            }
-            player.addListener(listener)
-            listener.update()
+        private class Album(val action: String, val label: String, val icon: Int) {
+            val command = SessionCommand("app.rouen.android.${action.uppercase()}_ALBUM", Bundle.EMPTY)
         }
+        private val albums = listOf(
+            Album("skip", "Skip album", R.drawable.album_skip),
+            Album("add", "Add album to Roon library", R.drawable.album_add),
+            Album("remove", "Remove album and exclude from radio", R.drawable.album_exclude)
+        )
 
-        private fun buttons(p: Player): List<CommandButton> = buildList {
-            fun button(action: String, icon: Int, label: String) {
-                if (p.isCommandAvailable(actions.getValue(action))) {
-                    add(CommandButton.Builder(icon).setDisplayName(label)
-                        .setSessionCommand(SessionCommand(action, Bundle.EMPTY))
-                        .setSlots(CommandButton.SLOT_OVERFLOW).build())
+    }
+
+    private fun available(p: Player, album: Album): Boolean {
+        val r = p as? RoonPlayer ?: return false
+        if (!r.albumReady || (r.local && album.action == "add")) return false
+        if (album.action == "add" && !canSave || album.action == "remove" && !canExclude) return false
+        val md = p.mediaMetadata
+        return !md.albumTitle.isNullOrBlank() && !md.artist.isNullOrBlank()
+    }
+
+    fun attach(session: MediaSession) {
+        val player = session.player
+        val listener = object : Player.Listener {
+            private var last: List<CommandButton>? = null
+            private var identity: Triple<String, String, Boolean>? = null
+            private var generation = 0
+            fun update() {
+                val md = player.mediaMetadata
+                val r = player as? RoonPlayer
+                val key = if (r?.albumReady == true && !md.albumTitle.isNullOrBlank() && !md.artist.isNullOrBlank())
+                    Triple(md.albumTitle.toString(), md.artist.toString(), r.local) else null
+                if (identity != key) {
+                    identity = key
+                    val request = ++generation
+                    canSave = false
+                    canExclude = false
+                    if (key != null) checkAlbum(key.first, key.second) { online, discovery ->
+                        if (generation == request && session.player === player) {
+                            canSave = discovery
+                            canExclude = online
+                            publish()
+                        }
+                    }
                 }
+                publish()
             }
-            button(BACK, CommandButton.ICON_SKIP_BACK_10, "Back 10 seconds")
-            button(FORWARD, CommandButton.ICON_SKIP_FORWARD_10, "Forward 10 seconds")
-            if (p.shuffleModeEnabled) button(SHUFFLE, CommandButton.ICON_SHUFFLE_ON, "Turn shuffle off")
-            else button(SHUFFLE, CommandButton.ICON_SHUFFLE_OFF, "Turn shuffle on")
-            when (p.repeatMode) {
-                Player.REPEAT_MODE_ALL -> button(REPEAT, CommandButton.ICON_REPEAT_ALL, "Repeat one")
-                Player.REPEAT_MODE_ONE -> button(REPEAT, CommandButton.ICON_REPEAT_ONE, "Turn repeat off")
-                else -> button(REPEAT, CommandButton.ICON_REPEAT_OFF, "Repeat all")
+            private fun publish() {
+                val buttons = buttons(player)
+                if (buttons == last) return
+                last = buttons
+                session.setMediaButtonPreferences(buttons)
             }
+            override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) = update()
+            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) = update()
+            override fun onRepeatModeChanged(repeatMode: Int) = update()
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = update()
+        }
+        player.addListener(listener)
+        listener.update()
+    }
+
+    private fun buttons(p: Player): List<CommandButton> = buildList {
+        fun button(action: String, icon: Int, label: String) {
+            if (p.isCommandAvailable(actions.getValue(action))) {
+                add(CommandButton.Builder(icon).setDisplayName(label)
+                    .setSessionCommand(SessionCommand(action, Bundle.EMPTY))
+                    .setSlots(CommandButton.SLOT_OVERFLOW).build())
+            }
+        }
+        button(BACK, CommandButton.ICON_SKIP_BACK_10, "Back 10 seconds")
+        button(FORWARD, CommandButton.ICON_SKIP_FORWARD_10, "Forward 10 seconds")
+        for (album in albums) if (available(p, album)) {
+            add(CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(album.icon)
+                .setDisplayName(album.label).setSessionCommand(album.command)
+                .setSlots(CommandButton.SLOT_OVERFLOW).build())
+        }
+        if (p.shuffleModeEnabled) button(SHUFFLE, CommandButton.ICON_SHUFFLE_ON, "Turn shuffle off")
+        else button(SHUFFLE, CommandButton.ICON_SHUFFLE_OFF, "Turn shuffle on")
+        when (p.repeatMode) {
+            Player.REPEAT_MODE_ALL -> button(REPEAT, CommandButton.ICON_REPEAT_ALL, "Repeat one")
+            Player.REPEAT_MODE_ONE -> button(REPEAT, CommandButton.ICON_REPEAT_ONE, "Turn repeat off")
+            else -> button(REPEAT, CommandButton.ICON_REPEAT_OFF, "Repeat all")
         }
     }
 }

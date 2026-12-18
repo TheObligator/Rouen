@@ -1760,7 +1760,9 @@ t27.
 
 ### Android Auto album actions (2026-12-17)
 
-Current album is a browse folder so its actions stay out of the split-view transport.
+The song view offers album actions with a record behind each symbol. They request
+Media3 overflow slots and reserve both track controls to keep the compact view
+focused on playback. Android Auto chooses the final layout. There is no separate browse folder.
 Skip advances once. Remove excludes the album from household Random Album Radio and
 removes its remaining tracks. Add sends a discovery to the device profile's Roon library.
 Online discovery uses the phone's Roon zone as in §4.23. Downloaded playback can skip

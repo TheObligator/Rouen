@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import java.util.concurrent.Executors
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
@@ -272,7 +273,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         AppLog.line("PLAYER", "the player started")
         val s = MediaLibrarySession.Builder(this, r, car).setSessionActivity(open).build()
         mediaSession = s
-        CarControls.attach(s)
+        s.setSessionExtras(android.os.Bundle().apply {
+            putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
+            putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
+        })
+        car.attach(s)
         // The notification and lock screen follow a session only once it is added (or a
         // controller connects); playback started by Rouen has no controller, so it is added here.
         addSession(s)

@@ -156,6 +156,7 @@ class RoonPlayer(
     override fun seekToPrevious() = if (local) super.seekToPrevious() else ask("previous")
     override fun seekToPreviousMediaItem() = if (local) super.seekToPreviousMediaItem() else ask("previous")
 
+    val albumReady: Boolean get() = local || controls != null
     private val controls: TrackControls? get() = if (local || unreachable != null) null else now?.controls
     private val canSeek: Boolean get() = controls?.seekable == true && roonLength() != null
 
