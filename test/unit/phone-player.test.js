@@ -25,11 +25,11 @@ function flac(rate, bits, ms) {
   return Buffer.concat([h, Buffer.alloc(384 * ms - 42, 1)]);
 }
 
-function setup(t, bodies, quality = "opus") {
+function setup(t, bodies, quality = "opus", options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phone-"));
   const sent = [];
   return createFakeCore(bodies).then((core) => {
-    const p = createPhonePlayer({ dir, ffmpeg: () => "ffmpeg", spawn: fakeSpawn(), send: (c) => sent.push(c), version: "1.9.72-t5",
+    const p = createPhonePlayer({ dir, ffmpeg: () => "ffmpeg", spawn: fakeSpawn(), ...options, send: (c) => sent.push(c), version: "1.9.72-t5",
       connect: (o) => net.connect({ host: "127.0.0.1", port: o.port === 3483 ? core.port : o.port }) },
     { deviceId: ID, name: "Pixel, 8", quality, host: "127.0.0.1" });
     t.after(() => { p.stop(); core.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -198,4 +198,67 @@ test("the trail says how fast Roon's sound came: a stream slower than it plays, 
   await core.waitFor(() => p.info().trail.some((l) => /segment 0 of session 2: /.test(l)));
   assert.match(p.info().trail.join("\n"), /segment 0 of session 2: 2\.0 s of sound, in 0\.0 s from its turn — short: Roon ended it early, or it was empty/);
   assert.doesNotMatch(p.info().trail.join("\n"), /segment 0 of session 1: /, "a session Roon stopped says nothing of its sound");
+});
+
+test("a stuck phone stream retries the same song once, even across a new stream, then pauses", async (t) => {
+  let clock = 100000;
+  const zone = { zone_id: "phone", state: "playing", is_seek_allowed: true,
+    now_playing: { queue_item_id: 41, length: 363, seek_position: 333, three_line: { line1: "Track" } } };
+  const actions = [];
+  const recovery = {
+    zone: () => zone, control: (id, op, done) => { actions.push([id, op]); done(null); },
+    media: { settings: () => ({}), transport: { seek: (id, how, seconds, done) => { actions.push([id, how, seconds]); done(null); } } },
+  };
+  // The Core sends just enough to identify FLAC and never finishes the response.
+  const pass = fakeSpawn();
+  const spawn = (bin, args) => {
+    const child = pass(bin, args);
+    if (args.includes("flac")) child.stdin.unpipe();
+    return child;
+  };
+  const { core, p, sent } = await setup(t, { "/stuck": { data: flac(44100, 16, 1), hold: true } }, "opus",
+    { now: () => clock, recovery, spawn });
+  p.start();
+  await core.waitFor(() => core.got.some((m) => m.op === "HELO"));
+  const report = (session) => p.report({ session, state: "buffering", position: 0, buffered: 0 });
+  for (const session of [1, 2]) {
+    core.send("strm", strm({ cmd: "q" }));
+    core.send("strm", req("/stuck", core.streamPort));
+    await core.waitFor(() => sent.some(c => c.op === "open" && c.session === session));
+    report(session);
+    clock += 9000;
+    report(session);
+    assert.equal(actions.length, session - 1);
+    clock += 2000;
+    report(session);
+    assert.equal(p.session(session).bytes, 0);
+    assert.equal(actions.length, session);
+  }
+  assert.deepEqual(actions, [["phone", "absolute", 330], ["phone", "pause"]]);
+  clock += 30000;
+  report(2);
+  assert.equal(actions.length, 2);
+});
+
+test("a finished segment flushes its last audio when the Core sends stops without a successor", async (t) => {
+  let clock = 100000;
+  const { core, p, sent } = await setup(t, { "/a": flac(44100, 16, 2000) }, "opus", { now: () => clock });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.done);
+  p.report({ session: 1, state: "playing", position: 100 });
+  await core.waitFor(() => count(core, "STMu") === 1);
+  core.send("strm", strm({ cmd: "q" }));
+  await core.waitFor(() => count(core, "STMf") === 1);
+  clock += 5000;
+  p.report({ session: 1, state: "buffering", position: 1800 });
+  await core.waitFor(() => p.session(1).finished, 1800, "encoder flush");
+  assert.equal(p.session(1).bytes, 2000 * 384);
+  assert.equal(sent.filter(c => c.op === "stop").length, 0);
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().pending === 2);
+  p.report({ session: 1, state: "ended", position: 2000 });
+  assert.equal(sent.at(-1).session, 2);
+  assert.equal(count(core, "STMu"), 1);
 });

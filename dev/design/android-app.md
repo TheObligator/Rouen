@@ -461,6 +461,16 @@ What the probe taught, made into the player each phone gets.
     - STMd and the early STMu as in the probe (30 s and 10 s before the stream's audio runs out);
     - the real STMu when the device has played everything.
   - Between the early STMu and the next STMs, elapsed is reported as 0 (the probe's one cost, §4.1).
+  - From 2.1.1-t23, if a fully decoded final segment has 1.5 seconds or less left and the
+    three-second transition window has passed without another stream, finish the encoder.
+    Deliver the remaining packets and EOF. A late successor waits in a new session until
+    the phone finishes the previous one.
+- **Stalled phone streams (2.1.1-t23).** Use the phone's playback and buffered positions.
+  Ten seconds of repeated buffering reports without progress on the active session allow
+  one seek on the same playing, ungrouped phone zone and track. Seek three seconds back
+  from the song position to request a fresh stream. Avoid intervening during transitions.
+  Pause on another stall before ten seconds of successful play, or if seeking is unavailable.
+  Silence from the phone alone triggers no transport commands.
 - **Roon's commands go to the device** over the commands channel (§4.3): pause, unpause, stop. Volume (audg) is
   applied by the device as a gain.
 - **The app comes first** (the owner, 2026-10-29: "Let's get a working android app for streaming first"). A browser
