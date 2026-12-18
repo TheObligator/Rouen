@@ -62,6 +62,8 @@ Roon name, as the phone's own zone is found; a home zone grouped with a phone is
 pauses or stops, and forgotten if it leaves Roon. It lives in memory: after a restart, until a zone plays, it is any
 zone that is paused with something on it.
 
+An empty phone on reconnect previews its own last saved session before a home session for the same profile. Only Play restores it. The existing 24-hour expiry applies.
+
 ### 2.3 Leaving home: `POST /api/phone/take { device_id }`
 
 Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:
@@ -69,7 +71,7 @@ Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:
 1. Transfer Queue off: `{ none, why }`.
 2. The phone's zone not in Roon yet: **503**. It joins Roon a few seconds after the phone's way in comes up through
    Tailscale, so the app asks again.
-3. The phone's zone playing (listening on the phone already): `{ none, why }`. What it plays is not replaced.
+3. The phone's zone playing, loading or holding a queue (including paused): `{ none, why }`. What it plays is not replaced.
 4. No last zone, or nothing on it: `{ none, why }`.
 5. Otherwise the last zone is paused if it plays, its queue moved to the phone's zone with `transfer_zone`, and the
    phone's zone paused, at once and again 1.5 s later (Roon may start it as the move lands). Held there, paused.

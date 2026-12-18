@@ -158,3 +158,28 @@ test("a phone queue that changes while a preview is visible wins over the old se
   }
   assert.deepEqual(calls,[]);
 });
+
+test("second car start prefers the renamed phone's queue after home listening and restart",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"rouen-car-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {r,zones,deps,calls}=setup({file:path.join(dir,"state.json"),isPhone:z=>z.zone_id==="phone"});
+  Object.assign(zones.phone,{display_name:"Car",state:"playing",now_playing:item("B"),queue_items_remaining:3});
+  r.observe(zones.phone);
+  await settled();
+  zones.phone.now_playing.seek_position=145;
+  r.gone(zones.phone);
+  zones.pc.now_playing=item("A");
+  r.observe(zones.pc);
+  r.gone(zones.pc);
+  delete zones.pc;
+  zones.phone={zone_id:"phone",state:"stopped",queue_items_remaining:0};
+  const restarted=createContinue(deps);
+  restarted.observe(zones.phone);
+  const p=restarted.preview("me","phone");
+  assert.equal(p.subtitle,"B · 2:25");
+  assert.deepEqual(calls,[]);
+  await restarted.restore("me","phone",p);
+  await settled();
+  assert.deepEqual(calls,[["play_now","B","Night"],["seek","phone",145],
+    ["queue","C","Night"],["queue","D","Morning"]]);
+});

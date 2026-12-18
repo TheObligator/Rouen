@@ -331,3 +331,13 @@ test("a renamed phone keeps both handover directions and never becomes a home sp
   assert.deepEqual(r.asked.filter(a => a[0] === "transfer"),
     [["transfer", "lounge", "phone"], ["transfer", "phone", "lounge"]]);
 });
+
+test("leaving preserves an existing phone queue", async () => {
+  for (const state of ["paused","loading","stopped"]) {
+    const r = rig();
+    r.play("lounge","Home");
+    Object.assign(r.zones.phone,{state,queue_items_remaining:2});
+    assert.equal((await r.h.take(DEV)).body.none,true);
+    assert.deepEqual(r.asked,[]);
+  }
+});
