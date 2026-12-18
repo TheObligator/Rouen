@@ -111,5 +111,51 @@
     } catch (e) { return false; } // corrupt localStorage — the first poll paints the bar, no action needed
   }
 
-  /** @type {any} */ (window).RouenMiniBar = { idleSig, idle, art, save, restore };
+  /** @type {null | {id:string, cancel:boolean, timer:number}} */
+  let pending = null;
+  const buttons = () => document.querySelectorAll("#mt-playpause,#np-playpause");
+  function clear() {
+    if (pending) window.clearTimeout(pending.timer);
+    pending = null;
+    buttons().forEach(b => b.removeAttribute("aria-busy"));
+  }
+  /** @param {any} zone */
+  function confirmed(zone) {
+    if (pending && (zone?.zone_id !== pending.id || (pending.cancel ? zone.state === "paused" : zone.state === "playing"))) clear();
+  }
+
+  /** @param {any} zone @param {string} command @param {() => Promise<void>} refresh */
+  async function control(zone, command, refresh) {
+    if (!zone) return;
+    const id = zone.zone_id;
+    const toggle = command === "playpause" || command === "play";
+    if (zone.resume && !toggle) return;
+    const cancel = toggle && pending?.id === id;
+    if (cancel && pending?.cancel) return;
+    const resume = !!zone.resume && !cancel;
+    const opening = toggle && (cancel || command === "play" || zone.state !== "playing");
+    clear();
+    if (opening) {
+      pending = { id, cancel, timer:window.setTimeout(clear, 20000) };
+      buttons().forEach(b => b.setAttribute("aria-busy","true"));
+    }
+    const request = pending;
+    try {
+      const response = await fetch(resume ? "/api/play" : "/api/control", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:resume ? JSON.stringify(zone.resume) : JSON.stringify({zone_or_output_id:id, command:cancel ? "pause" : command})
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || "Playback command failed");
+      }
+    } catch (e) {
+      if (request === pending) clear();
+      /** @type {any} */ (window).__showToast?.(String(e instanceof Error ? e.message : e),"error");
+    } finally {
+      await refresh();
+      if (request === pending) window.setTimeout(refresh, 250);
+    }
+  }
+  /** @type {any} */ (window).RouenMiniBar = { idleSig, idle, art, save, restore, control, confirmed };
 })();

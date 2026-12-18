@@ -111,3 +111,15 @@ test("one by one while the library shown is the server's own; four at once other
   assert.equal(rig({ official: true }).oneByOne(), false, "the official API's library: no server album to play");
   assert.equal(rig({ noPlay: true }).oneByOne(), false);
 });
+
+test("filtered native play requires unique album and artwork, preserving the original offset on refusal", async () => {
+  for (const mode of ["match","ambiguous","refused","wrong cover"]) {
+    const r = rig(mode === "refused" ? { answer:{ notSent:"refused" } } : {});
+    if (mode === "ambiguous") r.albums.push(rec(3,"Meddle","Pink Floyd"));
+    const result = await r.playAlbumByOffset(77,"z1","play_now",{type:"genre",value:"Rock"},
+      {title:"Meddle",subtitle:"Pink Floyd",image_key:mode === "wrong cover" ? "other" : "k1"});
+    assert.equal(r.native.length,["match","refused"].includes(mode) ? 1 : 0);
+    if (mode === "match") assert.equal(result.offset,77);
+    else assert.equal(r.official[0][0],77);
+  }
+});

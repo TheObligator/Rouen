@@ -53,6 +53,7 @@ class CarLibrary(
     /** The item the phone's player holds now (main thread). */
     private val current: () -> MediaItem?,
     private val onBrowse: () -> Unit,
+    private val starting: (Boolean) -> Unit,
 ) : CarControls() {
 
     // Threads that end when idle, so a service that stops leaves none behind. A tap has its own, never behind a listing.
@@ -82,6 +83,13 @@ class CarLibrary(
         session?.connectedControllers?.any { it.packageName in CARS } == true
 
     /** Roon opened a session on the phone (PlayerService, main thread): a tap waiting for it is answered. */
+    fun cancelTap() {
+        pending?.cancel(false)
+        pending = null
+        downloadTap?.cancel(false)
+        downloadTap = null
+    }
+
     fun opened(item: MediaItem?) {
         val f = pending ?: return
         pending = null
@@ -138,12 +146,23 @@ class CarLibrary(
         return f
     }
 
+    override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+        if (controller.packageName in CARS || session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)) {
+            Away.carReady(context)
+            onBrowse()
+        }
+        return super.onConnect(session, controller)
+    }
+
     override fun onGetLibraryRoot(
         session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?
     ): ListenableFuture<LibraryResult<MediaItem>> {
         lastUsed = SystemClock.elapsedRealtime()
         this.session = session
-        if (browser.packageName in CARS || params?.isRecent == true) onBrowse()
+        if (browser.packageName in CARS || params?.isRecent == true) {
+            Away.carReady(context)
+            onBrowse()
+        }
         if (params?.isRecent == true) return Futures.immediateFuture(LibraryResult.ofItem(folder(RECENT, "Resume"), params))
         return Futures.immediateFuture(LibraryResult.ofItem(folder(CarTree.ROOT, "Rouen"), params))
     }
@@ -182,16 +201,30 @@ class CarLibrary(
     private fun awaitCurrent(session: MediaSession, displayOnly: Boolean = false, done: (MediaItem?) -> Unit) {
         onBrowse()
         val deadline = SystemClock.elapsedRealtime() + 8000
+        var complete = false
+        lateinit var listener: Player.Listener
         fun read() {
+            if (complete) return
             val player = session.player
             val metadata = player.mediaMetadata
             if ((displayOnly || current() != null) && !metadata.title.isNullOrBlank()) {
+                complete = true
+                session.player.removeListener(listener)
                 done(MediaItem.Builder().setMediaId(RESUME).setMediaMetadata(metadata.buildUpon()
                     .setIsBrowsable(false).setIsPlayable(true).build()).build())
-            } else if (SystemClock.elapsedRealtime() >= deadline) done(null)
-            else main.postDelayed({ read() }, 200)
+            } else if (SystemClock.elapsedRealtime() >= deadline) {
+                complete = true
+                session.player.removeListener(listener)
+                done(null)
+            }
         }
+        listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) = read()
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = read()
+        }
+        session.player.addListener(listener)
         read()
+        if (!complete) main.postDelayed({ read() }, 8000)
     }
 
     override fun onPlaybackResumption(
@@ -263,22 +296,33 @@ class CarLibrary(
         val f = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
         pending?.setException(IllegalStateException("another album was asked for"))
         pending = f
+        starting(true)
+        f.addListener({ if (pending == null || pending === f) starting(false) }, { main.post(it) })
         taps.execute {
             val failed = runCatching {
-                val zone = phoneZone(a) ?: throw IllegalStateException("the phone's zone isn't in Roon yet")
+                val direct = a.phonePlay
+                val zone = if (direct) null else phoneZone(a) ?: throw IllegalStateException("the phone's zone isn't in Roon yet")
                 // Given up on (20 seconds) or overtaken by another tap: Roon isn't asked late.
-                if (f.isDone) return@execute
+                if (f.isDone || api() !== a) return@execute
                 val body = JSONObject().put("offset", offset).put("zone_or_output_id", zone).put("kind", "play_now")
+                if (direct) body.put("phone_device", Prefs.deviceId(context))
                 body.put("title", row.title)
                 if (kind == CarTree.ALBUM) body.put("subtitle", row.subtitle)
-                val r = a.post(if (kind == CarTree.ALBUM) "/api/play" else "/api/playlist/play", body, 20_000)
+                val path = if (kind == CarTree.ALBUM) "/api/play" else "/api/playlist/play"
+                var r = a.post(path, body, 20_000)
+                // Retry only a definite pre-dispatch refusal, never an ambiguous network failure.
+                if (direct && r.code == 409 && r.json()?.optBoolean("joining") == true) {
+                    a.get("/api/phone/resume?device_id=${Prefs.deviceId(context)}&wait=1", 3000)
+                    if (f.isDone || api() !== a) return@execute
+                    r = a.post(path, body, 20_000)
+                }
                 if (r.code !in 200..299) throw IllegalStateException("Rouen answered ${r.code}")
                 AppLog.line("CAR", "Roon asked to play ${if (kind == CarTree.ALBUM) "an album" else "a playlist"} to the phone")
                 // Roon may play it in the session already open (no new "open" comes): with Roon's session on the
                 // player, the tap is answered with it after a moment. The player keeps its item either way.
                 main.postDelayed({
                     val now = current()
-                    if (pending === f && now != null && !local.on) { pending = null; f.set(MediaSession.MediaItemsWithStartPosition(listOf(now), 0, C.TIME_UNSET)) }
+                    if (pending === f && now?.mediaId?.startsWith("rouen-session-") == true && !local.on) { pending = null; f.set(MediaSession.MediaItemsWithStartPosition(listOf(now), 0, C.TIME_UNSET)) }
                 }, 3_000)
             }.exceptionOrNull()
             if (failed != null) main.post {
@@ -304,7 +348,7 @@ class CarLibrary(
                     if (identity == name) return z.optString("zone_id").takeIf { it.isNotEmpty() }
                 }
             }
-            if (i < 5) Thread.sleep(1500)
+            if (i < 5) Thread.sleep(minOf(1500L, 150L shl i))
         }
         return null
     }

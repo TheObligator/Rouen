@@ -1445,13 +1445,11 @@ main { padding-top: calc(var(--topbar-h) + 14px); }
 .mt-btn:disabled:hover { background: transparent; }
 .mt-btn svg { width: 22px; height: 22px; }
 
-/* Roon's bar play button is a plain glyph, not a filled circle */
-.mt-playpause {
-  background: transparent;
-  color: var(--text);
-  width: 40px; height: 40px;
-  flex: 0 0 auto;
-}
+.mt-playpause { background: transparent; color: var(--text); width: 40px; height: 40px; flex: 0 0 auto; }
+:is(.mt-playpause,.np-playpause)[aria-busy] { position: relative; }
+:is(.mt-playpause,.np-playpause)[aria-busy]::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: play-wait .8s linear infinite; }
+@keyframes play-wait { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { :is(.mt-playpause,.np-playpause)[aria-busy]::after { animation: none; } }
 .mt-playpause:hover { background: var(--bg-elev-2); }
 .mt-playpause svg { width: 24px; height: 24px; }
 

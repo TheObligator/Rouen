@@ -273,7 +273,7 @@ class PhoneLink(
             }
             try {
                 if (refreshNow.tryAcquire(NOW_MS, TimeUnit.MILLISECONDS)) {
-                    nap(300) // Allow Roon's zone subscription to report the new position.
+                    // The next sample can update timing again if the zone is still opening.
                     refreshNow.drainPermits()
                 }
             } catch (_: InterruptedException) {

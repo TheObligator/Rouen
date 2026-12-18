@@ -405,7 +405,7 @@ test("checklist — POST bodies carry the fields their route requires", async (t
     await t.test(route, () => {
       const need = requiredFieldsOf(where[route] || index, route);
       assert.ok(need, `${route} not found in index.js or its module`);
-      const bodies = clientBodiesFor(app, route);
+      const bodies = clientBodiesFor(route === "/api/control" ? read("public/mini-bar.js") : app, route);
       assert.ok(bodies.length, `no client call to ${route} found — update this test`);
       for (const body of bodies) {
         for (const field of need) {

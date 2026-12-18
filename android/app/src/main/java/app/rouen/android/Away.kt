@@ -153,7 +153,7 @@ object Away {
         look(c, soon)
     }
 
-    private fun look(c: Context, soon: Boolean = false) {
+    private fun look(c: Context, soon: Boolean = false, immediate: Boolean = false) {
         val a = c.applicationContext
         asked.incrementAndGet()
         main.post {
@@ -161,14 +161,23 @@ object Away {
             pending?.let { if (!soon) return@post; main.removeCallbacks(it) }
             val r = Runnable { pending = null; work.execute { check(a) } }
             pending = r
-            main.postDelayed(r, if (soon) 300L else 1500L)
+            main.postDelayed(r, if (immediate) 0L else if (soon) 300L else 1500L)
         }
     }
 
     /** Retry, on the screen: looked at again soon, and what comes of it told even if nothing changed. */
     fun retry(c: Context) {
         tellNext = true
-        recheck(c, soon = true)
+        freshLook = true
+        look(c, soon = true, immediate = true)
+    }
+
+    @Volatile private var carUntil = 0L
+    fun carReady(c: Context) {
+        val now = SystemClock.elapsedRealtime()
+        if (now + 90000 < carUntil) return
+        carUntil = now + 120000
+        retry(c)
     }
 
     /** Rouen did not answer on the way in use (the player's link): looked at again, at most once in 20 s. */
@@ -245,7 +254,12 @@ object Away {
         val onLan = Way.sameSubnet(home.substringBeforeLast(':'), interfaceV4s(c))
         val looks = Way.looksBeforeAway(wasAway = was != null && was.kind != Way.Kind.HOME, onWifi = onWifi(c), onServerSubnet = onLan)
         // Off the subnet, asked only with a VPN up, which may route home (Way.askHome; the owner's report of 2026-11-10).
-        val homeOk = if (!Way.askHome(onLan, vpn)) false else answers(home, looks)
+        val car = SystemClock.elapsedRealtime() < carUntil
+        if (car && awayAt != null && !TailscaleEngine.alive() && !TailscaleEngine.signingIn() &&
+            Way.engineReady(Prefs.engineOn(c), TailscaleEngine.signedIn(c), TailscaleEngine.needsLogin, false)) {
+            repairs.execute { if (watching && Prefs.engineOn(c)) TailscaleEngine.ensureRunning(c) }
+        }
+        val homeOk = if (!Way.askHome(onLan, vpn)) false else answers(home, if (car && awayAt != null && (vpn || Prefs.engineOn(c))) 1 else looks)
         // Tailscale wanting the phone signed in again is not ready: said so, not tried every 20 s; nor is an engine
         // waiting on Tailscale's page for the owner to sign in.
         val signingIn = TailscaleEngine.signingIn()
@@ -398,7 +412,7 @@ object Away {
             if (Way.stopUnused(engineReady, awayAt != null, TailscaleEngine.signingIn()) && TailscaleEngine.alive()) TailscaleEngine.stop()
             return
         }
-        when (idle.verdict(away = false, inUse = PlayerService.playing)) {
+        when (idle.verdict(away = false, inUse = PlayerService.playing || SystemClock.elapsedRealtime() < carUntil)) {
             Way.EngineIdle.Verdict.KEEP -> {
                 if (!TailscaleEngine.ready(awayAt)) repairs.execute { TailscaleEngine.prepare(c, awayAt, Way.hostname(Prefs.name(c))) }
                 later(5 * 60_000L)

@@ -10,9 +10,10 @@ internal class ResumePreview private constructor(
     val live get() = request.optBoolean("live")
     companion object {
         fun fetch(api: Api, device: String): ResumePreview? {
-            val reply = api.get("/api/phone/resume?device_id=$device", 5000)
+            val reply = api.get("/api/phone/resume?device_id=$device&wait=1", 5000)
             if (reply.code != 200) error("resume unavailable")
             val data = reply.json()
+            if (data?.optBoolean("phone_play") == true) api.phonePlay = true
             read(data)?.let { return it }
             val zone = data?.optJSONObject("zone") ?: run {
                 val old = api.get("/api/phone/now?device_id=$device", 5000)

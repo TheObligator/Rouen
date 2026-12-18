@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * Reuse audio already in flight while a paused phone rejoins Roon. Rouen's Opus
- * encoder sends independent Ogg pages, typically one second each. Keep at most
+ * encoder sends independent Ogg pages. Lossless uses fixed FLAC frames. Keep at most
  * one load-ahead window in memory and one short, expiring start in private cache.
  * Never request more music, or treat a stream as a downloadable album.
  */
@@ -15,6 +15,7 @@ internal class ResumeBuffer {
     private data class Page(val bytes: ByteArray, val start: Long, val end: Long)
     private val pages = ArrayDeque<Page>()
     private val headers = mutableListOf<ByteArray>()
+    private var flac: FlacWindow? = null
     private var session = ""
     private var size = 0
     private var last = 0L
@@ -26,6 +27,7 @@ internal class ResumeBuffer {
     @Synchronized fun open(id: String, offset: Long) {
         if (id == session && offset > 0 && nextByte == offset) return
         session = if (offset == 0L) id else ""
+        flac = null
         pages.clear()
         headers.clear()
         size = 0
@@ -39,6 +41,10 @@ internal class ResumeBuffer {
         if (session.isEmpty()) return
         var i = offset
         nextByte += count
+        flac?.let {
+            runCatching { it.read(bytes, offset, count) }.onFailure { open("", 0) }
+            return
+        }
         while (i < offset + count) {
             val n = minOf(target - used, offset + count - i)
             bytes.copyInto(page, used, i, i + n)
@@ -47,6 +53,15 @@ internal class ResumeBuffer {
             if (used < target) return
             val segments = page[26].toInt() and 255
             if (used == 27) {
+                if (headers.isEmpty() && page.decodeToString(0, 4) == "fLaC") {
+                    val window = FlacWindow()
+                    flac = window
+                    runCatching {
+                        window.read(page, 0, used)
+                        window.read(bytes, i, offset + count - i)
+                    }.onFailure { open("", 0) }
+                    return
+                }
                 if (page.decodeToString(0, 4) != "OggS" || segments == 0 || page[5].toInt() and 1 != 0) {
                     open("", 0)
                     return
@@ -70,7 +85,7 @@ internal class ResumeBuffer {
                     pages.addLast(Page(b, last, end))
                     last = end
                     size += used
-                    while (size > 24 * 1024 * 1024 || pages.size > 720) size -= pages.removeFirst().bytes.size
+                    while (size > 24 * 1024 * 1024 || last - pages.first().start > 720L * 48000 || pages.size > 12000) size -= pages.removeFirst().bytes.size
                 }
                 used = 0
                 target = 27
@@ -83,6 +98,14 @@ internal class ResumeBuffer {
     fun save(dir: File, server: String, id: String, song: LastTrack, position: Long) {
         val remaining = song.length - song.position
         if (remaining < 3000 || position < 0) return
+        val lossless = synchronized(this) {
+            if (session != id) return
+            flac?.clip(position, minOf(15000L, remaining - 500))
+        }
+        if (lossless != null) {
+            store(dir, server, song, lossless.offset, "flac", lossless.write)
+            return
+        }
         val (head, body) = synchronized(this) {
             if (session != id || headers.size != 2) return
             headers.toList() to pages.filter {
@@ -91,11 +114,7 @@ internal class ResumeBuffer {
         }
         val start = body.firstOrNull()?.start ?: return
         if (start > position * 48 || body.last().end < (position + 2000) * 48) return
-        val data = File(dir, "start.ogg")
-        val meta = File(dir, "start.json")
-        val temp = File(dir, "start.part")
-        dir.mkdirs()
-        temp.outputStream().buffered().use { out ->
+        store(dir, server, song, position - start / 48, "ogg") { out ->
             head.forEach { out.write(it) }
             body.forEachIndexed { i, p ->
                 val copy = p.bytes.copyOf()
@@ -110,19 +129,28 @@ internal class ResumeBuffer {
                 out.write(copy)
             }
         }
+    }
+
+    private fun store(dir: File, server: String, song: LastTrack, offset: Long, type: String, write: (java.io.OutputStream) -> Unit) {
+        val data = File(dir, "start.$type")
+        val meta = File(dir, "start.json")
+        val temp = File(dir, "start.part")
+        dir.mkdirs()
+        temp.outputStream().buffered().use(write)
         if (meta.exists() && !meta.delete()) return
         if (!temp.renameTo(data)) return
-        meta.writeText(JSONObject(song.encode(server)).put("offset", position - start / 48)
+        File(dir, if (type == "ogg") "start.flac" else "start.ogg").delete()
+        meta.writeText(JSONObject(song.encode(server)).put("type",type).put("offset", offset)
             .put("bytes", data.length()).toString())
     }
 
     fun load(dir: File, server: String, song: LastTrack): Pair<File, Long>? {
         val meta = File(dir, "start.json")
-        val audio = File(dir, "start.ogg")
         if (!meta.isFile) return null
         if (System.currentTimeMillis() - meta.lastModified() !in 0..86_400_000L) {
             meta.delete()
-            audio.delete()
+            File(dir, "start.ogg").delete()
+            File(dir, "start.flac").delete()
             return null
         }
         val raw = meta.readText()
@@ -130,6 +158,7 @@ internal class ResumeBuffer {
         if (!song.matches(saved) || kotlin.math.abs(song.position - saved.position) > 1500 ||
             kotlin.math.abs(song.length - saved.length) > 3000) return null
         val details = JSONObject(raw)
+        val audio = File(dir, if (details.optString("type") == "flac") "start.flac" else "start.ogg")
         val offset = details.getLong("offset") + song.position - saved.position
         if (offset < 0 || !audio.isFile || audio.length() != details.getLong("bytes")) return null
         return audio to offset

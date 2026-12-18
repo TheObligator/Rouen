@@ -221,3 +221,10 @@ test("first sight of a paused phone saves it without replacing the home suggesti
   zones.phone={zone_id:"phone",state:"stopped"};
   assert.equal(r.preview("me","phone").now_playing.line1,"C");
 });
+
+test("pause during a saved restore prevents a late play and releases the zone", async () => {
+  const {r,leave,calls} = setup({ tracks:async () => { r.cancel("phone"); return [{title:"B"}]; } });
+  await assert.rejects(r.restore("me","phone",await leave()));
+  assert.deepEqual(calls,[]);
+  assert.equal(r.busy("phone"),false);
+});

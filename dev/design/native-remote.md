@@ -4467,3 +4467,11 @@ again; and `index.js` wires the routes to it.
 
 **Believed when**, without the extension, a Smart Pick not in the library opens its album view with its tracks and
 plays as Roon's own apps play it, and the log says `[suggested] "…": Roon's search, "…" (N tracks) from your server`.
+
+### Playback scheduling (2.1.1-t26)
+
+Pending transport and queue commands can run ahead of background reads between graph turns.
+Keep one active turn, the request's listener and command order, and allow waiting reads to run
+after eight priority turns. A filtered Play Now may use the existing PlayAlbum method when one
+whole-library record matches the exact title, artist and nonempty image key. Keep the filtered
+offset for replies and public fallback. An uncertain send is never repeated.

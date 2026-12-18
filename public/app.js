@@ -7586,7 +7586,8 @@
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       if (typeof j.offset === "number" && j.offset >= 0) currentAlbum.offset = j.offset;
-      const said = { play_now: "Playing", play_next: "Playing next", queue: "Queued", shuffle: "Shuffling", radio: "Starting radio" }[kind] || j.action || orig;
+      if (kind === "play_now" || kind === "shuffle") window.__refreshPlayback?.();
+      const said = { play_now: "Starting playback", play_next: "Playing next", queue: "Queued", shuffle: "Shuffling", radio: "Starting radio" }[kind] || j.action || orig;
       showToast(`${said} → ${zoneName(selectedZoneId)}`);
       // Keep the album view open after playing so the user stays on the album.
     } catch (e) {
@@ -9312,6 +9313,7 @@
   // renderZone skips its DOM writes while this is unchanged.
   let lastBarSig = "";
   function renderZone(zone) {
+    window.RouenMiniBar.confirmed(zone);
     currentZone = zone;
     {
       const qs = queueSigOf(zone);
@@ -9903,34 +9905,8 @@
     } catch (e) { /* seek is best-effort; fetchState() already scheduled above */ }
   }
 
-  let resuming = false;
-  async function control(command) {
-    if (!currentZone) return;
-    if (currentZone.resume) {
-      if (resuming || !["playpause","play"].includes(command)) return;
-      resuming = true;
-      try {
-        const r = await fetch("/api/play", {method:"POST", headers:{"Content-Type":"application/json"},
-          body:JSON.stringify(currentZone.resume)});
-        if (!r.ok) throw new Error((await r.json()).error || "Could not resume");
-      } catch (e) { window.__showToast?.(e.message,"error"); }
-      finally { resuming = false; fetchState(); }
-      return;
-    }
-    try {
-      const r = await fetch("/api/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone_or_output_id: currentZone.zone_id, command })
-      });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({}));
-        console.warn("control failed:", j.error || r.status);
-      }
-      // Refresh quickly so the icon updates
-      setTimeout(fetchState, 200);
-    } catch (e) { /* transport control is best-effort; fetchState() already scheduled above */ }
-  }
+  const control = command => window.RouenMiniBar.control(currentZone, command, fetchState);
+  window.__refreshPlayback = fetchState;
 
   // Roon's per-zone playback modes. The server always sends `settings`, but a
   // page kept alive across an extension update can briefly be talking to the

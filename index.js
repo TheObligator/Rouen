@@ -6335,7 +6335,7 @@ const app = express();
 app.use(express.json({ limit: "1mb" }));
 // Before every route: nothing guarded before the one-time choice; then, with accounts, nothing without a login.
 app.use(choices.guard);
-app.use(profiles.middleware, profiles.playStarts);   // each request as its device's profile; a play started, whose (2.0.7-t2)
+app.use(profiles.middleware, require("./lib/phone/start").destination(id => phoneDevices().zoneFor(id, zones), id => continueListening().cancel(id)), profiles.playStarts);   // each request as its device's profile; a play started, whose (2.0.7-t2)
 // Every debug answer withheld before any route is mounted (lib/roon-direct/withhold.js, v1.9.70-t9): a probe's walk
 // can reach the server's Roon account and the home's addresses, and a debug route added later is covered too.
 app.use("/api/debug", withholdDebug);
@@ -11592,7 +11592,7 @@ const devicesFirst = createDevicesFirst({ official: () => (core ? core.services.
 function devicesTransferFirst() { return devicesFirst; }
 // Each phone has a Roon zone, with built-in Tailscale for use away from home (dev/design/android-app.md §4.10).
 const away = mountAway(app, { root: __dirname, port: PORT, version: pkg.version, ffmpeg: WFD.ffmpegPath, host: roonCoreHost,
-  zones: () => zones, control: (zoneId, op, done) => nativeFirst.control(zoneId, op, (err) => done(err || null)),
+  zones: () => zones, control: (zoneId, op, done) => { if (op === "pause" || op === "stop") continueListening().cancel(zoneId); nativeFirst.control(zoneId, op, (err) => done(err || null)); },
   transfer: radioTransfer.transfer,
   media: { transport: nativeFirst, settings: zoneSettings, applyAccepted: applyAcceptedZoneSettings },
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
@@ -11611,6 +11611,7 @@ const recovery = require("./lib/continue-listening").createContinue({
   queue: peekQueueRaw, follow: radioTransfer.follow,
   refresh: id => handleRadioZone(zones[id], true),
   resolve: t => findSharedAlbum(t.album, t.artist),
+  directRestore: () => !roonDirect.play && officialTrackAction,
   tracks: async a => (await openAlbum(a.offset, null, { title: a.title, subtitle: a.subtitle })).tracks,
   invoke: (a, index, t, id, kind, guard) => invokeTrackAction(a.offset, index, t.title, id, kind, null,
     {title:a.title, subtitle:a.subtitle}, guard),
@@ -11625,11 +11626,7 @@ async function restoreListeningSession(offset, zoneId, body) {
   const result = await recovery.restore(profiles.viewer()?.id, zoneId, body);
   playsChanged(); return result;
 }
-app.get("/api/phone/resume", (req,res) => {
-  res.set("Cache-Control","no-store");
-  const zone = away.devices.zoneFor(String(req.query.device_id || ""), zones);
-  res.json({ preview: zone ? recovery.preview(profiles.viewer()?.id,zone.zone_id) : null, zone: require("./lib/phone/routes").phoneNow(zone) });
-});
+app.get("/api/phone/resume", require("./lib/phone/start").resume(id => phoneDevices().zoneFor(id, zones), id => recovery.preview(profiles.viewer()?.id, id)));
 // Shuffle / repeat / Roon Radio for a zone: lib/routes/zone-settings.js (moved out in v1.9.72-t27, unchanged).
 mountZoneSettings(app, { connected: () => connection.reachable(), zones: () => zones, outputs: () => outputs, transport: nativeFirst, applyAccepted: applyAcceptedZoneSettings,
   radio: { toTurnOff: radioToTurnOff, isOn: (id) => radioZones.has(id), report: radioReport,

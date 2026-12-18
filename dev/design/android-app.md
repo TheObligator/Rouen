@@ -1825,3 +1825,24 @@ Skip advances once. Remove excludes the album from household Random Album Radio 
 removes its remaining tracks. Add sends a discovery to the device profile's Roon library.
 Online discovery uses the phone's Roon zone as in §4.23. Downloaded playback can skip
 offline and needs a server connection to persist an exclusion.
+
+### Android Auto startup (2.1.1-t26)
+
+A car connection starts a bounded network readiness check, including the configured signed-in
+Tailscale engine. It wakes the existing phone connection. Browsing and reconnecting alone never
+issue Play. The resume response can wait briefly for registration and advertises phone destination
+support. Resolve the device to one ungrouped zone before assigning a listener. Older servers
+continue to use the zone list. Only a definite refusal before dispatch permits a second request.
+
+The phone may checkpoint already received audio every ten seconds during playback, as well as
+on pause. Keep one private clip for up to 24 hours with up to 15 seconds ahead at the checkpoint.
+Use whole Opus pages or fixed-block FLAC frames. The clip remains bound to the server, song and
+position. Retain Opus by elapsed samples and bytes so 100 ms pages work with long buffers.
+A matching cached start can keep playing while a second paused decoder prepares live audio.
+Only one player owns Media3 and audio focus. Verify the recording and position before advancing
+the live stream by the time heard locally. Cancel on replacement or pause. Fall back to the
+regular live stream if alignment fails. Keep the current quality and rebuffer thresholds.
+
+The car reports a pending request immediately. A confirmed track change can acknowledge a
+selection within the same session. The main browser transport marks a pending request until
+the zone confirms, the request fails, or the deadline expires. A second tap requests pause.

@@ -53,4 +53,49 @@ class ResumeBufferTest {
             assertNull(b.load(dir, "home", song))
         } finally { dir.deleteRecursively() }
     }
+
+    @Test fun shortPagesRetainTheFullLoadAheadWindow() {
+        val b = ResumeBuffer()
+        val song = LastTrack("Song", "Artist", "Album", 700000, 32400)
+        b.open("1", 0)
+        fun feed(data: ByteArray) = b.read(data, 0, data.size)
+        feed(page(0, 0, "OpusHead") + page(1, 0, "OpusTags"))
+        for (i in 1..6000) feed(page(i + 1, i * 4800L, "page-$i."))
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            b.save(dir, "home", "1", song, song.position)
+            val (file, offset) = b.load(dir, "home", song)!!
+            assertEquals(1000L, offset)
+            assertTrue(file.readBytes().decodeToString().contains("page-325."))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun losslessClipsRequireCompleteConsecutiveFramesWithValidChecksums() {
+        // 3.5 seconds of stereo silence from FFmpeg at 48 kHz, without tags or padding.
+        val stream = java.util.Base64.getDecoder().decode(
+            "ZkxhQ4AAACISABIAAAAAAEpYC7gC8AAAAAAAAAAAAAAAAAAAAAAAAAAA//haGADWAAAAAAAABmb/+FoYAdEAAAAAAACR" +
+            "E//4WhgC2AAAAAAAAKiJ//haGAPfAAAAAAAAP/z/+FoYBMoAAAAAAADbvf/4WhgFzQAAAAAAAEzI//haGAbEAAAAAAAA" +
+            "dVL/+FoYB8MAAAAAAADiJ//4WhgI7gAAAAAAAD3V//haGAnpAAAAAAAAqqD/+FoYCuAAAAAAAACTOv/4WhgL5wAAAAAA" +
+            "AARP//haGAzyAAAAAAAA4A7/+FoYDfUAAAAAAAB3e//4WhgO/AAAAAAAAE7h//haGA/7AAAAAAAA2ZT/+FoYEKYAAAAA" +
+            "AABxAP/4WhgRoQAAAAAAAOZ1//haGBKoAAAAAAAA3+//+FoYE68AAAAAAABImv/4WhgUugAAAAAAAKzb//haGBW9AAAA" +
+            "AAAAO67/+FoYFrQAAAAAAAACNP/4WhgXswAAAAAAAJVB//haGBieAAAAAAAASrP/+FoYGZkAAAAAAADdxv/4WhgakAAA" +
+            "AAAAAORc//haGBuXAAAAAAAAcyn/+FoYHIIAAAAAAACXaP/4WhgdhQAAAAAAAAAd//haGB6MAAAAAAAAOYf/+FoYH4sA" +
+            "AAAAAACu8v/4WhggNgAAAAAAAOiq//haGCExAAAAAAAAf9//+FoYIjgAAAAAAABGRf/4WhgjPwAAAAAAANEw//h6GCQI" +
+            "P10AAAAAAADYTg==")
+        fun clip(): FlacWindow.Clip {
+            val window = FlacWindow()
+            for (i in stream.indices step 7) window.read(stream, i, minOf(7, stream.size - i))
+            assertNull(window.clip(2500, 15000))
+            return window.clip(515, 15000)!!
+        }
+        val result = clip()
+        assertEquals(35L, result.offset)
+        val bytes = java.io.ByteArrayOutputStream()
+        result.write(bytes)
+        val audio = bytes.toByteArray()
+        assertEquals("fLaC", audio.decodeToString(0,4))
+        assertEquals(0, audio[46].toInt())
+        stream[stream.size / 2] = (stream[stream.size / 2].toInt() xor 1).toByte()
+        assertTrue(runCatching { clip().write(bytes) }.isFailure)
+    }
 }

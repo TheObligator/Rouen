@@ -85,6 +85,11 @@ class RoonPlayer(
     override fun getPlaybackState() = if (starting) Player.STATE_BUFFERING else super.getPlaybackState()
 
     private var now: Now? = null
+    internal fun matches(track: LastTrack) = now?.let {
+        it.title == track.title && it.artist == track.artist && it.album == track.album &&
+            (it.imageKey.isBlank() || track.image.isBlank() || it.imageKey == track.image)
+    } == true
+    internal fun snapshot() = now
     private var latestSample: Now? = null
     private var metadata: MediaMetadata? = null
     /** Said in the artist's place while Rouen can't be reached (null: it can). */
