@@ -83,6 +83,38 @@ function api(deps) {
   });
 }
 
+test("a replacement phone connection takes over the open queue and retires the old poll and pause", async (t) => {
+  const P = fakePlayers(), asked = [];
+  const devices = createDevices({ host: () => "h", makePlayer: P.makePlayer });
+  t.after(() => devices.stopAll());
+  const call = api({ devices, zones: () => ({ z: { zone_id: "z", display_name: "Rouen Pixel" } }),
+    control: (z, op, done) => { asked.push(op); done(null); } });
+  const legacy = { device_id: ID }, first = { ...legacy, link_id: "1".repeat(32) }, next = { ...legacy, link_id: "2".repeat(32) };
+  const hello = (link) => call("POST", "/api/phone/hello", { body: { ...link, name: "Pixel", quality: "opus" } });
+  const poll = (link) => call("GET", "/api/phone/commands", { query: { ...link, after: 1, wait: 1000 } });
+  const pause = (link) => call("POST", "/api/phone/control", { body: { ...link, op: "pause" } });
+  await hello(legacy);
+  P.made[0].send({ op: "open", session: 5, play: true });
+  const pending = poll(legacy);
+  assert.equal((await hello(first)).body.open.session, 5);
+  const old = poll(first);
+  await hello(next);
+  const active = poll(next);
+  P.made[0].send({ op: "play" });
+  assert.equal((await pending).code, 410);
+  assert.equal((await old).code, 410);
+  assert.deepEqual((await active).body.commands, [{ seq: 2, op: "play" }]);
+  assert.equal((await poll(first)).code, 410);
+  assert.equal((await pause(legacy)).code, 410);
+  assert.equal((await pause(first)).code, 410);
+  const body = { ...first, session: 5, position: 0, state: "paused" };
+  assert.equal((await call("POST", "/api/phone/state", { body })).code, 410);
+  assert.deepEqual(P.made[0].reports, []);
+  assert.equal((await pause(next)).code, 200);
+  assert.deepEqual(asked, ["pause"]);
+  assert.equal(P.made.length, 1);
+});
+
 test("the routes: refusals, the session sent, Roon's metadata, and the phone's buttons asking Roon on its own zone", async (t) => {
   const P = fakePlayers();
   const D = createDevices({ host: () => "h", makePlayer: P.makePlayer });

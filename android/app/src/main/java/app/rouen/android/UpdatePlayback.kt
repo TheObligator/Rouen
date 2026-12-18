@@ -54,6 +54,7 @@ class UpdatePlayback : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED || PlayerService.running) return
         val c = context.applicationContext
+        if (PlaybackSetup.selected(c)) { clear(c); return }
         val prefs = store(c)
         val server = Prefs.server(c) ?: return
         val prefsServer = prefs.getString("server", null)

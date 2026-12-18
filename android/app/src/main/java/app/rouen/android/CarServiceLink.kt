@@ -24,6 +24,13 @@ internal class CarServiceLink(private val context: Context) {
 
     fun connect(action: String?): IBinder? {
         if (Build.VERSION.SDK_INT < 29 || !accepts(action)) return null
+        // The car can be the first caller after installation or an upgrade from the built-in player.
+        val deadline = android.os.SystemClock.elapsedRealtime() + 3000L
+        if (!PlaybackSetup.routed(context)) {
+            val configured = callbacks.submit<Boolean> { PlaybackBridge.sync(context, false) }
+            if (runCatching { configured.get(3, TimeUnit.SECONDS) }.getOrNull() != true) return null
+            PlaybackSetup.configured(context)
+        }
         val ready = CountDownLatch(1)
         var result: IBinder? = null
         val connection = object : ServiceConnection {
@@ -41,7 +48,7 @@ internal class CarServiceLink(private val context: Context) {
         return runCatching {
             if (!context.bindService(intent, Context.BIND_AUTO_CREATE, callbacks, connection)) return null
             connections.add(connection)
-            if (ready.await(3, TimeUnit.SECONDS)) result?.takeIf { it.isBinderAlive } else null
+            if (ready.await(deadline - android.os.SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS)) result?.takeIf { it.isBinderAlive } else null
         }.onFailure { Log.w("RouenCar", "Companion bind failed", it) }.getOrNull()
     }
 

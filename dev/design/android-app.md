@@ -626,7 +626,14 @@ upgrades, so install only from a trusted source.
 **Rouen Playback (2.1.1-t19).** The main APK bundles a separately signed Android package
 built from the same player sources. From t21, on Android 10 and later, opening the phone UI activates an installed
 companion unless the owner explicitly chose the built-in player. Offer setup in Server & playback.
-Keep the original Rouen service discoverable in Android Auto. After configuration, pass the
+Keep the original Rouen service discoverable in Android Auto. From t22, select the trusted player
+before starting a phone link, even when the car connects before the first UI launch. Configure
+the companion on that first connection if necessary. Release an idle built-in player explicitly
+when handing off, since stopping a service leaves it alive while the car is bound.
+The Android player sends a random 32-hex `link_id` per connection on hello, commands and
+player POSTs. A new hello replaces the old connection while preserving the zone and queue.
+Return 410 on superseded polls and writes. Clients without an ID share the legacy connection.
+Pass the
 companion’s browser binder to the car. The car receives the real playback session, including
 after a UI update. Use the built-in service on older Android versions or a failed connection. Clear the companion server before restarting built-in playback
 so the two players do not compete for the same phone zone.

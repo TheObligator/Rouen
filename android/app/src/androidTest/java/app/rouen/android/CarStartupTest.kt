@@ -14,6 +14,18 @@ class CarStartupTest {
 
     @Test fun companionBrowser() = browse(true)
 
+    @Test fun carBeforePhone() {
+        val c = InstrumentationRegistry.getInstrumentation().targetContext
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 29 && PlaybackSetup.present(c))
+        PlaybackSetup.select(c, false)
+        PlaybackSetup.select(c, true)
+        if (InstrumentationRegistry.getArguments().getString("fixture") == "true")
+            Prefs.save(c, "10.0.2.2:18399", "Test phone", Prefs.OPUS)
+        browse(true, configure = false)
+        assertTrue(PlaybackSetup.routed(c))
+        assertTrue("Built-in player also started", PlayerService.current == null)
+    }
+
     @Test fun reconnectAfterUpdate() {
         val c = InstrumentationRegistry.getInstrumentation().targetContext
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("checkUpdate") == "true")
@@ -56,6 +68,19 @@ class CarStartupTest {
         }
         try {
             assertTrue("No Android Auto folders", ready.await(8, TimeUnit.SECONDS))
+            val args = InstrumentationRegistry.getArguments()
+            if (!configure && args.getString("fixture") == "true" && args.getString("stream") == "true") {
+                val car = requireNotNull(controller)
+                val playing = android.media.session.PlaybackState.STATE_PLAYING
+                Thread.sleep(args.getString("delayMs")?.toLong() ?: 1500)
+                car.transportControls.play()
+                val deadline = android.os.SystemClock.elapsedRealtime() + 6000
+                while (car.playbackState?.state != playing && android.os.SystemClock.elapsedRealtime() < deadline)
+                    Thread.sleep(100)
+                assertTrue("Car never started the stream", car.playbackState?.state == playing)
+                Thread.sleep(2000)
+                assertTrue("Play switched back to Pause", car.playbackState?.state == playing)
+            }
             if (!configure && InstrumentationRegistry.getArguments().getString("controls") == "true") {
                 val controls = requireNotNull(controller).transportControls
                 fun await(state: String) {

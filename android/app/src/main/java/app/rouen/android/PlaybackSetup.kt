@@ -88,7 +88,9 @@ object PlaybackSetup {
 
     fun enabled(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && prefs(c).getBoolean("useCompanion", present(c))
 
-    fun routed(c: Context) = enabled(c) && prefs(c).getBoolean("configured", false) && trusted(c)
+    fun selected(c: Context) = enabled(c) && trusted(c) && Prefs.server(c) != null
+
+    fun routed(c: Context) = prefs(c).getBoolean("configured", false) && selected(c)
 
     fun configured(c: Context) {
         prefs(c).edit().putBoolean("configured", true).apply()
@@ -126,17 +128,23 @@ object PlaybackSetup {
             val ready = enabled(a) && trusted(a) && PlaybackBridge.sync(a, true)
             a.runOnUiThread {
                 if (a.isDestroyed || a.isFinishing || a.isChangingConfigurations) return@runOnUiThread
-                if (!ready || !enabled(a)) { useBuiltIn(a); return@runOnUiThread }
+                if (!enabled(a)) return@runOnUiThread
+                if (!ready) {
+                    if (!routed(a)) { recoverBuiltIn(a); useBuiltIn(a) }
+                    return@runOnUiThread
+                }
                 val player = PlayerService.current
                 if (player != null && (player.local.on || player.sessionOpen())) return@runOnUiThread
                 runCatching {
+                    // A bound service survives stopService, including its long poll and audio focus.
+                    player?.handOff()
                     a.stopService(Intent(a, PlayerService::class.java))
                     wake(a)
                     configured(a)
                     PlaybackBridge.remote = true
                 }.onFailure {
                     AppLog.line("PLAYER", "Companion unavailable: $it", anomaly = true)
-                    useBuiltIn(a)
+                    if (!routed(a)) { recoverBuiltIn(a); useBuiltIn(a) }
                 }
             }
         }

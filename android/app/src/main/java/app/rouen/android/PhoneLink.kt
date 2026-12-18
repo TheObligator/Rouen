@@ -37,6 +37,8 @@ class PhoneLink(
     interface Host {
         /** One command, in order. Called on the link's thread. */
         fun onCommand(cmd: JSONObject)
+        /** Another service now owns this phone's Roon stream. */
+        fun onReplaced(previous: PhoneLink)
         /** Is a session open (the now-playing poll runs only then)? */
         fun sessionOpen(): Boolean
         /** Publish timing immediately. The returned callback adds the cover if it is still loading. */
@@ -48,6 +50,9 @@ class PhoneLink(
         /** One of the phone's own buttons ([op]) could not be sent: Rouen did not answer. Called on the link's thread. */
         fun onControlLost(op: String)
     }
+
+    private val linkId = java.util.UUID.randomUUID().toString().replace("-", "")
+    private fun identify(body: JSONObject = JSONObject()) = body.put("device_id", deviceId).put("link_id", linkId)
 
     @Volatile private var running = true
     @Volatile private var needHello = true
@@ -90,7 +95,7 @@ class PhoneLink(
         pending.set(state)
         submit(reports) {
             val body = pending.getAndSet(null) ?: return@submit
-            body.put("device_id", deviceId)
+            identify(body)
             val r = api.post("/api/phone/state", body, REQUEST_MS)
             if (r.code == 409) needHello = true
         }
@@ -101,7 +106,7 @@ class PhoneLink(
         if (!running) return
         submit(controls) {
             try {
-                val r = api.post("/api/phone/media", action.put("device_id", deviceId), REQUEST_MS)
+                val r = api.post("/api/phone/media", identify(action), REQUEST_MS)
                 if (r.code != 200) Log.w(TAG, "media command: HTTP ${r.code}")
             } finally {
                 refreshNow.release()
@@ -114,7 +119,7 @@ class PhoneLink(
         if (!running) return
         AppLog.line("LINK", "the phone's button: $op, asked of Roon")
         submit(controls) {
-            val body = JSONObject().put("device_id", deviceId).put("op", op)
+            val body = identify().put("op", op)
             try {
                 var r = api.post("/api/phone/control", body, REQUEST_MS)
                 if (r.code == 409 && hello()) r = api.post("/api/phone/control", body, REQUEST_MS)
@@ -156,8 +161,9 @@ class PhoneLink(
     /** Hello: (re)starts this phone's player in Rouen. False when Rouen did not take it. */
     @Synchronized
     private fun hello(): Boolean {
+        if (!running) return false
         val q = quality()
-        val body = JSONObject().put("device_id", deviceId).put("name", name).put("quality", q)
+        val body = identify().put("name", name).put("quality", q)
         val r = api.post("/api/phone/hello", body, REQUEST_MS)
         if (r.code != 200) {
             Log.i(TAG, "hello: HTTP ${r.code}" + if (r.code == 401) " (not logged in yet)" else "")
@@ -183,10 +189,15 @@ class PhoneLink(
         while (running) {
             try {
                 if (needHello && !hello()) { nap(RETRY_MS); continue }
-                val r = api.get("/api/phone/commands?device_id=$deviceId&after=$after&wait=$WAIT_MS", WAIT_MS + 10_000)
+                val r = api.get("/api/phone/commands?device_id=$deviceId&link_id=$linkId&after=$after&wait=$WAIT_MS", WAIT_MS + 10_000)
                 if (!running) return
                 when (r.code) {
                     200 -> take(r.json())
+                    410 -> {
+                        AppLog.line("LINK", "Another player took over this phone")
+                        stop()
+                        host.onReplaced(this)
+                    }
                     409 -> { AppLog.line("LINK", "Rouen asks for hello again (it restarted, or forgot this phone)"); needHello = true }
                     401 -> { needHello = true; nap(RETRY_MS) }
                     else -> nap(RETRY_MS)

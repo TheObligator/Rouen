@@ -240,7 +240,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     override fun onCreate() {
         super.onCreate()
-        if (!PlaybackBridge.standalone && PlaybackSetup.routed(this)) {
+        if (!PlaybackBridge.standalone && PlaybackSetup.selected(this)) {
             carLink = CarServiceLink(this)
         } else if (!setUp()) stopSelf()
     }
@@ -257,21 +257,15 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         return super.onBind(intent)
     }
 
-    // Android 15 checks foreground status synchronously when ExoPlayer requests focus.
-    // Media3 replaces this temporary notification when playback starts.
-    internal fun beforeAudio() {
-        if (!PlaybackBridge.standalone || exo?.isPlaying == true) return
-        val manager = getSystemService(android.app.NotificationManager::class.java)
-        manager.createNotificationChannel(android.app.NotificationChannel("opening", "Starting playback",
-            android.app.NotificationManager.IMPORTANCE_LOW))
-        val note = android.app.Notification.Builder(this, "opening").setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("Rouen Playback ready").build()
-        runCatching { startForeground(1001, note) }
-            .onFailure { AppLog.line("PLAYER", "Unable to enter foreground: $it", anomaly = true) }
-        main.postDelayed({
-            if (exo?.playWhenReady != true) stopForeground(STOP_FOREGROUND_REMOVE)
-        }, 30000)
+    internal fun handOff() {
+        main.removeCallbacks(tick)
+        shutdown()
+        if (!PlaybackBridge.standalone && PlaybackSetup.selected(this)) carLink = CarServiceLink(this)
+        if (appVisible) Away.start(this)
     }
+
+    private val opening = PlaybackStart(this, main) { exo }
+    internal fun beforeAudio() = opening.promote()
 
     private val updates = UpdatePlayback()
     private var recoverUntil = 0L
@@ -286,14 +280,16 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             } else runCatching { local.restore(queue, index, position) }
                 .onFailure { AppLog.line("PLAYER", "Queue recovery failed: $it", anomaly = true) }
         }
-        main.postDelayed({
-            if (exo?.isPlaying != true) stopForeground(STOP_FOREGROUND_REMOVE)
-        }, 30000)
+        opening.expireWhenIdle()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Started again after an idle stop that has not yet ended the service (a controller
         // still bound): the player is made afresh.
+        if (carLink != null && !PlaybackSetup.selected(this)) {
+            carLink?.close()
+            carLink = null
+        }
         if (carLink != null) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -404,6 +400,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         if (op == "play") beforeAudio()
         recoverUntil = 0
         val player = exo
+        // Media3 may ask us to pause again after a denied foreground start.
+        if (op == "pause" && session != null && player?.playWhenReady == false) return
         if (session == null && !local.on && displayed != null) {
             if (op == "pause" || op == "stop") {
                 pendingPlayUntil = 0L
@@ -540,7 +538,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         artworkWork.shutdownNow()
         previewWork.shutdownNow()
         main.removeCallbacksAndMessages(null)
-        carLink?.close() ?: shutdown()
+        carLink?.close()
+        if (exo != null) shutdown()
         super.onDestroy()
     }
 
@@ -573,11 +572,20 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     // ---- PhoneLink.Host: Rouen's side ----------------------------------------------------
 
+    override fun onReplaced(previous: PhoneLink) {
+        main.post {
+            if (link === previous && !local.on) {
+                handOff()
+                stopSelf()
+            }
+        }
+    }
+
     override fun onCommand(cmd: JSONObject) {
         // The visible UI can promote a companion that has been idle between albums.
         if (appVisible && !playing && (cmd.optString("op") == "play" ||
                 cmd.optString("op") == "open" && cmd.optBoolean("play", true))) PlaybackBridge.wakeFromUi(this)
-        main.post { if (!destroyed) apply(cmd) }
+        main.post { if (!destroyed && current === this) apply(cmd) }
     }
 
     override fun sessionOpen(): Boolean = sessionIsOpen

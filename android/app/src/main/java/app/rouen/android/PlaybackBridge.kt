@@ -200,7 +200,10 @@ class PlaybackBridge : ContentProvider() {
         cookies.setCookie(PageRelay.BASE, "${Way.SESSION_COOKIE}=${value.orEmpty()}; Path=/; Max-Age=$age; HttpOnly")
         cookies.flush()
         if (old != null && (old != Prefs.server(c) || previousName != Prefs.name(c))) c.stopService(Intent(c, PlayerService::class.java))
-        Handler(Looper.getMainLooper()).post { PlayerService.setAppVisible(data.getBoolean("visible")) }
+        Handler(Looper.getMainLooper()).post {
+            PlayerService.setAppVisible(data.getBoolean("visible"))
+            if (Prefs.server(c) == null) PlayerService.current?.handOff()
+        }
         return Prefs.roonZone(c).orEmpty()
     }
 
