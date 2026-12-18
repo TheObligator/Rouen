@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ResumePreviewTest {
+    @Test fun lastTrackIsDisplayOnlyAndScopedToServer() {
+        val song = LastTrack("North", "Band", "Night", 245000, 92000)
+        val cached = song.encode("home")
+        assertEquals(song, LastTrack.decode(cached, "home"))
+        assertNull(LastTrack.decode(cached, "other"))
+        assertNull(LastTrack.decode("broken", "home"))
+        assertNull(ResumePreview.read(JSONObject(cached)))
+        assertNull(ResumePreview.fromZone(JSONObject(cached)))
+    }
+
     private fun reply() = JSONObject("""{"preview":{"offset":1600000000,"zone_or_output_id":"phone",
         "kind":"play_now","preview":true,"now_playing":{"line1":"North","line2":"Band",
         "line3":"Night","seek_position":92,"length":245,"image_key":"art"}}}""")

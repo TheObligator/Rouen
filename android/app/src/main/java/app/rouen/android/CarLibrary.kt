@@ -143,7 +143,7 @@ class CarLibrary(
         lastUsed = SystemClock.elapsedRealtime()
         if (parentId == RECENT) {
             val result = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
-            awaitCurrent(session) { item ->
+            awaitCurrent(session, displayOnly = true) { item ->
                 result.set(LibraryResult.ofItemList(ImmutableList.copyOf(onePage(listOfNotNull(item), page, pageSize)), params))
             }
             return result
@@ -162,13 +162,13 @@ class CarLibrary(
 
     // A cold start has to join Roon before the server can validate the phone queue.
     // Only expose metadata here. Media3 sends Play separately.
-    private fun awaitCurrent(session: MediaSession, done: (MediaItem?) -> Unit) {
+    private fun awaitCurrent(session: MediaSession, displayOnly: Boolean = false, done: (MediaItem?) -> Unit) {
         onBrowse()
         val deadline = SystemClock.elapsedRealtime() + 8000
         fun read() {
             val player = session.player
             val metadata = player.mediaMetadata
-            if (current() != null && !metadata.title.isNullOrBlank()) {
+            if ((displayOnly || current() != null) && !metadata.title.isNullOrBlank()) {
                 done(MediaItem.Builder().setMediaId(RESUME).setMediaMetadata(metadata.buildUpon()
                     .setIsBrowsable(false).setIsPlayable(true).build()).build())
             } else if (SystemClock.elapsedRealtime() >= deadline) done(null)

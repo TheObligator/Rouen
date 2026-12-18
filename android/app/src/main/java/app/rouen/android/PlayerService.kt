@@ -116,6 +116,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private var lastActive = SystemClock.elapsedRealtime()
     private var destroyed = false
 
+    private val artworkWork = Executors.newSingleThreadExecutor()
     private val previewWork = Executors.newSingleThreadExecutor()
     private var preview: ResumePreview? = null
     private var previewUntil = 0L
@@ -142,35 +143,44 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             val result = runCatching {
                 val reply = a.get("/api/phone/resume?device_id=$device", 5000)
                 if (reply.code != 200) throw IllegalStateException("resume unavailable")
-                val item = ResumePreview.read(reply.json()) ?: run {
+                ResumePreview.read(reply.json()) ?: run {
                     val nowReply = a.get("/api/phone/now?device_id=$device", 5000)
-                    if (nowReply.code == 200) ResumePreview.fromZone(nowReply.json()) else null
+                    val zone = nowReply.json()
+                    if (nowReply.code != 200 || zone == null || zone.isNull("zone_id")) error("Phone still joining")
+                    ResumePreview.fromZone(zone)
                 }
-                val art = item?.cover?.takeIf { it != prior?.cover }?.let {
-                    runCatching { PageImages.cover(a, it, 300, 3000) }.getOrNull()
-                }
-                item to art
             }
             main.post {
                 checking = false
                 val p = exo ?: return@post
                 if (destroyed || resuming || api !== a || session != null || local.on || prior !== preview) return@post
-                val (item, art) = result.getOrNull() ?: return@post
+                if (result.isFailure) return@post
+                val item = result.getOrNull()
                 if (item == null) {
-                    if (preview != null) { preview = null; p.clearMediaItems(); roon?.clearNow() }
+                    if (preview != null) { preview = null; p.clearMediaItems() }
+                    roon?.clearNow()
+                    Prefs.remember(this, a.server, null)
                     return@post
                 }
                 if (prior?.request?.optInt("offset") == item.request.optInt("offset") &&
                     prior.title == item.title && prior.album == item.album && prior.artist == item.artist && prior.positionMs == item.positionMs) return@post
                 preview = item
+                Prefs.remember(this, a.server, LastTrack(item.title, item.artist, item.album, item.durationMs, item.positionMs))
                 // A paused local timeline gives Media3 a current item without
                 // opening the network stream or requesting audio focus.
                 p.playWhenReady = false
                 val duration = maxOf(item.durationMs, item.positionMs + 1000L)
                 p.setMediaSource(SilenceMediaSource(duration * 1000L), item.positionMs)
                 p.prepare()
-                roon?.setNow(RoonPlayer.Now(item.title, item.artist, item.album,
-                    TrackProgress(item.durationMs, item.positionMs), art))
+                val sample = RoonPlayer.Now(item.title, item.artist, item.album,
+                    TrackProgress(item.durationMs, item.positionMs), null)
+                roon?.setNow(sample)
+                item.cover?.let { key ->
+                    artworkWork.execute {
+                        val art = runCatching { PageImages.cover(a, key, 300, 3000) }.getOrNull()
+                        if (art != null) main.post { if (preview === item) roon?.setCover(sample, art) }
+                    }
+                }
             }
         }
     }
@@ -212,6 +222,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         current = this
         val r = RoonPlayer(player, { link?.media(it) }) { op -> ask(op) }
         roon = r
+        Prefs.lastTrack(this)?.let {
+            r.setNow(RoonPlayer.Now(it.title, it.artist, it.album, TrackProgress(it.length, it.position), null))
+        }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -378,6 +391,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     override fun onDestroy() {
         destroyed = true
+        artworkWork.shutdownNow()
         previewWork.shutdownNow()
         main.removeCallbacksAndMessages(null)
         shutdown()
@@ -421,6 +435,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         if (Prefs.setAwayAddress(this, at)) Away.recheck(this)
         // The phone's zone in Roon: what This phone stands for on Rouen's page (public/phone-local.js, v1.9.72-t32).
         Prefs.setRoonZone(this, answer.optString("zone_name"))
+        main.post { if (!destroyed && preview == null) requestPreview() }
         Away.serverSaysAway = if (answer.has("away")) answer.optBoolean("away") else null
     }
 
@@ -439,7 +454,14 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             controls = TrackControls.fromRoon(now),
             art = art
         )
-        main.post { if (!destroyed && session != null) roon?.setNow(n) }
+        val source = api
+        main.post {
+            if (!destroyed && session != null && source != null && api === source) {
+                roon?.setNow(n)
+                if (n.title.isNotBlank()) Prefs.remember(this, source.server,
+                    LastTrack(n.title, n.artist, n.album, n.progress.durationMs, n.progress.positionMs))
+            }
+        }
         return { cover -> main.post { if (!destroyed && session != null) roon?.setCover(n, cover) } }
     }
 

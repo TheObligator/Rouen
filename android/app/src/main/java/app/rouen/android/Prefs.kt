@@ -36,6 +36,13 @@ object Prefs {
     fun server(c: Context): String? = of(c).getString(SERVER, null)?.takeIf { it.isNotBlank() }
 
     /** The page and the API's base: "http://host:port". */
+    internal fun lastTrack(c: Context): LastTrack? =
+        server(c)?.let { LastTrack.decode(of(c).getString("last_track", null), it) }
+
+    internal fun remember(c: Context, server: String, track: LastTrack?) {
+        if (server == server(c)) of(c).edit().putString("last_track", track?.encode(server)).apply()
+    }
+
     fun base(server: String): String = "http://$server"
 
     fun name(c: Context): String = of(c).getString(NAME, null)?.takeIf { it.isNotBlank() } ?: Build.MODEL
