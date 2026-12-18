@@ -286,6 +286,9 @@ any service. Roon's DSP applies before Rouen, and the app's EQ after.
     `.log2.txt`). It is the same engine on the phone, so the app sends none either. The engine's own lines (`/log`, the
     app's saved log) are kept.
   - The watchdog asks a node that is Running but not online to rebind, and later starts it afresh.
+  - **Health reports (2.1.1-t29).** Rouen reaches the server at its tailnet address, so it can ignore advertised
+    subnets. The phone and server omit Tailscale's exact advisory about ignoring those routes. All other warnings
+    and the online flag still reach diagnostics and the server watchdog. Route preferences stay unchanged.
 - **Settings → Setup → Away from home** (`public/away.js`) shows:
   - the state and the address;
   - the switch;

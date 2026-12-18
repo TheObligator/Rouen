@@ -30,7 +30,10 @@ const srv = http.createServer((req, res) => {
                      : { state: "NeedsLogin", auth_url: "https://login.tailscale.com/a/abc123", ips: [], serving: "" };
       return reply(st);
     }
-    if (u.pathname === "/status") return reply(st);
+    if (u.pathname === "/status") {
+      if (process.env.TS_STUB_HEALTH) st.health = JSON.parse(process.env.TS_STUB_HEALTH);
+      return reply(st);
+    }
     if (u.pathname === "/login") return reply(Object.assign(st, { auth_url: "https://login.tailscale.com/a/new456" }));
     if (u.pathname === "/logout") { st = { state: "NeedsLogin", ips: [], serving: "" }; return reply(st); }
     if (u.pathname === "/serve") { st.serving = "100.90.1.2:" + u.searchParams.get("port"); if (process.env.TS_STUB_STALE) st.online = false; return reply({ addr: st.serving }); }
@@ -142,6 +145,19 @@ test("in a container updated in place: the engine of its version's release, chec
   await until(() => good.node.status().state === "NeedsLogin");
   assert.ok(asked.includes("https://github.com/meltface-80/Rouen/releases/download/v9.9.9/musicdnet-SHA256SUMS"), asked.join("\n"));
   assert.equal(fs.readFileSync(path.join(good.data, "bin", "musicdnet.version"), "utf8"), "9.9.9");
+});
+
+test("an older engine's route advisory is omitted from status and watchdog logs, even alongside a fault", async (t) => {
+  const advisory = "Some peers are advertising routes but --accept-routes is false";
+  const eng = stubEngine();
+  const lines = [];
+  const { node } = nodeOn(eng.bin, { TS_AUTHKEY: "k", TS_STUB_HEALTH: JSON.stringify([advisory, "DNS failure"]) },
+    { watchdog: { rebindMs: 1, restartMs: 60000 }, pollMs: 50, log: (l) => lines.push(l) });
+  t.after(() => node.stop());
+  await node.start();
+  await until(() => lines.some(l => l.includes("DNS failure")));
+  assert.deepEqual(node.status().health, ["DNS failure"]);
+  assert.equal(lines.some(l => l.includes(advisory)), false);
 });
 
 test("the watchdog: Running but not online, it is asked to rebind, then started afresh", async (t) => {

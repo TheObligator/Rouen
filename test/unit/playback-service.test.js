@@ -72,7 +72,8 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
   fs.writeFileSync(store, JSON.stringify({ [key]: Date.now() }));
   const valid = { cookie: "rouen_session=" + token };
   const id = "b".repeat(32), link = "c".repeat(32);
-  const tailscale = { status: () => ({ enabled: true }), address: () => "http://100.64.0.1:3399" };
+  const advisory = "Some peers are advertising routes but --accept-routes is false";
+  const tailscale = { status: () => ({ enabled: true, health: [advisory, "DNS failure"] }), address: () => "http://100.64.0.1:3399" };
   let push, audio, players = 0, position;
   const { socket, entry, devices } = serve({ dir, port: 0, express, tailscale, makePlayer(o, send) {
     players++;
@@ -96,12 +97,14 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
     const o = { host: () => "127.0.0.1", zones: () => ({ phone: { display_name: "Rouen Test", zone_id: "phone", state:"paused",
         now_playing:{three_line:{line1:"A",line2:"B",line3:"C"},seek_position:12} } }),
       control: (z, op, done) => { actions.push([z, op]); done(null); } };
+    // The startup middleware must run before the worker routes it wraps.
+    let client;
     const startup = require("../../lib/phone/start").startup({
       lookup:device=>client.devices.zoneFor(device,o.zones()), current:(device,owner)=>!client.devices.superseded(device,owner),
       preview:()=>null,play:()=>{},cancel:()=>{}
     });
     app.use(startup.middleware);
-    const client = connectPlayer(app, dir, o, true);
+    client = connectPlayer(app, dir, o, true);
     mountPhone(app, { ...o, devices: client.devices });
     await client.tailscale.start();
     const server = listenPrivate(path.join(dir, "app.sock"), app);
@@ -122,6 +125,7 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
       headers: { cookie: "test=1", "content-type": "application/json", ...headers },
       body: body && JSON.stringify({ device_id: id, link_id: link, ...body }) });
   }
+  assert.deepEqual((await (await call("tailscale")).json()).health, ["DNS failure"]);
   const hello = await (await call("phone/hello", { name: "Test", quality: "opus", startup:true })).json();
   assert.equal(hello.away_address, tailscale.address());
   assert.equal(hello.resume_play,true);

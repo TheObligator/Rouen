@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t29] — 2026-12-18
+
+- Omit the informational Tailscale advisory about unused subnet routes from phone and server health reports. Other warnings and network settings are unchanged.
+
 ## [2.1.1-t28] — 2026-12-18
 
 - Keep Android Auto Play requests through a brief reconnection and protect them from delayed queue-transfer pauses.

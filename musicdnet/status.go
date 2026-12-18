@@ -3,7 +3,23 @@
 // engine's own CPU time (item 202).
 package main
 
-import "context"
+import (
+	"context"
+
+	"tailscale.com/health/healthmsg"
+)
+
+// Rouen connects by tailnet address and doesn't need peer subnet routes.
+// Keep the engine's original status intact and return [] when all is well.
+func reportedHealth(warnings []string) []string {
+	out := make([]string, 0, len(warnings))
+	for _, warning := range warnings {
+		if warning != healthmsg.WarnAcceptRoutesOff {
+			out = append(out, warning)
+		}
+	}
+	return out
+}
 
 type statusJSON struct {
 	State   string   `json:"state"`
@@ -61,6 +77,6 @@ func (e *engine) status(ctx context.Context) statusJSON {
 		out.DNSName = st.Self.DNSName
 		out.Online = st.Self.Online
 	}
-	out.Health = append([]string{}, st.Health...)
+	out.Health = reportedHealth(st.Health)
 	return out
 }
