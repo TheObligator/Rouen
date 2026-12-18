@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t24] — 2026-12-18
+
+- Server only. Managed installations can keep the phone player, audio streams and Tailscale connection running in a separate container while the Rouen app updates.
+- When Android reconnects to a stream, resume at the requested byte so the phone can skip downloading the audio it already has.
+
 ## [2.1.1-t23] — 2026-12-18
 
 - Server only. When the phone keeps buffering without progress, retry the same Roon track once from three seconds earlier. Pause if the retry stalls again. Flush the final audio when no next stream arrives.

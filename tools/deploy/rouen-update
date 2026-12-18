@@ -1,0 +1,306 @@
+#!/usr/bin/python3
+import fcntl, hashlib, json, os, re, subprocess, sys, tarfile, tempfile, time
+from pathlib import Path
+from urllib.request import urlopen
+
+ROOT = Path.home()/'.local/state/rouen-update'
+NAME = 'musicd-remote'
+PLAYER = 'rouen-playback'
+SOCKETS = '/app/data/playback'
+LIVE = ('playback', 'tailscale', 'phone')
+VOL = 'musicd-remote-data'
+REV = 'org.opencontainers.image.revision'
+LABEL = 'com.centurylinklabs.watchtower.enable=false'
+REPO = 'TheObligator/Rouen'
+ASSET = 'rouen-amd64.tar.gz'
+JOURNAL = ROOT/'pending'
+stage = 'preflight'
+ALLOW_DURING_PLAYBACK = os.environ.get('ROUEN_UPDATE_DURING_PLAYBACK') == '1'
+
+def require(ok):
+    if not ok:
+        raise ValueError()
+
+def docker(*args, stdin=None, stdout=subprocess.PIPE):
+    return subprocess.run(['docker',*args],stdin=stdin,stdout=stdout,
+                          stderr=subprocess.PIPE,check=True).stdout
+
+def inspect(name):
+    return json.loads(docker('container','inspect',name))[0]
+
+def config(d):
+    c = d['Config']
+    env = dict(i.split('=',1) for i in c['Env'])
+    require(d['HostConfig']['NetworkMode']=='host' and
+            d['HostConfig']['RestartPolicy']['Name']=='unless-stopped' and
+            env['ROUEN_NATIVE'] in ('off', '') and env['PORT']=='3399')
+    m, = d['Mounts']
+    require(m.get('Name')==VOL and m['Destination']=='/app/data' and m['RW'])
+    return env
+
+def core_busy():
+    # Initial zone states and newly added zones produce no Rouen transition.
+    try:
+        lines = docker('exec','roon-server','cat',
+            '/Roon/database/RoonServer/Logs/RoonServer_log.txt')
+    except subprocess.CalledProcessError:
+        return None
+    zones = {}
+    complete = False
+    for line in lines.splitlines():
+        if b'[roonapi]' not in line or b'"zones' not in line:
+            continue
+        try:
+            data = json.loads(line[line.index(b'{'):])
+        except ValueError:
+            continue
+        if not isinstance(data,dict):
+            continue
+        if 'zones' in data:
+            zones.clear()
+            complete = True
+        for key in ('zones','zones_added','zones_changed'):
+            for z in data.get(key,[]):
+                if 'state' in z:
+                    zones[z['zone_id']] = z['state']
+        for zid in data.get('zones_removed',[]):
+            zones.pop(zid,None)
+    if any(s not in ('paused','stopped') for s in zones.values()):
+        return True
+    return False if complete else None
+
+def busy(cid):
+    active = core_busy()
+    if active is not None:
+        return active
+    lines = docker('logs','--tail','20000',cid).decode(errors='replace')
+    states = {}
+    for line in lines.splitlines():
+        match = re.search(r'\[zone\] ("(?:[^"\\]|\\.)*") \w+→(\w+) remaining=',line)
+        if match:
+            states[match[1]] = match[2]
+    return any(s not in ('paused','stopped') for s in states.values())
+
+def ready(cid):
+    try:
+        d = inspect(NAME)
+        if d['Id']!=cid or not d['State']['Running'] or d['State'].get('Health',{}).get('Status','healthy')!='healthy':
+            return False
+        with urlopen('http://127.0.0.1:3399/',timeout=3) as r:
+            return r.status==200 and r.headers.get_content_type()=='text/html' and bool(r.read(256))
+    except Exception:
+        return False
+
+def verify(cid):
+    streak = 0
+    for _ in range(40):
+        streak = streak+1 if ready(cid) else 0
+        if streak>=6:
+            return
+        time.sleep(3)
+    raise RuntimeError()
+
+def fetch(url,path):
+    return subprocess.check_output(['curl','-s','-L','--proto','=https','--retry','2',
+        '--max-time','600','-o',str(path),'-w','%{http_code}',url],stderr=subprocess.PIPE).decode()
+
+def release(d):
+    require(d['draft'] is False and d['prerelease'] is False)
+    tag = d['tag_name']
+    require(re.fullmatch('server-[0-9a-f]{40}',tag))
+    asset, = [a for a in d['assets'] if a['name']==ASSET]
+    url = f'https://github.com/{REPO}/releases/download/{tag}/{ASSET}'
+    require(asset['browser_download_url']==url and asset['state']=='uploaded' and
+            re.fullmatch('sha256:[0-9a-f]{64}',asset['digest']))
+    return tag[7:],url,asset['digest'][7:]
+
+def validate(path,digest,sha):
+    with path.open('rb') as f:
+        require(hashlib.file_digest(f,'sha256').hexdigest()==digest)
+    with tarfile.open(path,'r:gz') as t:
+        entry, = json.load(t.extractfile('manifest.json'))
+        require(entry['RepoTags'] in (['rouen-fork:'+sha],['docker.io/library/rouen-fork:'+sha]))
+        image = json.load(t.extractfile(entry['Config']))
+        check_image(image,sha)
+
+def check_image(i,sha):
+    require(i['os']=='linux' and i['architecture']=='amd64' and i['config']['Labels'][REV]==sha)
+
+def split(env):
+    require(env.get('ROUEN_PLAYBACK_DIR') in (None, SOCKETS))
+    return 'ROUEN_PLAYBACK_DIR' in env
+
+def player_identity():
+    d = inspect(PLAYER)
+    require(split(config(d)) and d['State']['Running'] and
+            d['Config']['Cmd']==['node','lib/playback/service.js'] and
+            d['Config']['Labels'][LABEL.split('=')[0]]=='false')
+    return d['Id'], d['State']['StartedAt']
+
+def create(name, image, env, transaction):
+    cmd = ['node','lib/playback/service.js'] if name==PLAYER else []
+    return docker('create','--name',name,'--network','host','--restart','unless-stopped',
+        '--label',LABEL,'--label','rouen.transaction='+transaction,'-v',VOL+':/app/data',
+        '-e','TZ='+env['TZ'],'-e','PORT=3399','-e','ROUEN_NATIVE=','-e','ROUEN_IMAGE_MANAGED=1',
+        '-e','ROUEN_PLAYBACK_DIR='+SOCKETS,image,*cmd).decode().strip()
+
+def remove_candidate(name, transaction):
+    ids = docker('ps','-aq','--no-trunc','--filter','name=^/'+name+'$').decode().split()
+    if ids:
+        candidate = inspect(ids[0])
+        require(candidate['Config']['Labels']['rouen.transaction']==transaction)
+        docker('rm','-f',ids[0])
+
+def backup_command(live):
+    excludes = ''.join(' --exclude=./'+name for name in LIVE) if live else ''
+    return 'tar -C /app/data'+excludes+' -cf - .'
+
+def restore_command(live):
+    # Never unlink the player's sockets, audio files or Tailscale identity.
+    keep = ''.join(' ! -name '+name for name in LIVE) if live else ''
+    return ('cd /app/data && find . -mindepth 1 -maxdepth 1'+keep+
+            ' -exec rm -rf -- {} + && tar -xpf -')
+
+def helper(image,cmd,**io):
+    docker('run','--rm','--network','none','--label',LABEL,'-i',
+           '-v',VOL+':/app/data','--entrypoint','sh',image,'-ec',cmd,**io)
+
+def snapshot(b,old):
+    docker('cp',old['Id']+':/app/config.json',str(b/'config.json'))
+    with (b/'data.tar').open('wb') as out:
+        helper(old['Image'],backup_command(split(config(old))),stdout=out)
+    with tarfile.open(b/'data.tar') as t:
+        require(t.getmember('./roonstate.json').isfile())
+
+def rollback():
+    global stage
+    stage = 'rollback'
+    j = json.loads(JOURNAL.read_text())
+    old = inspect(j['id'])
+    if old['Name']!='/'+NAME:
+        remove_candidate(NAME,j['backup'])
+        if j.get('migrate'):
+            remove_candidate(PLAYER,j['backup'])
+        if j['restore']:
+            with (ROOT/j['backup']/'data.tar').open('rb') as src:
+                helper(old['Image'],restore_command(split(config(old))),stdin=src)
+        docker('rename',j['id'],NAME)
+    docker('start',j['id'])
+    verify(j['id'])
+    JOURNAL.unlink()
+    print('Previous container verified after rollback')
+
+def record(j):
+    tmp = ROOT/'pending.tmp'
+    tmp.write_text(json.dumps(j))
+    tmp.replace(JOURNAL)
+
+def deploy(old,image,sha):
+    global stage
+    env = config(old)
+    cid = old['Id']
+    live = split(env)
+    if live:
+        player = player_identity()
+    else:
+        require(not docker('ps','-aq','--filter','name=^/'+PLAYER+'$').strip())
+    # Never stop the current server for an incompatible published image.
+    docker('run','--rm','--network','none','--label',LABEL,'--entrypoint','node',image,
+           '-e', "require('./lib/playback/service');require('./lib/playback/client')")
+    b = Path(tempfile.mkdtemp(dir=ROOT,prefix='backup-'))
+    j = dict(id=cid,backup=b.name,restore=False,migrate=not live)
+    require(inspect(NAME)['Id']==cid and ready(cid))
+    if not ALLOW_DURING_PLAYBACK and busy(cid):
+        print('Playback detected, deferred')
+        b.rmdir()
+        return
+    record(j)
+    try:
+        stage = 'stop and snapshot'
+        docker('stop','-t','30',cid)
+        snapshot(b,old)
+        docker('rename',cid,NAME+'-previous-'+cid[:12])
+        stage = 'create replacement'
+        new = create(NAME,image,env,b.name)
+        candidate = inspect(new)
+        created = config(candidate)
+        require(split(created) and created.get('ROUEN_IMAGE_MANAGED')=='1' and created['ROUEN_NATIVE']=='')
+        require(candidate['Config']['Labels'][REV]==sha and
+                candidate['Config']['Labels'][LABEL.split('=')[0]]=='false')
+        docker('cp',str(b/'config.json'),new+':/app/config.json')
+        j['restore'] = True
+        record(j)
+        if not live:
+            stage = 'install playback service'
+            docker('start',create(PLAYER,image,env,b.name))
+            player = player_identity()
+        stage = 'startup verification'
+        docker('start',new)
+        verify(new)
+        require(inspect(NAME)['RestartCount']==0 and player_identity()==player)
+        print('Playback service verified', player[0][:12], 'started' if not live else 'unchanged')
+        JOURNAL.unlink()
+    except BaseException:
+        failed = stage
+        rollback()
+        stage = failed
+        raise
+    stage = 'remove previous stopped container'
+    docker('rm',cid)
+    print('Verified revision',sha)
+
+def main(check):
+    global stage
+    os.umask(0o077)
+    ROOT.mkdir(parents=True,exist_ok=True)
+    with (ROOT/'lock').open('a') as lock, tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Updater locked')
+            return
+        if JOURNAL.exists():
+            require(not check)
+            return rollback()
+        old = inspect(NAME)
+        env = config(old)
+        require(ready(old['Id']))
+        current = old['Config']['Labels'].get(REV)
+        if split(env):
+            print('Playback service', player_identity()[0][:12])
+        if ALLOW_DURING_PLAYBACK:
+            print('HTTP ready, updates allowed during playback')
+        else:
+            print('HTTP ready, playback log:', 'active' if busy(old['Id']) else 'no active transition detected')
+        stage = 'latest release'
+        path = Path(tmp)/'latest'
+        status = fetch(f'https://api.github.com/repos/{REPO}/releases/latest?check={int(time.time())}',path)
+        require(status=='200')
+        sha,url,digest = release(json.loads(path.read_bytes()))
+        if sha=='ab3238103c6cd6bca7234987d5119bfbd3481e85':
+            require(digest=='8a29b856641b80f458e0984d482f2fc8d21032f4a1bd289fc0b6392df3bc4b09')
+        if current==sha and split(env) and env.get('ROUEN_IMAGE_MANAGED')=='1' and env['ROUEN_NATIVE']=='':
+            print('Already installed',sha)
+            return
+        if not check and not ALLOW_DURING_PLAYBACK and busy(old['Id']):
+            print('Playback detected, deferred')
+            return
+        stage = 'asset and archive validation'
+        path = Path(tmp)/ASSET
+        require(fetch(url,path)=='200')
+        validate(path,digest,sha)
+        print('Validated archive',sha)
+        if check:
+            return
+        stage = 'image load'
+        docker('load','-q','-i',str(path))
+        i, = json.loads(docker('image','inspect','rouen-fork:'+sha))
+        check_image(dict(os=i['Os'],architecture=i['Architecture'],config=i['Config']),sha)
+        deploy(old,i['Id'],sha)
+
+if __name__=='__main__':
+    try:
+        require(sys.argv[1:] in ([],['--check']))
+        main(bool(sys.argv[1:]))
+    except Exception as e:
+        sys.exit('Update failed during '+stage+' ('+type(e).__name__+')')

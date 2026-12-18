@@ -22,6 +22,7 @@ jobs:
         with:
           node-version: 20
       - run: node --check index.js
+      - run: python3 -B tools/deploy/test_update.py
       - run: node --test test/unit/{continue-listening,zones-route,radio*,transfer-zone-route,phone-handover,phone-devices,catalogue-album-open,tailscale-*,fork-server,zone-settings*}.test.js
       - name: Build and smoke test server
         run: |
@@ -40,6 +41,8 @@ jobs:
               assert.equal(require("node:fs").existsSync(path), false, path);
             }
             require("express");'
+          timeout 45 docker run --rm --network none -v "$PWD/test/unit/playback-service.test.js:/app/test/unit/playback-service.test.js:ro" \
+            "$image" node --test test/unit/playback-service.test.js
           docker save "$image" | gzip -1 > rouen-amd64.tar.gz
       - name: Publish complete image
         env:

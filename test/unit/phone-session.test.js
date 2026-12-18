@@ -71,9 +71,17 @@ test("pipeTo sends the session as it is made, waits while it grows, and ends wit
   a.feed(Buffer.from("first-"));
   await until(() => res.text() === "first-");
   assert.equal(res.ended, false, "still being made: the reader waits");
+  const resumed = sink();
+  s.pipeTo(resumed, undefined, 6);
   a.feed(Buffer.from("second")); a.end(); s.end();
   await until(() => res.ended);
   assert.equal(res.text(), "first-second");
+  await until(() => resumed.ended);
+  assert.equal(resumed.text(), "second", "reconnecting at the live edge waits for new bytes");
+  const partial = sink();
+  const end = await new Promise(resolve => { s.pipeTo(partial, resolve, 4); });
+  assert.equal(partial.text(), "t-second");
+  assert.equal(end.sent, 8);
   // A reader that comes after it is all made gets all of it.
   const late = sink();
   s.pipeTo(late);

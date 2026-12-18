@@ -11829,9 +11829,7 @@ mountTimeMachine(app, { connected: () => connection.connected(), albums: () => a
   settings: loadPersistedSettings, save: savePersistedSettings, playsAround: (w, who) => listening.playsAround(w, who),
   firstPlay: (who) => listening.firstPlay(who), who: () => profiles.viewer() });
 
-app.listen(PORT, () => {
-  console.log("Rouen UI listening on http://0.0.0.0:" + PORT);
-  away.tailscale.start().catch((e) => console.log("[tailscale] couldn't start: " + e.message));
+require("./lib/playback/listen").listen(app, PORT, away.tailscale, () => {
   console.log("Rouen v" + pkg.version +
               " — debug logging " + (DEBUG ? "ON" : "off") +
               (process.env.DOCKER === "1" ? " (Docker default; RRA_DEBUG=0 to quiet)" : ""));

@@ -75,11 +75,11 @@ function api(deps) {
   const routes = {};
   const app = { get: (p, h) => { routes["GET " + p] = h; }, post: (p, h) => { routes["POST " + p] = h; } };
   mountPhone(app, deps);
-  return (method, p, { query = {}, body = {} } = {}) => new Promise((resolve) => {
+  return (method, p, { query = {}, body = {}, headers = {} } = {}) => new Promise((resolve) => {
     const res = { code: 200, headers: {}, chunks: [], set(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; },
       json(b) { resolve({ code: this.code, body: b }); }, write(b) { this.chunks.push(b); return true; },
       end() { resolve({ code: this.code, headers: this.headers, body: Buffer.concat(this.chunks).toString() }); }, on() {}, once() {} };
-    Promise.resolve(routes[method + " " + p]({ query, body }, res));
+    Promise.resolve(routes[method + " " + p]({ query, body, headers }, res));
   });
 }
 
@@ -336,4 +336,23 @@ test("phone media commands follow the displayed track on a renamed phone and nev
   z.outputs.push({ output_id: "other" });
   assert.equal(await send("shuffle", false), 409);
   assert.equal(sent.length, 5);
+});
+
+test("Android can resume a growing phone stream without downloading the prefix or ending at today's file size", async () => {
+  const session = { quality: "opus", bytes: 1000, finished: false, pipeTo(res, done, offset) {
+    res.write(Buffer.from(String(offset)));
+    res.end();
+  } };
+  const call = api({ devices: { session: () => session, note() {} } });
+  const fetchAt = n => call("GET", "/api/phone/audio", { query: { device_id: ID, session: "1" },
+    headers: { range: "bytes=" + n + "-", "user-agent": "RouenAndroid/test" } });
+  const live = await fetchAt(900);
+  assert.equal(live.code, 206);
+  assert.equal(live.body, "900");
+  assert.equal(live.headers["Content-Length"], undefined);
+  assert.equal((await fetchAt(1000)).code, 206);
+  assert.equal((await fetchAt(1001)).code, 416);
+  session.finished = true;
+  assert.equal((await fetchAt(900)).headers["Content-Range"], "bytes 900-999/1000");
+  assert.equal((await fetchAt(1000)).code, 416);
 });

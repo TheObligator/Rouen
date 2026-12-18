@@ -414,6 +414,24 @@ work before anything plays.
 
 ### 4.9 The server's player (§6, server step 1)
 
+**Managed server updates (2.1.1-t24).** When both containers set
+`ROUEN_PLAYBACK_DIR=/app/data/playback`, the playback service owns the public listener, Tailscale,
+the phone's SlimProto connection, encoders, audio files and command sequence. The app communicates
+over private Unix sockets on the data volume. It continues to own login, settings, transport controls,
+handover, recovery and the Roon extension. Ordinary single-process installs still own both roles.
+
+The app approves each new stream and command poll. The playback service holds the response so that
+it can keep sending audio and commands when the app exits. While the app socket is down, only a
+valid existing login in the session file can fetch audio, poll commands or report player state.
+New logins, transport requests and the UI wait for the app to return. The health probe reports
+the tunnel listener's availability. The updater checks the HTML page through to the app.
+
+On a retry, Android's Media3 asks for the remaining bytes of a session. Start reading the committed
+file at that offset. At the live edge, wait for the encoder. For Rouen Android a growing stream uses
+a chunked 206 with no final length or range end, since Media3 would stop there. Send a full
+Content-Range when the file is complete. This helps a reconnect within one session. A seek that
+causes Roon to open a new session still depends on the Core delivering the first audio.
+
 > **In force again (§4.23, the owner, 2026-11-02; v1.9.72-t67).** §4.22 retired it on 2026-10-31; the owner brought it
 > back as the simplest way for the phone to play the Roon library. What follows is again how each phone's zone works.
 > The note below is the record of the time between.
