@@ -56,6 +56,11 @@
             android:label="@string/connect_title"
             android:windowSoftInputMode="adjustResize" />
 
+        <receiver android:name=".RestoreCarService" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".UpdatePlayback" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

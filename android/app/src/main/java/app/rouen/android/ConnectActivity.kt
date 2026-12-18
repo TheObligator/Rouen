@@ -92,8 +92,12 @@ class ConnectActivity : Activity() {
 
         playbackSetup = Button(this).apply {
             text = "Set up Rouen Playback"
-            visibility = if (PlaybackSetup.present(context)) View.GONE else View.VISIBLE
-            setOnClickListener { PlaybackSetup.offer(this@ConnectActivity, true) }
+            setOnClickListener {
+                if (PlaybackSetup.present(context)) {
+                    PlaybackSetup.select(context, !PlaybackSetup.enabled(context))
+                    finish()
+                } else PlaybackSetup.offer(this@ConnectActivity, true)
+            }
         }
         column.addView(playbackSetup)
         away = AwaySection(this, column)
@@ -112,7 +116,11 @@ class ConnectActivity : Activity() {
     override fun onResume() {
         super.onResume()
         away.resume()
-        playbackSetup.visibility = if (PlaybackSetup.present(this)) View.GONE else View.VISIBLE
+        playbackSetup.text = when {
+            !PlaybackSetup.present(this) -> "Set up Rouen Playback (experimental)"
+            PlaybackSetup.enabled(this) -> "Use built-in player"
+            else -> "Use Rouen Playback (experimental)"
+        }
         PlaybackSetup.offer(this)
     }
 

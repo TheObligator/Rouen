@@ -624,7 +624,9 @@ versioned APK. GitHub Latest stays with the server. The existing public debug ke
 upgrades, so install only from a trusted source.
 
 **Rouen Playback (2.1.1-t19).** The main APK bundles a separately signed Android package
-built from the same player sources. Offer it on first launch and from Server & playback.
+built from the same player sources. Starting with t20, keep the built-in player as default and offer the experimental companion
+only from Server & playback. Clear the companion server before restarting built-in playback
+so the two players do not compete for the same phone zone.
 Android confirms installation. Pin the offered APK digest across UI upgrades. Once installed,
 the companion owns the phone session, queue, playback notification and Android Auto service.
 The UI sends settings and controls across package boundaries. Downloaded tracks remain in

@@ -38,7 +38,8 @@ object PlaybackSetup {
         if (verified == path) return true
         val expected = prefs(c).getString("digest", null)
         val actual = runCatching { digest(File(path)) }.getOrNull() ?: return false
-        if (actual != expected) {
+        // Also recognize the published t19 APK after a reinstall lost the original pin.
+        if (actual != expected && actual != "hLlCEPuPy3vS/tv6iigIGSpeKnwMEoS8Y7O3Jtxyuyg=") {
             val bundled = runCatching { c.assets.open("playback.apk").use { stream ->
                 android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(stream.readBytes()), android.util.Base64.NO_WRAP)
             } }.getOrNull()
@@ -66,18 +67,43 @@ object PlaybackSetup {
             .onFailure { AppLog.line("PLAYER", "Built-in player unavailable: $it", anomaly = true) }
     }
 
+    fun restoreCar(c: Context, done: () -> Unit) {
+        if (enabled(c)) { done(); return }
+        fallback(c, true)
+        work.execute {
+            try {
+                if (!enabled(c) && trusted(c)) PlaybackBridge.park(c)
+            } finally { done() }
+        }
+    }
+
+    fun enabled(c: Context) = prefs(c).getBoolean("useCompanion", false)
+
+    fun select(c: Context, useCompanion: Boolean) {
+        prefs(c).edit().putBoolean("useCompanion", useCompanion).apply()
+    }
+
     fun start(a: Activity) {
         if (installed(a) == null) {
             useBuiltIn(a)
             return
         }
+        if (!enabled(a)) {
+            PlaybackBridge.remote = false
+            fallback(a, true)
+            work.execute {
+                if (trusted(a)) PlaybackBridge.park(a)
+                a.runOnUiThread { if (!enabled(a)) useBuiltIn(a) }
+            }
+            return
+        }
         val current = PlayerService.current
         if (current != null && (current.local.on || current.sessionOpen())) return
         work.execute {
-            val ready = trusted(a) && PlaybackBridge.sync(a, true)
+            val ready = enabled(a) && trusted(a) && PlaybackBridge.sync(a, true)
             a.runOnUiThread {
                 if (a.isDestroyed || a.isFinishing || a.isChangingConfigurations) return@runOnUiThread
-                if (!ready) { useBuiltIn(a); return@runOnUiThread }
+                if (!ready || !enabled(a)) { useBuiltIn(a); return@runOnUiThread }
                 val player = PlayerService.current
                 if (player != null && (player.local.on || player.sessionOpen())) return@runOnUiThread
                 runCatching {
@@ -99,7 +125,7 @@ object PlaybackSetup {
     }
 
     fun refresh(c: Context, visible: Boolean = true) {
-        if (PlaybackBridge.remote) work.execute { if (trusted(c)) PlaybackBridge.sync(c, visible) }
+        if (PlaybackBridge.remote) work.execute { if (enabled(c) && trusted(c)) PlaybackBridge.sync(c, visible) }
     }
 
     fun present(c: Context) = installed(c) != null
@@ -112,11 +138,11 @@ object PlaybackSetup {
             if (a.packageManager.canRequestPackageInstalls()) install(a)
             return
         }
-        if (!manual && p.getBoolean("offered", false)) return
-        p.edit().putBoolean("offered", true).apply()
+        if (!manual) return
         AlertDialog.Builder(a).setTitle("Keep music playing during updates")
             .setMessage("Install Rouen Playback to run your queue separately. Android may ask you to allow installs from Rouen. Playback has no launcher icon.")
             .setPositiveButton("Install") { _, _ ->
+                select(a, true)
                 if (a.packageManager.canRequestPackageInstalls()) install(a)
                 else {
                     p.edit().putBoolean("permission", true).apply()
@@ -146,7 +172,17 @@ object PlaybackSetup {
     }
 
     private fun failed(a: Activity, error: Throwable) {
-        prefs(a).edit().remove("offered").apply()
+        select(a, false)
         AppLog.line("PLAYER", "Companion setup failed: $error", anomaly = true)
+    }
+}
+
+
+// The t19 component overrides survive APK replacement. Repair them before a cold car bind.
+class RestoreCarService : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val pending = goAsync()
+        PlaybackSetup.restoreCar(context.applicationContext) { pending.finish() }
     }
 }

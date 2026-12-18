@@ -278,7 +278,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::web.isInitialized) PlaybackSetup.offer(this)
+        if (::web.isInitialized && PlaybackBridge.remote != PlaybackSetup.enabled(this) && PlaybackSetup.present(this)) PlaybackSetup.start(this)
     }
 
     override fun onStop() {

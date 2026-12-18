@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t20] — 2026-12-17
+
+- Restore the built-in Android player by default after reports of immediate pauses. Opening Rouen retires the companion connection and keeps the existing phone identity and server queue. Companion playback is opt-in under Server & playback.
+
 ## [2.1.1-t19] — 2026-12-17
 
 - Rouen bundles a separate Android playback service. Approve installation once to keep the player running during future Rouen updates.

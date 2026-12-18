@@ -160,7 +160,12 @@ class CarLibrary(
             }
             return result
         }
-        if (parentId == CarTree.ROOT && params?.isRecent != true && browser.packageName in CARS) onBrowse()
+        if (parentId == CarTree.ROOT) {
+            if (params?.isRecent != true && browser.packageName in CARS) onBrowse()
+            // Never queue the navigation tabs behind network lookups or cover downloads.
+            val root = onePage(children(session, parentId), page, pageSize)
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(root), params))
+        }
         val f = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
         browse.execute {
             f.set(runCatching { LibraryResult.ofItemList(ImmutableList.copyOf(onePage(children(session, parentId), page, pageSize)), params) }

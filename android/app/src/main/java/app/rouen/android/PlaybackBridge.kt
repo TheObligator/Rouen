@@ -63,6 +63,18 @@ class PlaybackBridge : ContentProvider() {
             }
         }.onFailure { android.util.Log.w("PlaybackBridge", method, it) }.getOrNull()
 
+        // The original companion understands configure. A blank server also prevents
+        // Android Auto from reopening its old phone link after the UI takes over.
+        fun park(c: Context) {
+            val data = Bundle().apply {
+                putString("settings", JSONObject().put("server", "").toString())
+                putBoolean("visible", false)
+            }
+            send(c, ENGINE, "configure", data)
+            runCatching { c.stopService(Intent().setClassName(PLAYER, PlayerService::class.java.name)) }
+                .onFailure { android.util.Log.w("PlaybackBridge", "Stop companion", it) }
+        }
+
         fun sync(c: Context, visible: Boolean): Boolean {
             val server = Prefs.server(c) ?: return false
             Prefs.deviceId(c)
