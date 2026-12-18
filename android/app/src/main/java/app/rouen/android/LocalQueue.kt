@@ -5,6 +5,13 @@ package app.rouen.android
  * v1.9.72-t32), free of Android so they are tested on the JVM (src/test). [LocalPlay] does the playing.
  */
 object LocalQueue {
+    /** Actions refer to the original queue positions. Delete backwards to keep them stable. */
+    fun albumPositions(start: Int, count: Int, key: String, remove: Boolean, keyAt: (Int) -> String?): List<Int> {
+        if (start !in 0 until count || keyAt(start) != key) return emptyList()
+        if (remove) return (count - 1 downTo start).filter { keyAt(it) == key }
+        return listOf((start + 1 until count).firstOrNull { keyAt(it) != key } ?: count)
+    }
+
     /**
      * Whether Roon's command [op] reaches the player while it plays the phone's own files ([local]). Only Roon opening
      * a session on the phone now takes the player back: not one Rouen's hello [replay]s, which Roon started before the

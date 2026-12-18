@@ -10852,23 +10852,6 @@ function persistRadio() {
   try { roon.save_config && roon.save_config("rra_settings", { radioZones: zones }); } catch (e) {} // optional Roon config API — savePersistedSettings below is the primary store
   savePersistedSettings({ radioZones: zones });
 }
-// Per-zone radio working state.
-//
-//   inFlight       a top-up is executing RIGHT NOW. Absolute re-entry guard —
-//                  no time bound needed, because every browse/load underneath
-//                  it now carries a deadline, so it always terminates.
-//   appendedAt     when an append last landed. Suppresses a second one until
-//                  the queue visibly grows or the hold lapses.
-//   strandedAt     this zone stopped WHILE our own append was in flight.
-//   resumed        a resume has been issued and accepted for this episode.
-//   resumeTries    attempts so far, so a zone that cannot start is not asked
-//                  forever.
-//   playAuthorized we witnessed this zone run out naturally, so starting
-//                  something fresh is authorised. A LATCH, not a reading of
-//                  zonePrevState: the transition is a single event, and the
-//                  action it authorises may not be able to run until several
-//                  events later.
-
 function radioState(zoneId) {
   return radioBusy[zoneId] || (radioBusy[zoneId] = {
     inFlight: false, appendedAt: 0, strandedAt: 0,
@@ -10884,24 +10867,7 @@ function forgetRadioZone(zoneId) {
   cancelRadioRecheck(zoneId);
 }
 
-// Mirror settings the Core has ACCEPTED into our cached copy of the zone.
-//
-// `zones` is only ever written by the subscribe_zones push, which arrives some
-// time after change_settings calls back. Until it does, every read of that zone
-// still reports the value from BEFORE the change — so /api/zone-state answers a
-// client that just turned Roon Radio on with auto_radio:false, and the switch
-// the user moved springs back. Worse, radioDecision() reads the same stale
-// auto_radio and refuses to start our radio on a zone whose Roon Radio we have
-// just switched off.
-//
-// Only ever called with a patch the Core has acknowledged, and the authoritative
-// push overwrites it moments later with the same values, so this narrows a
-// window rather than inventing state.
-//
-// The object is shared with the transport SDK's own `_zones` map. Safe: that
-// map is only ever written by whole-object replacement from the Core, and
-// nothing in it diffs old against new to decide what to report — so a mutation
-// here cannot mask a later update.
+// Subscribe pushes lag the acknowledgement. Mirror only accepted settings until the next push.
 function applyAcceptedZoneSettings(zone, patch) {
   if (!zone || !patch) return;
   if (!zone.settings) zone.settings = {};
@@ -11015,28 +10981,28 @@ function radioTopUpBlocked(zoneId) {
   return !!(st.appendedAt && (Date.now() - st.appendedAt) < radioAppendHoldMs());
 }
 
-async function pickSmartAlbum(zoneId) {
-  const tune = radioMix.read();
-  const np = zones[zoneId]?.now_playing;
-  const lines = np?.three_line || np;
-  const seed = (tune.fans || tune.genre) && lines?.line3
-    ? findSharedAlbum(lines.line3, lines.line2 || "") || { subtitle: lines.line2 } : null;
-  const recent = labelsDb && tune.heardDays ? playedAlbumKeysSince(Date.now() - tune.heardDays * tuning.DAY) : new Set();
-  const pool = albumIndex.albums.length ? albumIndex.albums : (await pickRandomAlbums(1)).albums;
-  return tuning.choose(pool, seed || (lines?.line2 && { subtitle: lines.line2 }), tune, {
-    memory: radioMemory(), key: radioAlbumKey, genres: albumGenresBest, heard: a => recent.has(listenKey(a)),
-    similar: async name => { const id = await fetchArtistMbid(name); return id ? smartSimilarRows([id]) : []; },
-  });
-}
+const albumDiscovery = require("./lib/radio-discovery").createDiscovery({
+  blocks: () => loadPersistedSettings().radioBlocks || [], save: radioBlocks => savePersistedSettings({ radioBlocks }),
+  key: radioAlbumKey, memory: radioMemory, tune: radioMix.read, zone: id => zones[id],
+  profile: id => profiles.picksOf(profiles.whose(id)), ready: () => albumIndex.albums.length && !!roonDirect.streamingLevels && smartPicksServiceReady(),
+  seeds: p => smartSeedsFor(new Set(), smartTune(p), p).seeds.filter(s => s.via === "listening"), mbid: fetchArtistMbid, similar: smartSimilarRows,
+  canon: canonArtist, excluded: smartBlockedSet, library: linkableArtistSet, resolve: resolveSmartAlbum,
+  pool: async () => albumIndex.albums.length ? albumIndex.albums : (await pickRandomAlbums(1)).albums,
+  find: findSharedAlbum, recent: cutoff => labelsDb ? playedAlbumKeysSince(cutoff) : new Set(),
+  genres: albumGenresBest, listenKey, queue: peekQueueRaw, active: id => radioZones.has(id),
+  append: id => radioTopUp(id, "queue", true), remove: (zoneId, ids) => roonDirect.queueEdit?.edit({ zoneId, action: "remove", ids }),
+  transport: () => core.services.RoonApiTransport, byImage: (image, title) => albumIndex.albums.find(a => a.image_key === image && a.title === title),
+});
+albumDiscovery.routes(app);
 
-async function radioTopUp(zoneId, mode) {
+async function radioTopUp(zoneId, mode, explicit = false) {
   const st = radioState(zoneId);
-  if (radioTopUpBlocked(zoneId)) return; // already working, or just worked
+  if (explicit ? st.inFlight : radioTopUpBlocked(zoneId)) return;
   const stillActive = () => radioBusy[zoneId] === st && radioZones.has(zoneId) && !radioTransfer.pending(zoneId) && !desktopRadio.waiting(zoneId) && !recovery.busy(zoneId);
   st.inFlight = true;
   st.strandedAt = 0; st.resumed = false; st.resumeTries = 0;   // a fresh episode
   try {
-    const pick = await pickSmartAlbum(zoneId);
+    let pick = await albumDiscovery.pick(zoneId);
     if (!stillActive()) return;
     if (!pick) {
       // No pick means no index yet, or an empty library. A stopped zone emits
@@ -11051,8 +11017,16 @@ async function radioTopUp(zoneId, mode) {
     // "play" REPLACES the queue, so it is the one automatic action in this
     // extension that can destroy something the user set up.
     console.log("[radio] " + mode + " -> " + zoneId + " : " + JSON.stringify(pick.title || ""));
-    await playAlbumByOffset(pick.offset, zoneId, mode === "play" ? "play_now" : "queue", null,
-                            { title: pick.title || "", subtitle: pick.subtitle || "" }, stillActive);
+    try {
+      await playAlbumByOffset(pick.offset, zoneId, mode === "play" ? "play_now" : "queue", null,
+        { title: pick.title, subtitle: pick.subtitle, discovery: !!pick.service }, () => stillActive() && albumDiscovery.allowed(pick));
+    } catch (e) {
+      if (!pick.service || !e.stale || !stillActive()) throw e;
+      pick = await albumDiscovery.pick(zoneId, true);
+      if (!pick || !stillActive()) throw e;
+      await playAlbumByOffset(pick.offset, zoneId, mode === "play" ? "play_now" : "queue", null,
+        { title: pick.title, subtitle: pick.subtitle }, () => stillActive() && albumDiscovery.allowed(pick));
+    }
     // Not again from the radio for six months (v1.9.3). Noted once it is
     // with Roon, so an add that failed does not use the album up.
     radioMemory().note(radioAlbumKey(pick));

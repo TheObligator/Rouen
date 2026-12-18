@@ -9,9 +9,9 @@
       <fieldset disabled style="border:0;padding:0;margin:0;min-width:0">
         <div data-gaps></div>
         <p style="color:var(--text-dim);font-size:14px;line-height:1.45">For each repeat, whichever comes first wins. For example, 7 days or 5 other albums queued by radio. Turn either limit off to use just the other. If nothing qualifies, the artist limit relaxes first.</p>
-        <div class="settings-block-title">Chance of matching the playing album</div>
+        <div class="settings-block-title">Discovery and similarity</div>
         <div data-odds></div>
-        <p style="color:var(--text-dim);font-size:14px;line-height:1.45">Each chance rolls separately. Similar listeners uses MusicBrainz and ListenBrainz. Missing matches leave the pick random.</p>
+        <p style="color:var(--text-dim);font-size:14px;line-height:1.45">Discovery streams an album by an artist outside your library based on listening history. Higher distance favours fewer connections to your favourite artists. If unavailable, radio picks from your library. Each chance rolls separately. Similar listeners uses MusicBrainz and ListenBrainz. Missing matches leave the pick random.</p>
         <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
           <button type="submit" class="settings-update-btn">Save mix</button>
           <button type="button" style="color:var(--accent-text);background:none;border:0;font:inherit;cursor:pointer">Reset to defaults</button>
@@ -47,7 +47,7 @@
       caret.textContent = "⌄";
       wrap.append(select, caret);
       label.append(wrap);
-      (f.key === "fans" || f.key === "genre" ? odds : gaps).append(label);
+      (["fans", "genre", "discovery", "distance"].includes(f.key) ? odds : gaps).append(label);
     }
   }
   async function sync(body = null) {

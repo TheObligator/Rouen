@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -87,6 +88,44 @@ class CarLibrary(
         else f.setException(IllegalStateException("no session item"))
     }
 
+    private fun albumCommand(player: Player, action: String): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        val f = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+        fun finish(ok: Boolean) {
+            val item = current()
+            if (ok && item != null && player.playWhenReady)
+                f.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, C.TIME_UNSET))
+            else if (ok) f.cancel(false)
+            else f.setException(IllegalStateException("Album action failed"))
+        }
+        val md = player.mediaMetadata
+        val title = md.albumTitle?.toString().orEmpty()
+        val artist = md.artist?.toString().orEmpty()
+        val key = if (local.on) local.state().optString("key") else null
+        if (key != null && action == "skip") {
+            finish(local.advanceAlbum(key, false))
+            return f
+        }
+        taps.execute {
+            val ok = runCatching {
+                val a = api() ?: return@runCatching false
+                val body = JSONObject().put("title", title).put("artist", artist)
+                fun send(op: String) = a.post("/api/radio/album", body.put("action", op), 30000).json()
+                if (action == "add") {
+                    val service = send("service")?.optString("service", "").orEmpty()
+                    if (service != "tidal" && service != "qobuz") return@runCatching false
+                    body.put("service", service).put("roon_only", true)
+                    a.post("/api/library/add", body, 30000).json()?.optBoolean("ok") == true
+                } else if (key != null) send("block")?.optBoolean("ok") == true
+                else {
+                    body.put("zone", phoneZone(a) ?: return@runCatching false)
+                    send(if (action == "skip") "skip" else "remove")?.optBoolean("ok") == true
+                }
+            }.getOrDefault(false)
+            main.post { finish(ok && (key == null || action == "add" || local.advanceAlbum(key, true))) }
+        }
+        return f
+    }
+
     override fun onGetLibraryRoot(
         session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?
     ): ListenableFuture<LibraryResult<MediaItem>> {
@@ -123,6 +162,10 @@ class CarLibrary(
         downloadTap?.cancel(false)
         downloadTap = null
         val id = mediaItems.firstOrNull()?.mediaId ?: ""
+        if (id.startsWith("album-action:") && controller.packageName in CARS) {
+            val command = id.substringAfter(":")
+            if (command in setOf("add", "skip", "remove")) return albumCommand(mediaSession.player, command)
+        }
         val (kind, rest) = CarTree.kind(id)
         return when (kind) {
             CarTree.DOWNLOAD -> playDownload(rest)
@@ -218,7 +261,15 @@ class CarLibrary(
         val online = reached != null && Prefs.roonZone(context) != null
         if (parentId == CarTree.ROOT) {
             if (!online) whenOnline(session)
-            return CarTree.root(online).map { (id, title) -> folder(id, title) }
+            return listOf(folder("album-actions", "Current album")) + CarTree.root(online).map { (id, title) -> folder(id, title) }
+        }
+        if (parentId == "album-actions") return buildList {
+            fun command(id: String, label: String) = playable("album-action:$id", label, "Current album", null, MediaMetadata.MEDIA_TYPE_MUSIC)
+            add(command("skip", "Skip album"))
+            if (reached != null) {
+                add(command("add", "Add discovery to Roon"))
+                add(command("remove", "Remove and exclude album"))
+            }
         }
         if (parentId == CarTree.DOWNLOADS) return DownloadStore.all(context).filter { it.state == "done" }
             .sortedBy { it.title.lowercase() }

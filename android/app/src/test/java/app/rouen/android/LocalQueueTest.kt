@@ -8,6 +8,16 @@ import org.junit.Test
 
 /** The phone's own play (dev/design/android-app.md §4.19, v1.9.72-t32). */
 class LocalQueueTest {
+    @Test fun albumCommandsPreserveEarlierTracksAndRejectStaleKeys() {
+        val queue = listOf("a", "a", "a", "b", "a")
+        fun positions(i: Int, remove: Boolean) = LocalQueue.albumPositions(i, queue.size, "a", remove, queue::get)
+        assertEquals(listOf(3), positions(1, false))
+        assertEquals(listOf(4, 2, 1), positions(1, true))
+        assertTrue(positions(3, true).isEmpty())
+        assertEquals(listOf(queue.size), positions(4, false))
+    }
+
+
     /**
      * The owner, 2026-10-30: "When I went back online during playing the album it stopped playback". The log, 23:05:25:
      * the phone reached Rouen again, Rouen sent its hello's volume and stop, and the player obeyed the stop.

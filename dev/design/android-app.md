@@ -1747,3 +1747,11 @@ A browser honours the CSS: iOS Safari 16 and later, and Chrome. An older browser
 **Believed when** the owner scrolls past the top and bottom of Home, an album and a sheet in both apps and in a browser,
 and nothing bounces or stretches; and a scroll that starts on a Home row, a cover or a card moves the screen as before
 t27.
+
+### Android Auto album actions (2026-12-17)
+
+Current album is a browse folder so its actions stay out of the split-view transport.
+Skip advances once. Remove excludes the album from household Random Album Radio and
+removes its remaining tracks. Add sends a discovery to the device profile's Roon library.
+Online discovery uses the phone's Roon zone as in §4.23. Downloaded playback can skip
+offline and needs a server connection to persist an exclusion.

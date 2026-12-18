@@ -95,9 +95,10 @@ test("every album has a radio key, including titles that reduce to nothing", asy
 test("index.js wires it in where the radio picks and plays", async (t) => {
   const src = indexSource();
   await t.test("the radio's pick goes through the memory", () => {
-    const at = src.indexOf("async function pickSmartAlbum(zoneId)");
-    assert.ok(at > 0, "pickSmartAlbum moved");
-    assert.match(src.slice(at, at + 900), /tuning\.choose\([\s\S]*memory: radioMemory\(\)/);
+    assert.match(src, /createDiscovery\(\{[\s\S]*?memory: radioMemory,/);
+    assert.match(src, /await albumDiscovery\.pick\(zoneId\)/);
+    const discovery = require("node:fs").readFileSync(require.resolve("../../lib/radio-discovery"), "utf8");
+    assert.match(discovery, /return choose\([\s\S]*memory: d\.memory\(\)/);
   });
   await t.test("an album is noted only after Roon has taken it", () => {
     const at = src.indexOf("async function radioTopUp(");

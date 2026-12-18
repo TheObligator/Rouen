@@ -134,6 +134,20 @@ class LocalPlay(
         return PlayLog.Item(id, a.title, a.artist, a.tracks[i].title, i)
     }
 
+    fun advanceAlbum(key: String, remove: Boolean): Boolean {
+        val p = exo() ?: return false
+        if (!on) return false
+        val start = p.currentMediaItemIndex
+        val positions = LocalQueue.albumPositions(start, p.mediaItemCount, key, remove) {
+            LocalQueue.parse(p.getMediaItemAt(it).mediaId)?.first
+        }
+        if (positions.isEmpty()) return false
+        if (remove) positions.forEach { p.removeMediaItem(it) }
+        else if (positions.first() < p.mediaItemCount) p.seekTo(positions.first(), 0L)
+        else p.removeMediaItems(start, p.mediaItemCount)
+        return true
+    }
+
     /** Play from the queue's item at [index] (the Queue screen's tap). */
     fun jump(index: Int) {
         val p = exo() ?: return
