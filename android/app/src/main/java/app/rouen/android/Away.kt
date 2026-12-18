@@ -254,6 +254,10 @@ object Away {
         if (signingIn && TailscaleEngine.alive()) PhoneTailscale.look(c)
         val engineReady = Way.engineReady(Prefs.engineOn(c), TailscaleEngine.signedIn(c), TailscaleEngine.needsLogin, signingIn)
         val direct = !homeOk && awayAt != null && awayAt != home && vpn && Finder.isRouen(awayAt, 3000, 3000)
+        if (!homeOk && !direct && PlaybackBridge.forwardReady(c, home)) {
+            settle(Active(home, Way.Kind.ENGINE, Prefs.base(TailscaleEngine.FORWARD), Way.Reach.YES, onLan = onLan))
+            return
+        }
         val kind = Way.choose(homeOk, awayAt != null, direct, engineReady)
         val found = Way.reach(kind, homeOk, engineReached = kind == Way.Kind.ENGINE && awayAt != null && TailscaleEngine.reached(awayAt))
         val reach = Way.settleReach(was?.reach, was?.kind, found, kind, lostLooks > 0, fresh)

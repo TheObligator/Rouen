@@ -43,6 +43,7 @@ class ConnectActivity : Activity() {
     private lateinit var name: EditText
     private lateinit var opus: RadioButton
     private lateinit var lossless: RadioButton
+    private lateinit var playbackSetup: Button
     private lateinit var connect: Button
     private lateinit var away: AwaySection
     private var searching = false
@@ -89,6 +90,12 @@ class ConnectActivity : Activity() {
         connect = Button(this).apply { text = "Connect"; setOnClickListener { connectTyped() } }
         column.addView(connect, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
 
+        playbackSetup = Button(this).apply {
+            text = "Set up Rouen Playback"
+            visibility = if (PlaybackSetup.present(context)) View.GONE else View.VISIBLE
+            setOnClickListener { PlaybackSetup.offer(this@ConnectActivity, true) }
+        }
+        column.addView(playbackSetup)
         away = AwaySection(this, column)
 
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(column) }
@@ -105,6 +112,8 @@ class ConnectActivity : Activity() {
     override fun onResume() {
         super.onResume()
         away.resume()
+        playbackSetup.visibility = if (PlaybackSetup.present(this)) View.GONE else View.VISIBLE
+        PlaybackSetup.offer(this)
     }
 
     override fun onPause() {

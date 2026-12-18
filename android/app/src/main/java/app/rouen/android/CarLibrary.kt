@@ -232,7 +232,7 @@ class CarLibrary(
             if (f.isDone) return@execute
             val a = runCatching {
                 if (key.startsWith("auto_")) DownloadStore.cached(context)?.takeIf { it.key == key }
-                else DownloadStore.find(context, key)
+                else PlaybackBridge.albums(context, key).firstOrNull()
             }.getOrNull()?.takeIf { it.state == "done" }
             val cover = a?.coverBytes()
             main.post {
@@ -312,7 +312,7 @@ class CarLibrary(
             if (!online) whenOnline(session)
             return CarTree.root(online).map { (id, title) -> folder(id, title) }
         }
-        if (parentId == CarTree.DOWNLOADS) return (listOfNotNull(DownloadStore.cached(context)) + DownloadStore.all(context)).filter { it.state == "done" }
+        if (parentId == CarTree.DOWNLOADS) return (listOfNotNull(DownloadStore.cached(context)) + PlaybackBridge.albums(context)).filter { it.state == "done" }
             .sortedBy { it.title.lowercase() }
             .map { d -> playable(CarTree.DOWNLOAD + d.key, d.title, d.artist, coverOf(File(d.dir, "cover.jpg")), MediaMetadata.MEDIA_TYPE_ALBUM) }
         // Rouen's folders: Rouen in reach and the phone's zone known (otherwise the root hides them). No sign-in is

@@ -120,6 +120,7 @@ class RouenPhone(context: Context) {
         val parsed = PhoneChoices.parse(k, v, places().map { it.first })
             ?: return JSONObject().put("error", PhoneChoices.refusal(k, v)).toString()
         Prefs.setChoice(c, k, parsed)
+        PlaybackSetup.refresh(c)
         if (k == PhoneChoices.COVER_CACHE_MB) PageImages.trim()   // a smaller room: within it at once
         lastSent = signature()
         return now()
@@ -306,6 +307,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun localPlay(title: String?, artist: String?, from: String?): String {
         if (!allowed()) return refused()
+        if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localPlay", title, artist, from)
         val a = downloaded(title, artist) ?: return JSONObject().put("error", "Not on this phone.").toString()
         val p = player() ?: return JSONObject().put("error", "The phone's player couldn't start.").toString()
         val cover = a.coverBytes()
@@ -316,6 +318,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun localAdd(title: String?, artist: String?, track: String?, next: String?): String {
         if (!allowed()) return refused()
+        if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localAdd", title, artist, track, next)
         val a = downloaded(title, artist) ?: return JSONObject().put("error", "Not on this phone.").toString()
         val p = player() ?: return JSONObject().put("error", "The phone's player couldn't start.").toString()
         val cover = a.coverBytes()
@@ -335,6 +338,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun playLibrary(albumJson: String?, from: String?): String {
         if (!allowed()) return refused()
+        if (PlaybackBridge.remote) return PlaybackBridge.call(c, "playLibrary", albumJson, from)
         val j = try { JSONObject(albumJson ?: "") } catch (e: org.json.JSONException) { return JSONObject().put("error", "bad album").toString() }
         // The album's Roon image key travels in the JSON (the page sends it, v1.9.72-t38), so Now playing shows the cover.
         val quality = Prefs.choice(c, PhoneChoices.streamKey(Away.active(c)?.kind, Away.active(c)?.onLan)) as String
@@ -349,6 +353,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun localState(): String {
         if (!allowed()) return refused()
+        if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localState")
         val zone = Prefs.roonZone(c) ?: JSONObject.NULL
         val p = PlayerService.current ?: return JSONObject().put("state", "stopped").put("roon_zone", zone).toString()
         val s = onMain { p.local.state() } ?: JSONObject().put("state", "stopped")
@@ -358,6 +363,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun localQueue(): String {
         if (!allowed()) return refused()
+        if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localQueue")
         val p = PlayerService.current ?: return "[]"
         return (onMain { p.local.queue() } ?: org.json.JSONArray()).toString()
     }
@@ -365,6 +371,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun localJump(id: String?): String {
         if (!allowed()) return refused()
+        if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localJump", id)
         val p = PlayerService.current ?: return JSONObject().put("error", "Nothing is playing on this phone.").toString()
         val i = id?.toIntOrNull() ?: return JSONObject().put("error", "id, please").toString()
         onMain { p.local.jump(i) }
@@ -374,6 +381,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun localControl(op: String?): String {
         if (!allowed()) return refused()
+        if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localControl", op)
         val p = PlayerService.current ?: return JSONObject().put("error", "Nothing is playing on this phone.").toString()
         onMain { p.local.control(op.orEmpty()) }
         return JSONObject().put("ok", true).toString()
@@ -382,6 +390,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun localSeek(seconds: String?): String {
         if (!allowed()) return refused()
+        if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localSeek", seconds)
         val p = PlayerService.current ?: return JSONObject().put("error", "Nothing is playing on this phone.").toString()
         val s = seconds?.toDoubleOrNull() ?: return JSONObject().put("error", "seconds, please").toString()
         onMain { p.local.seek(s) }
@@ -390,7 +399,7 @@ class RouenPhone(context: Context) {
 
     /** The album wholly on the phone, by the page's title and artist. */
     private fun downloaded(title: String?, artist: String?): DownloadStore.Album? =
-        DownloadStore.find(c, DownloadPlan.key(title.orEmpty(), artist.orEmpty()))?.takeIf { it.state == "done" }
+        PlaybackBridge.albums(c, DownloadPlan.key(title.orEmpty(), artist.orEmpty())).firstOrNull()?.takeIf { it.state == "done" }
 
     /** [f] on the main thread, where the player is, its answer waited for (2 s at most; null when it didn't come). */
     private fun <T> onMain(f: () -> T): T? {

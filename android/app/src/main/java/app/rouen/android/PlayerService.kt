@@ -141,7 +141,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                     p.currentMediaItem?.mediaId == "cached-start" || Prefs.server(this) != server) return@post
                 p.setMediaItem(MediaItem.Builder().setMediaId("cached-start").setUri(Uri.fromFile(file)).build(), track.position)
                 p.prepare()
-                if (SystemClock.elapsedRealtime() < maxOf(pendingPlayUntil, openingUntil) && !pauseOpening) p.play()
+                if (SystemClock.elapsedRealtime() < maxOf(pendingPlayUntil, openingUntil) && !pauseOpening) { beforeAudio(); p.play() }
             }
         }
     }
@@ -241,6 +241,22 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         if (!setUp()) stopSelf()
     }
 
+    // Android 15 checks foreground status synchronously when ExoPlayer requests focus.
+    // Media3 replaces this temporary notification when playback starts.
+    internal fun beforeAudio() {
+        if (!PlaybackBridge.standalone || exo?.isPlaying == true) return
+        val manager = getSystemService(android.app.NotificationManager::class.java)
+        manager.createNotificationChannel(android.app.NotificationChannel("opening", "Starting playback",
+            android.app.NotificationManager.IMPORTANCE_LOW))
+        val note = android.app.Notification.Builder(this, "opening").setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Rouen Playback ready").build()
+        runCatching { startForeground(1001, note) }
+            .onFailure { AppLog.line("PLAYER", "Unable to enter foreground: $it", anomaly = true) }
+        main.postDelayed({
+            if (exo?.playWhenReady != true) stopForeground(STOP_FOREGROUND_REMOVE)
+        }, 30000)
+    }
+
     private val updates = UpdatePlayback()
     private var recoverUntil = 0L
     private var interrupted: LastTrack? = null
@@ -263,6 +279,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         // Started again after an idle stop that has not yet ended the service (a controller
         // still bound): the player is made afresh.
         if (exo == null && !destroyed && !setUp()) stopSelf()
+        if (PlaybackBridge.standalone && intent?.action == "app.rouen.android.READY") beforeAudio()
         UpdatePlayback.handle()
         return super.onStartCommand(intent, flags, startId)
     }
@@ -291,7 +308,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
         }
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, Intent().setClassName(PlaybackBridge.UI, MainActivity::class.java.name),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         // What the player does, in the app's log while it is on (PlayerLog, §4.13); snapshots while it runs.
@@ -364,6 +381,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     /** One of the phone's own buttons: asked of Roon, or, while Rouen can't be reached, said so (§4.15). */
     private fun ask(op: String) {
+        if (op == "play") beforeAudio()
         recoverUntil = 0
         val player = exo
         if (session == null && !local.on && displayed != null) {
@@ -467,7 +485,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             .setReadTimeoutMs(READ_TIMEOUT_MS)
             .setUserAgent("RouenAndroid/" + BuildConfig.VERSION_NAME)
         // Rouen's sessions over HTTP; a downloaded album's files from the phone (file://, offline, §4.19).
-        val audio = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, factory)) { spec -> rebase(spec) }
+        val normal = DefaultDataSource.Factory(this, factory)
+        val audio = ResolvingDataSource.Factory({ PlaybackSource(this, normal.createDataSource()) }) { spec -> rebase(spec) }
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableAudioFloatOutput(true)
@@ -535,6 +554,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     // ---- PhoneLink.Host: Rouen's side ----------------------------------------------------
 
     override fun onCommand(cmd: JSONObject) {
+        // The visible UI can promote a companion that has been idle between albums.
+        if (appVisible && !playing && (cmd.optString("op") == "play" ||
+                cmd.optString("op") == "open" && cmd.optBoolean("play", true))) PlaybackBridge.wakeFromUi(this)
         main.post { if (!destroyed) apply(cmd) }
     }
 
@@ -599,6 +621,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
             return
         }
+        if (op == "play" || (op == "open" && cmd.optBoolean("play", true))) beforeAudio()
         when (op) {
             "open" -> {
                 val url = resolve(cmd.optString("url", "")) ?: return

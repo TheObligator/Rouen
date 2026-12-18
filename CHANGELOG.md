@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t19] — 2026-12-17
+
+- Rouen bundles a separate Android playback service. Approve installation once to keep the player running during future Rouen updates.
+
 ## [2.1.1-t18] — 2026-12-17
 
 - Android Auto shows the last phone song even while the zone reconnects. Play can start a matching file from the phone cache while Roon opens its stream.

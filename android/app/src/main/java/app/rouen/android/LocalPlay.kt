@@ -120,6 +120,7 @@ class LocalPlay(
     fun control(op: String) {
         val p = exo() ?: return
         if (!on) return
+        if (op == "play" || op == "playpause" && !p.isPlaying) PlayerService.current?.beforeAudio()
         when (op) {
             "play" -> p.play()
             "pause" -> p.pause()
@@ -168,7 +169,7 @@ class LocalPlay(
     /** Play from the queue's item at [index] (the Queue screen's tap). */
     fun jump(index: Int) {
         val p = exo() ?: return
-        if (on && index in 0 until p.mediaItemCount) { p.seekTo(index, 0L); p.play() }
+        if (on && index in 0 until p.mediaItemCount) { PlayerService.current?.beforeAudio(); p.seekTo(index, 0L); p.play() }
     }
 
     /** Roon starts a stream on the phone: the phone's own play gives way. */
@@ -182,6 +183,7 @@ class LocalPlay(
     /** The player taken from Roon's session, at full gain. */
     private fun take(p: ExoPlayer): Boolean {
         val r = roon() ?: return false
+        PlayerService.current?.beforeAudio()
         began()
         r.local = true
         p.volume = 1f
@@ -200,7 +202,9 @@ class LocalPlay(
         return a.tracks.filter { it.n in ns }.map { t ->
             val md = MediaMetadata.Builder().setTitle(t.title).setArtist(a.artist).setAlbumTitle(a.title)
             if (cover != null) md.setArtworkData(cover, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-            val uri = if (a.stream != null) Uri.parse(a.stream + "&n=" + t.n) else Uri.fromFile(File(a.dir, t.file))
+            val uri = if (a.stream != null) Uri.parse(a.stream + "&n=" + t.n) else if (PlaybackBridge.standalone && !a.key.startsWith("auto_"))
+                Uri.parse("content://${PlaybackBridge.LIBRARY}/${a.key}/${t.n}")
+            else Uri.fromFile(File(a.dir, t.file))
             MediaItem.Builder().setUri(uri).setMediaId(LocalQueue.id(a.key, t.n))
                 .setMediaMetadata(md.build()).build()
         }

@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
         // (LocalPlay.on), both cheap and main-thread-safe. NEVER phone.localState(): its onMain{} posts to the main
         // looper and awaits a latch, so calling it from here (dispatchKeyEvent is on the main thread) freezes the
         // main thread on itself for 2 s per keypress — an ANR that crashed the app (the owner, 2026-10-31).
-        return PlayerService.current?.local?.on != true
+        return if (PlaybackBridge.remote) !PlaybackBridge.localActive else PlayerService.current?.local?.on != true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
         AppLog.snapshots("page", true)
         if (Prefs.server(this) == null) return
         Away.start(this)
-        startService(Intent(this, PlayerService::class.java))
+        PlaybackSetup.start(this)
         // A load left while the app was away (its time limit counts only while on screen): timed again from now.
         if (loadedBase != null && !pageShown && !failed) { web.removeCallbacks(stuck); web.postDelayed(stuck, LOAD_MS) }
         val a = Away.active(this)
@@ -276,7 +276,13 @@ class MainActivity : ComponentActivity() {
         loadedBase?.let { if (pageShown && !covered && !failed && PageFiles.newer()) load(it) }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::web.isInitialized) PlaybackSetup.offer(this)
+    }
+
     override fun onStop() {
+        PlaybackSetup.refresh(applicationContext, false)
         PlayerService.setAppVisible(false)
         // Out of sight a page may come only with all its covers (no first paint is shown): not timed meanwhile.
         if (::web.isInitialized) web.removeCallbacks(stuck)
@@ -403,6 +409,7 @@ class MainActivity : ComponentActivity() {
                 AppLog.line("PAGE", "loaded in ${android.os.SystemClock.elapsedRealtime() - pageStarted} ms" + if (failed) " (failed)" else "")
                 if (failed || !isCurrent(url)) return
                 shown()
+                PlaybackSetup.refresh(applicationContext)
                 if (forgetHistory) { forgetHistory = false; web.clearHistory() }
             }
         }

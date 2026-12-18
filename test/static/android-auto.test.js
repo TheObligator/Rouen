@@ -47,8 +47,9 @@ test("Rouen's albums go to Roon for the phone's own zone; downloads play from th
   assert.match(c, /"\/api\/playlist\/play"/);
   assert.match(c, /Prefs\.roonZone\(context\)/, "the zone played to isn't the phone's own");
   const download = c.slice(c.indexOf("private fun playDownload"), c.indexOf("private fun playOnRoon"));
-  assert.match(download, /localTaps\.execute[\s\S]*DownloadStore\.find[\s\S]*coverBytes\(\)[\s\S]*main\.post/);
+  assert.match(download, /localTaps\.execute[\s\S]*PlaybackBridge\.albums[\s\S]*coverBytes\(\)[\s\S]*main\.post/);
   assert.doesNotMatch(KT("LocalPlay.kt"), /readBytes\(/);
+  assert.match(KT("PlaybackBridge.kt"), /DownloadStore\.find\(c, key\)/);
   assert.match(c, /local\.play\(a, 0, cover\)/, "a download isn't played from the phone's copy");
   for (const route of ["/api/home/history", "/api/smart-picks", "/api/random-albums", "/api/library/albums", "/api/playlists"]) {
     assert.ok(c.includes('"' + route), route + " isn't asked");
@@ -80,4 +81,16 @@ test("v1.9.72-t83: no sign-in in the car — Rouen's folders don't wait on a log
   // no login to find, and its folders must show all the same.
   const c = KT("CarLibrary.kt");
   assert.doesNotMatch(c, /cookie\(\)/, "the car's folders wait on Rouen's login");
+});
+
+test("the bundled player owns its own media session and has no launcher entry", () => {
+  const manifest = read("../../../player/src/main/AndroidManifest.xml");
+  assert.match(manifest, /android:name="\.PlayerService"/);
+  assert.match(manifest, /android:foregroundServiceType="mediaPlayback"/);
+  assert.match(manifest, /android\.media\.browse\.MediaBrowserService/);
+  assert.doesNotMatch(manifest, /android\.intent\.category\.LAUNCHER/);
+  assert.match(read("../../build.gradle.kts"), /dependsOn\(":player:assembleRelease"\)/);
+  assert.match(KT("PlaybackSetup.kt"), /assets\.open\("playback\.apk"\)/);
+  assert.match(KT("PlaybackBridge.kt"), /Binder\.getCallingUid\(\)/);
+  assert.match(KT("PlaybackSource.kt"), /acquireUnstableContentProviderClient/);
 });

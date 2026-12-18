@@ -14,13 +14,14 @@ plugins {
 val stampedName = (project.findProperty("rouenVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.0.0-local"
 val stampedCode = (project.findProperty("rouenVersionCode") as String?)?.toIntOrNull() ?: 1
 
+val playerOnly = project.name == "player"
 android {
     namespace = "app.rouen.android"
     compileSdk = 36
 
     defaultConfig {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        applicationId = "app.rouen.android"
+        applicationId = if (playerOnly) "app.rouen.android.player" else "app.rouen.android"
         minSdk = 26
         targetSdk = 36
         versionCode = stampedCode
@@ -35,7 +36,7 @@ android {
     // than Android's 16-bit. CMake fetches libopus itself; the NDK and CMake come from the SDK
     // manager (the workflow installs them).
     ndkVersion = "27.2.12479018"
-    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    externalNativeBuild { cmake { path = rootProject.file("app/src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
     buildFeatures {
         buildConfig = true
@@ -45,7 +46,7 @@ android {
     // so every build installs over the last. It is a debug key, public by design; set the
     // ROUEN_KEYSTORE_* secrets for a key nobody else holds.
     signingConfigs.getByName("debug") {
-        storeFile = file("rouen-debug.keystore")
+        storeFile = rootProject.file("app/rouen-debug.keystore")
         storePassword = "android"
         keyAlias = "rouen"
         keyPassword = "android"
@@ -93,13 +94,30 @@ android {
 // The page's own copy (dev/design/android-app.md §4.19, v1.9.72-t29): Rouen's public/ as it is when the app is built,
 // served by the app at the page's own address when Rouen can't be reached (OfflineSite.kt). Put in the APK's assets
 // as page/; made by the build, never committed.
-val pageCopy = layout.buildDirectory.dir("generated/rouen-page").get().asFile
-val copyPage = tasks.register<Sync>("copyPage") {
-    from(rootProject.file("../public"))
-    into(File(pageCopy, "page"))
+if (playerOnly) {
+    android.sourceSets.getByName("main").apply {
+        java.srcDir(rootProject.file("app/src/main/java"))
+        res.srcDir(rootProject.file("app/src/main/res"))
+    }
+} else {
+    val bundled = layout.buildDirectory.dir("generated/playback")
+    val bundlePlayer = tasks.register<Sync>("bundlePlayer") {
+        dependsOn(":player:assembleRelease")
+        from(rootProject.file("player/build/outputs/apk/release/player-release.apk"))
+        into(bundled)
+        rename { "playback.apk" }
+        doLast { check(destinationDir.resolve("playback.apk").isFile) }
+    }
+    android.sourceSets.getByName("main").assets.srcDir(bundled)
+    tasks.named("preBuild") { dependsOn(bundlePlayer) }
+    val pageCopy = layout.buildDirectory.dir("generated/rouen-page").get().asFile
+    val copyPage = tasks.register<Sync>("copyPage") {
+        from(rootProject.file("../public"))
+        into(File(pageCopy, "page"))
+    }
+    android.sourceSets.getByName("main").assets.srcDir(pageCopy)
+    tasks.named("preBuild") { dependsOn(copyPage) }
 }
-android.sourceSets.getByName("main").assets.srcDir(pageCopy)
-tasks.named("preBuild") { dependsOn(copyPage) }
 
 kotlin {
     compilerOptions {

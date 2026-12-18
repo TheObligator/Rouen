@@ -20,3 +20,5 @@ rootProject.name = "RouenAndroid"
 include(":app")
 // Rouen Lite (dev/design/rouen-lite.md): Rouen's own server in an APK, the Roon extension itself.
 include(":lite")
+include(":player")
+project(":player").buildFileName = "../app/build.gradle.kts"

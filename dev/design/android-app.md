@@ -623,7 +623,15 @@ release. The in-app updater reads `rouen-android.json` on `android-current`, whi
 versioned APK. GitHub Latest stays with the server. The existing public debug key allows in-place
 upgrades, so install only from a trusted source.
 
-After Android replaces the APK, including through Obtainium, resume only recent active phone
+**Rouen Playback (2.1.1-t19).** The main APK bundles a separately signed Android package
+built from the same player sources. Offer it on first launch and from Server & playback.
+Android confirms installation. Pin the offered APK digest across UI upgrades. Once installed,
+the companion owns the phone session, queue, playback notification and Android Auto service.
+The UI sends settings and controls across package boundaries. Downloaded tracks remain in
+Rouen's storage and open read-only by album and track. Keep the built-in service when setup
+is skipped, and avoid switching an open session out from under the listener.
+
+For the built-in player, after Android replaces the APK, including through Obtainium, resume only recent active phone
 playback on the same server. Android stops the old process, so a brief gap is expected. Rejoin
 a live session or resume the matching saved track. Phone-managed queues retain order, duplicates
 and approximate position. A pause, stop, or expired checkpoint cancels recovery.
