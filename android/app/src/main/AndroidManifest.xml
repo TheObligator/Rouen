@@ -54,6 +54,11 @@
             android:label="@string/connect_title"
             android:windowSoftInputMode="adjustResize" />
 
+        <receiver android:name=".UpdatePlayback" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />

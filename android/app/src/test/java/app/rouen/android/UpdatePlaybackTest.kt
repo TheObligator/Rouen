@@ -1,0 +1,31 @@
+package app.rouen.android
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UpdatePlaybackTest {
+    @Test fun restartRequiresRecentPlaybackOnThisServer() {
+        assertTrue(UpdatePlayback.fresh(3000, 3010, true))
+        assertFalse(UpdatePlayback.fresh(3000, 3010, false))
+        assertFalse(UpdatePlayback.fresh(30001, 3010, true))
+        assertFalse(UpdatePlayback.fresh(3000, 30001, true))
+        assertFalse(UpdatePlayback.fresh(-1, 3010, true))
+        assertFalse(UpdatePlayback.fresh(3000, -1, true))
+    }
+}
+
+class UpdateQueueTest {
+    @Test fun mixedQueueKeepsOrderAndRepeatedTracks() {
+        val t = DownloadStore.Track(1, "One", 1, 1, 180, 0L, "flac", "one.flac", true)
+        val a = DownloadStore.Album("a", "Album", "Artist", "", "original", "done",
+            listOf(t), "", 0L, java.io.File("/music/a"))
+        val b = a.copy(key = "b", stream = "/api/phone/album/file?title=Album")
+        val order = listOf("local-b-1", "local-a-1", "local-b-1")
+        val saved = UpdateQueue.decode(UpdateQueue.encode(order, mapOf("a" to a, "b" to b)))
+        org.junit.Assert.assertEquals(order, saved.order)
+        org.junit.Assert.assertEquals(b.stream, saved.albums["b"]?.stream)
+        org.junit.Assert.assertNull(saved.albums["a"]?.stream)
+        org.junit.Assert.assertEquals(t.file, saved.albums["a"]?.tracks?.single()?.file)
+    }
+}

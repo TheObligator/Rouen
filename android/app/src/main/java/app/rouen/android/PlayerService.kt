@@ -177,6 +177,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 val sample = RoonPlayer.Now(item.title, item.artist, item.album,
                     TrackProgress(item.durationMs, item.positionMs), null)
                 roon?.setNow(sample)
+                if (SystemClock.elapsedRealtime() < recoverUntil) {
+                    recoverUntil = 0
+                    if (interrupted?.title == item.title && interrupted?.artist == item.artist) ask("play")
+                }
                 item.cover?.let { key ->
                     artworkWork.execute {
                         val art = runCatching { PageImages.cover(a, key, 300, 3000) }.getOrNull()
@@ -208,10 +212,29 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         if (!setUp()) stopSelf()
     }
 
+    private val updates = UpdatePlayback()
+    private var recoverUntil = 0L
+    private var interrupted: LastTrack? = null
+
+    internal fun recoverPlayback(queue: String?, index: Int, position: Long) {
+        if (session == null && !local.on) {
+            if (queue == null) {
+                interrupted = Prefs.lastTrack(this)
+                recoverUntil = SystemClock.elapsedRealtime() + 25000
+                requestPreview()
+            } else runCatching { local.restore(queue, index, position) }
+                .onFailure { AppLog.line("PLAYER", "Queue recovery failed: $it", anomaly = true) }
+        }
+        main.postDelayed({
+            if (exo?.isPlaying != true) stopForeground(STOP_FOREGROUND_REMOVE)
+        }, 30000)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Started again after an idle stop that has not yet ended the service (a controller
         // still bound): the player is made afresh.
         if (exo == null && !destroyed && !setUp()) stopSelf()
+        UpdatePlayback.handle()
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -252,7 +275,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         // controller connects); playback started by Rouen has no controller, so it is added here.
         addSession(s)
         player.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) = report()
+            override fun onEvents(player: Player, events: Player.Events) {
+                updates.record(this@PlayerService, player, session != null)
+                report()
+            }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 // Paused by the phone itself (headphones out, a call): Roon is asked to pause too.
@@ -302,6 +328,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     /** One of the phone's own buttons: asked of Roon, or, while Rouen can't be reached, said so (§4.15). */
     private fun ask(op: String) {
+        recoverUntil = 0
         val a = Away.active(this)
         if (a != null && a.reach != Way.Reach.YES) {
             AppLog.line("LINK", "the phone's button: $op, not sent: Rouen can't be reached", anomaly = true)
@@ -411,6 +438,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     }
 
     private fun shutdown() {
+        UpdatePlayback.clear(this)
         if (current === this) current = null
         if (running) AppLog.line("PLAYER", "the player stopped")
         AppLog.snapshots("player", false)
@@ -486,6 +514,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private fun apply(cmd: JSONObject) {
         val p = exo ?: return
         val op = cmd.optString("op")
+        if (op == "open" || op == "pause") recoverUntil = 0
         // Home or away alike (§4.23, v1.9.72-t72): the phone is a Roon zone, and what Roon plays to it is played, over
         // Rouen's Tailscale when away. (The split head's away guard of 2026-10-31, §4.20, refused it; it went.)
         // While the phone plays its own files, Roon's commands are for a session the phone hasn't: only Roon opening one
@@ -606,6 +635,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             val p = exo
             val playing = p != null && p.playWhenReady &&
                 (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)
+            if (p != null) updates.record(this@PlayerService, p, session != null)
             PlayerService.playing = playing && session != null
             if (playing && session != null) report()
             line = p?.let {

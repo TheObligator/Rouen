@@ -25,6 +25,23 @@ class LocalPlay(
     /** The player taken from Roon's session: [PlayerService] lets that session go. */
     private val began: () -> Unit
 ) {
+    internal fun checkpoint(p: Player): String =
+        UpdateQueue.encode((0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }, albums)
+
+    internal fun restore(raw: String, index: Int, position: Long) {
+        val p = exo() ?: return
+        val saved = UpdateQueue.decode(raw)
+        val restored = saved.albums
+        val byId = restored.values.flatMap { items(it, doneOf(it), null) }.associateBy { it.mediaId }
+        val queue = saved.order.map { byId.getValue(it) }
+        if (index !in queue.indices || !take(p)) return
+        albums.clear()
+        albums.putAll(restored)
+        p.setMediaItems(queue, index, position)
+        p.prepare()
+        p.play()
+    }
+
     /** The albums in the queue, by key: their titles, artists and tracks. */
     private val albums = HashMap<String, DownloadStore.Album>()
 

@@ -623,6 +623,11 @@ release. The in-app updater reads `rouen-android.json` on `android-current`, whi
 versioned APK. GitHub Latest stays with the server. The existing public debug key allows in-place
 upgrades, so install only from a trusted source.
 
+After Android replaces the APK, including through Obtainium, resume only recent active phone
+playback on the same server. Android stops the old process, so a brief gap is expected. Rejoin
+a live session or resume the matching saved track. Phone-managed queues retain order, duplicates
+and approximate position. A pause, stop, or expired checkpoint cancels recovery.
+
 In Obtainium, track `https://github.com/TheObligator/Rouen` as a GitHub source. Enable fallback
 to older releases so it can skip server releases. To restrict results to Android builds, filter
 release titles with `^Rouen for Android ` and exclude pre-releases.
