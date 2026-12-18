@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t14] — 2026-12-17
+
+- Rouen automatically caches the current local library album over Wi-Fi or cellular. Find it in Android Auto’s Downloaded albums when complete.
+
 ## [2.1.1-t13] — 2026-12-17
 
 - Android Auto shows the last phone track while Rouen connects. Playback still checks the live queue and cover art loads separately.

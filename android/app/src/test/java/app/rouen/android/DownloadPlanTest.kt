@@ -9,6 +9,15 @@ import org.junit.Test
 
 /** The rules of a download from Rouen to the phone (dev/design/android-app.md §4.19, v1.9.72-t28). */
 class DownloadPlanTest {
+    @Test fun currentAlbumIsSeparateAndStartsWithThePlayingTrack() {
+        val key = DownloadPlan.cacheKey("home", "Night", "Band")
+        assertEquals(key to 3, LocalQueue.parse(LocalQueue.id(key, 3)))
+        assertNotEquals(DownloadPlan.key("Night", "Band"), key)
+        assertNotEquals(DownloadPlan.cacheKey("other", "Night", "Band"), key)
+        assertEquals(listOf(1, 2, 0), DownloadPlan.cacheOrder(listOf("A", "B", "C"), "b"))
+        assertTrue(DownloadPlan.cacheOrder(listOf("A"), "B").isEmpty())
+    }
+
     @Test fun theKeyIsTheAlbumWhicheverScreenNamesIt() {
         val k = DownloadPlan.key("Western Stars", "Bruce Springsteen")
         assertEquals(20, k.length)

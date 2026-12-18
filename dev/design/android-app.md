@@ -1615,6 +1615,9 @@ this." Asked, they chose:
   of twenty, 150 px for the library's runs of a hundred.
 - **Lifetime.** The service stays up while Android Auto is connected, and for §4.10's 15 minutes after the car last
   asked for anything. Otherwise its session would be released under a car still bound to it.
+- **Current album cache:** On Wi-Fi and cellular, the phone temporarily keeps one downloadable library album
+  as Opus, starting with the current track. It appears in Downloaded albums once complete. Manual downloads
+  retain their own storage and Wi-Fi settings. Streaming-only releases are excluded.
 - **Resume:** Android Auto can show the last track from phone storage for the configured server while reconnecting.
   Playback resumption waits for a current item or validated preview. Artwork loads separately. Browsing never starts playback. Play uses the phone player. The library A–Z is kept only when read whole; a Rouen still building its list fails the
   folder rather than showing it empty.

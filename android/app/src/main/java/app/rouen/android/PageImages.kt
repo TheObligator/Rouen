@@ -64,6 +64,14 @@ object PageImages {
         return respond(hit.type, hit.body)
     }
 
+    internal fun cachedCover(api: Api, key: String): ByteArray? {
+        if (key.isBlank()) return null
+        for (size in listOf(300, 512, 600)) {
+            image(api, "/api/image/${Uri.encode(key)}?size=$size", 0, false)?.let { return it.body }
+        }
+        return null
+    }
+
     fun cover(api: Api, key: String, size: Int, timeout: Int): ByteArray? =
         image(api, "/api/image/${Uri.encode(key)}?size=$size", timeout, true)?.body
 

@@ -23,6 +23,15 @@ object DownloadPlan {
     }
 
     /** The album as Rouen's download routes name it (lib/phone/downloads.js). */
+    internal fun cacheKey(server: String, title: String, artist: String) =
+        "auto_" + key(key(title, artist), server)
+
+    internal fun cacheOrder(titles: List<String>, current: String): List<Int> {
+        val start = titles.indexOfFirst { it.trim().equals(current.trim(), true) }
+        if (start < 0) return emptyList()
+        return (start until titles.size).toList() + (0 until start).toList()
+    }
+
     fun query(title: String, artist: String): String = "title=" + enc(title) + "&artist=" + enc(artist)
 
     /** Track [n]'s file, as Rouen sends it: the ending its file has, or .ogg for Opus. */

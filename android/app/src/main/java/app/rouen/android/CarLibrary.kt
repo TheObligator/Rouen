@@ -183,7 +183,10 @@ class CarLibrary(
         val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
         awaitCurrent(mediaSession) { item ->
             if (item == null) result.setException(IllegalStateException("No phone session available"))
-            else result.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, mediaSession.player.currentPosition))
+            else {
+                val selected = if (local.on) current() ?: item else item
+                result.set(MediaSession.MediaItemsWithStartPosition(listOf(selected), 0, mediaSession.player.currentPosition))
+            }
         }
         return result
     }
@@ -219,7 +222,10 @@ class CarLibrary(
         pending = null
         localTaps.execute {
             if (f.isDone) return@execute
-            val a = runCatching { DownloadStore.find(context, key) }.getOrNull()?.takeIf { it.state == "done" }
+            val a = runCatching {
+                if (key.startsWith("auto_")) DownloadStore.cached(context)?.takeIf { it.key == key }
+                else DownloadStore.find(context, key)
+            }.getOrNull()?.takeIf { it.state == "done" }
             val cover = a?.coverBytes()
             main.post {
                 if (downloadTap !== f) return@post
@@ -306,7 +312,7 @@ class CarLibrary(
                 add(command("remove", "Remove and exclude album"))
             }
         }
-        if (parentId == CarTree.DOWNLOADS) return DownloadStore.all(context).filter { it.state == "done" }
+        if (parentId == CarTree.DOWNLOADS) return (listOfNotNull(DownloadStore.cached(context)) + DownloadStore.all(context)).filter { it.state == "done" }
             .sortedBy { it.title.lowercase() }
             .map { d -> playable(CarTree.DOWNLOAD + d.key, d.title, d.artist, coverOf(File(d.dir, "cover.jpg")), MediaMetadata.MEDIA_TYPE_ALBUM) }
         // Rouen's folders: Rouen in reach and the phone's zone known (otherwise the root hides them). No sign-in is
@@ -352,7 +358,7 @@ class CarLibrary(
                     val a = api()
                     if (a != null && Prefs.roonZone(context) != null) {
                         main.post {
-                            runCatching { session.notifyChildrenChanged(CarTree.ROOT, CarTree.root(true).size, null) }
+                            runCatching { session.notifyChildrenChanged(CarTree.ROOT, CarTree.root(true).size + 1, null) }
                             // A failure means the session was released with the service: no car is left to tell.
                         }
                         return@execute

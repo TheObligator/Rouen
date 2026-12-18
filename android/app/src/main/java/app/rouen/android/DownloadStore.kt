@@ -63,7 +63,19 @@ object DownloadStore {
     /** What every album takes on the phone. */
     fun used(c: Context): Long = all(c).sumOf { it.bytesOnPhone() }
 
-    private fun read(dir: File): Album? {
+    internal fun cacheRoot(c: Context) = File(c.cacheDir, "current-album")
+
+    internal fun cached(c: Context): Album? {
+        val last = Prefs.lastTrack(c) ?: return null
+        val server = Prefs.server(c) ?: return null
+        val key = DownloadPlan.cacheKey(server, last.album, last.artist)
+        return read(File(cacheRoot(c), key))?.takeIf { a ->
+            a.key == key && a.state == "done" && a.tracks.isNotEmpty() &&
+                a.tracks.all { it.done && File(a.dir, it.file).length() > 0 }
+        }
+    }
+
+    internal fun read(dir: File): Album? {
         val f = File(dir, FILE)
         if (!f.isFile) return null
         return try {

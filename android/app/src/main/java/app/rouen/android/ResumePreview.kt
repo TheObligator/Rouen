@@ -37,16 +37,16 @@ internal class ResumePreview private constructor(
 }
 
 /** Display only. No playback request, zone id or credentials survive an app restart. */
-internal data class LastTrack(val title: String, val artist: String, val album: String, val length: Long, val position: Long) {
+internal data class LastTrack(val title: String, val artist: String, val album: String, val length: Long, val position: Long, val image: String = "") {
     fun encode(server: String) = JSONObject().put("server", server).put("title", title)
-        .put("artist", artist).put("album", album).put("length", length).put("position", position).toString()
+        .put("artist", artist).put("album", album).put("length", length).put("position", position).put("image", image).toString()
 
     companion object {
         fun decode(raw: String?, server: String): LastTrack? = runCatching {
             val j = JSONObject(raw ?: return null)
             if (j.getString("server") != server || j.getString("title").isBlank()) return null
             LastTrack(j.getString("title"), j.getString("artist"), j.getString("album"),
-                j.getLong("length"), j.getLong("position"))
+                j.getLong("length"), j.getLong("position"), j.optString("image", ""))
         }.getOrNull()
     }
 }

@@ -165,7 +165,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 if (prior?.request?.optInt("offset") == item.request.optInt("offset") &&
                     prior.title == item.title && prior.album == item.album && prior.artist == item.artist && prior.positionMs == item.positionMs) return@post
                 preview = item
-                Prefs.remember(this, a.server, LastTrack(item.title, item.artist, item.album, item.durationMs, item.positionMs))
+                val track = LastTrack(item.title, item.artist, item.album, item.durationMs, item.positionMs, item.cover.orEmpty())
+                Prefs.remember(this, a.server, track)
+                Downloader.cacheCurrent(this, a, track, item.cover.orEmpty())
                 // A paused local timeline gives Media3 a current item without
                 // opening the network stream or requesting audio focus.
                 p.playWhenReady = false
@@ -223,7 +225,17 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         val r = RoonPlayer(player, { link?.media(it) }) { op -> ask(op) }
         roon = r
         Prefs.lastTrack(this)?.let {
-            r.setNow(RoonPlayer.Now(it.title, it.artist, it.album, TrackProgress(it.length, it.position), null))
+            val sample = RoonPlayer.Now(it.title, it.artist, it.album, TrackProgress(it.length, it.position), null)
+            r.setNow(sample)
+            val server = Prefs.server(this) ?: return@let
+            artworkWork.execute {
+                val art = runCatching {
+                    val base = Prefs.base(server)
+                    val source = Api(base, CookieManager.getInstance(), PageRelay.loginBase(base), server)
+                    PageImages.cachedCover(source, it.image) ?: DownloadStore.cached(this)?.coverBytes()
+                }.getOrNull()
+                if (art != null) main.post { if (roon === r) r.setCover(sample, art) }
+            }
         }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
@@ -458,8 +470,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         main.post {
             if (!destroyed && session != null && source != null && api === source) {
                 roon?.setNow(n)
-                if (n.title.isNotBlank()) Prefs.remember(this, source.server,
-                    LastTrack(n.title, n.artist, n.album, n.progress.durationMs, n.progress.positionMs))
+                if (n.title.isNotBlank()) {
+                    val track = LastTrack(n.title, n.artist, n.album, n.progress.durationMs, n.progress.positionMs, text(now, "image_key"))
+                    Prefs.remember(this, source.server, track)
+                    Downloader.cacheCurrent(this, source, track, text(now, "image_key"))
+                }
             }
         }
         return { cover -> main.post { if (!destroyed && session != null) roon?.setCover(n, cover) } }
