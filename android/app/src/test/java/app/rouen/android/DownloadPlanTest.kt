@@ -9,6 +9,15 @@ import org.junit.Test
 
 /** The rules of a download from Rouen to the phone (dev/design/android-app.md §4.19, v1.9.72-t28). */
 class DownloadPlanTest {
+    @Test fun albumCacheFollowsSkipsWithoutRepeatingFinishedTransfers() {
+        val titles = listOf("A", "B", "C")
+        val queue = DownloadPlan.cacheOrder(titles, "A").toMutableList()
+        assertEquals(0, DownloadPlan.takeNext(titles, queue, "A"))
+        assertEquals(2, DownloadPlan.takeNext(titles, queue, "c"))
+        assertEquals(1, DownloadPlan.takeNext(titles, queue, "C"))
+        assertTrue(queue.isEmpty())
+    }
+
     @Test fun cachedStartRequiresAnUnambiguousFinishedFileForTheSameRecording() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {

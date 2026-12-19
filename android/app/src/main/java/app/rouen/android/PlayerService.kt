@@ -130,6 +130,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     @Volatile private var baseOnLan: Boolean? = null
     /** The open session, as Rouen numbered it (null: none). Main thread. */
     private var session: Any? = null
+        set(value) {
+            if (field != value) buffer.select(value?.toString())
+            field = value
+        }
     private var preloadedSession: Any? = null
     private var sessionOrigin = 0L
     private val streamGuard = StreamGuard()
@@ -168,9 +172,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         if (track.matches(displayed) && kotlin.math.abs(track.length - (displayed?.length ?: 0L)) <= 3000 && p.currentMediaItem?.mediaId == "cached-start" &&
             p.playerError == null) {
             val delta = track.position - (displayed?.position ?: 0L)
-            val target = cachedStart + delta
             if (delta == 0L || (p.playWhenReady && kotlin.math.abs(delta) <= 1500)) return
-            if (target >= 0 && target + 3000 <= p.duration) {
+            val target = ResumeStart.target(cachedStart, delta, p.duration, cachedDuration)
+            if (target != null) {
                 displayed = track
                 cachedStart = target
                 p.seekTo(target)
@@ -187,7 +191,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private val fileWork = Executors.newSingleThreadExecutor()
     private val buffer = ResumeBuffer()
     private val cache by lazy { ResumeCache(this, buffer, fileWork) }
+    private val resumeStart = ResumeStart()
+    private var cachedDuration = 0L
     private var cachedStart = 0L
+    private var loadingTrack: LastTrack? = null
     private val resetStarting = Runnable { roon?.starting(false) }
     private var tapAt = 0L
     private var outputTap = 0L
@@ -201,22 +208,44 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private fun showStarting(on: Boolean) {
         main.removeCallbacks(resetStarting)
         roon?.starting(on)
-        if (!on && exo?.playWhenReady != true) tapAt = 0L
+        if (!on && exo?.playWhenReady != true) { tapAt = 0L; outputTap = 0L }
         if (on) main.postDelayed(resetStarting, 20_000)
     }
+
+    private fun playCached(p: ExoPlayer, track: LastTrack, deadline: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (pauseOpening || now >= deadline || displayed !== track || session != null || local.on) return
+        resumeStart.confirm(track, attempt, deadline)
+        if (p.currentMediaItem?.mediaId == "cached-start" && p.playerError == null && p.playbackState != Player.STATE_ENDED) {
+            ResumeTrace.record("start prepared audio")
+            p.play()
+        } else {
+            Prefs.server(this)?.let { loadCached(p, track, it) }
+        }
+    }
+
     private fun loadCached(p: ExoPlayer, track: LastTrack, server: String) {
+        if (loadingTrack === track) return
+        loadingTrack = track
         fileWork.execute {
             val hit = cache.source(server, track)
-            AppLog.line("PLAYER", if (hit == null) "Resume audio unavailable" else "Resume audio found at ${hit.second} ms")
-            val (uri, start) = hit ?: return@execute
+            ResumeTrace.record(if (hit == null) "cache miss" else "cache hit ${hit.kind} at ${hit.start} ms")
             main.post {
+                if (loadingTrack === track) loadingTrack = null
+                val (uri, start) = hit ?: return@post
                 if (destroyed || exo !== p || displayed !== track || local.on || session != null || p.playWhenReady ||
-                    p.currentMediaItem?.mediaId == "cached-start" || Prefs.server(this) != server) return@post
+                    (p.currentMediaItem?.mediaId == "cached-start" && p.playerError == null && p.playbackState != Player.STATE_ENDED) ||
+                    Prefs.server(this) != server) return@post
+                cachedDuration = hit.duration
                 cachedStart = start
                 p.setMediaItem(MediaItem.Builder().setMediaId("cached-start").setUri(uri).build(), start)
                 roon?.rebasePreview(start)
                 p.prepare()
-                if (preview != null && SystemClock.elapsedRealtime() < openingUntil && !pauseOpening) { beforeAudio(); p.play() }
+                if (!pauseOpening && resumeStart.allowed(track, attempt, SystemClock.elapsedRealtime())) {
+                    ResumeTrace.record("start newly loaded audio")
+                    beforeAudio()
+                    p.play()
+                }
             }
         }
     }
@@ -272,14 +301,24 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         val owner = link ?: return false
         val track = displayed ?: return false
         if (triedResume || preview != null || !owner.canResume() || pendingPlayUntil <= now || Away.active(this)?.reach != Way.Reach.YES) return false
+        // A preview already in flight can validate the clip before a full queue restore finishes.
+        if (checking && exo?.currentMediaItem?.mediaId == "cached-start") return false
         triedResume = true
+        ResumeTrace.record("request fast resume")
         val token = ++attempt
         val deadline = pendingPlayUntil
         pendingPlayUntil = 0
         openingUntil = now + 20000
         owner.resume(track, { token == attempt && SystemClock.elapsedRealtime() < deadline }) { ok, refresh ->
             main.post {
-                if (destroyed || link !== owner || token != attempt || session != null || staging || local.on || ok) return@post
+                if (destroyed || link !== owner || token != attempt || session != null || staging || local.on) return@post
+                ResumeTrace.record("fast resume accepted=$ok refresh=$refresh")
+                if (ok) {
+                    // /resume-play has already checked ownership, recording and position.
+                    // It also dispatched Play, so never send another transport request here.
+                    if (api?.server == Prefs.server(this)) exo?.let { playCached(it, track, minOf(deadline, openingUntil)) }
+                    return@post
+                }
                 openingUntil = 0
                 if (refresh && deadline > SystemClock.elapsedRealtime()) {
                     pendingPlayUntil = deadline
@@ -364,7 +403,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             main.post {
                 resuming = false
                 if (!destroyed && !ok && preview === item) {
-                    openingUntil = 0L
+                    cancelResume()
                     live.cancel(); staging = false
                     exo?.pause()
                     showStarting(false)
@@ -536,6 +575,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         if (op == "play") {
             if (waiting && session != null) return
             markPlay()
+            val p = exo
+            ResumeTrace.record("play open=${session != null} ready=${p?.playbackState == Player.STATE_READY} " +
+                "reserve=${p?.let { it.bufferedPosition - it.currentPosition }} preview=${preview != null} checking=$checking")
             beforeAudio()
             if (exo?.isPlaying != true) showStarting(true)
             link?.retryNow()
@@ -565,17 +607,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 // A cached clip is ready to use, but it may belong to the previous trip.
                 if (preview == null || checking || Away.active(this)?.reach != Way.Reach.YES) {
                     if (pendingPlayUntil <= SystemClock.elapsedRealtime()) triedResume = false
+                    ResumeTrace.record("await server selection")
                     pendingPlayUntil = SystemClock.elapsedRealtime() + 15000L
                     if (Away.active(this)?.reach != Way.Reach.YES) Away.retry(this)
                     requestPreview()
                     return
-                }
-                if (player?.currentMediaItem?.mediaId == "cached-start" && player.playerError == null) player.play()
-                else if (player != null) {
-                    // The first file may have finished downloading since the preview appeared.
-                    val track = displayed
-                    val server = Prefs.server(this)
-                    if (track != null && server != null) loadCached(player, track, server)
                 }
             }
         }
@@ -585,8 +621,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             val now = SystemClock.elapsedRealtime()
             reconnect.hold(api?.server ?: return, id, now)
             pausedHere = null
-            if (player != null && player.playbackState == Player.STATE_READY && player.bufferedPosition - player.currentPosition >= 350 &&
-                link?.recent(now) == true) player.play()
+            if (player != null && player.playbackState == Player.STATE_READY &&
+                ResumeStart.ready(false, link?.recent(now) == true, player.bufferedPosition - player.currentPosition)) {
+                ResumeTrace.record("resume buffered during reconnect")
+                player.play()
+            } else ResumeTrace.record("await reconnect")
             Away.retry(this)
             return
         }
@@ -600,14 +639,20 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         if (saved != null && session == null && !local.on) {
             if (op == "play" && SystemClock.elapsedRealtime() >= openingUntil) {
                 openingUntil = SystemClock.elapsedRealtime() + if (saved.live) 5000L else 20_000L
+                if (player != null) displayed?.let { playCached(player, it, openingUntil) }
                 if (saved.live) link?.control("play") else resumeSaved(saved)
             }
             return
         }
-        if (op == "play" && session != null && player != null && !player.playWhenReady && player.playbackState == Player.STATE_READY &&
-            player.bufferedPosition - player.currentPosition >= 350 && link != null) {
-            pausedHere = null
-            player.play()
+        if (op == "play" && session != null && player != null && !player.playWhenReady && link != null) {
+            val buffered = player.bufferedPosition - player.currentPosition
+            val ready = player.playbackState == Player.STATE_READY && ResumeStart.ready(true, false, buffered)
+            if (ready || player.playbackState == Player.STATE_BUFFERING) {
+                // Wake the same decoder. Its normal load control still governs an empty buffer.
+                pausedHere = null
+                ResumeTrace.record(if (ready) "resume in memory" else "resume buffering")
+                player.play()
+            } else ResumeTrace.record("await transport")
         }
         link?.control(op)
     }
@@ -643,6 +688,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             cancelReconnect()
             if (api != null) cancelResume()
         }
+        if (link != null) attempt++
         preview = null
         if (staging) { pendingPlayUntil = SystemClock.elapsedRealtime() + 15000L; openingUntil = 0L }
         live.cancel(); staging = false
@@ -658,11 +704,23 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         Log.i(TAG, "talking to Rouen at ${w.base}")
     }
 
+    // AudioTrack can stay open across a pause. In that case Media3 may not emit a new
+    // onAudioPositionAdvancing event. Record the first advancing player clock separately.
+    private fun tracePosition(player: Player, tap: Long, position: Long) {
+        main.postDelayed({
+            if (destroyed || exo !== player || !player.isPlaying || outputTap != tap) return@postDelayed
+            val elapsed = SystemClock.elapsedRealtime() - tap
+            if (player.currentPosition > position) {
+                ResumeTrace.record("Play to advancing player clock $elapsed ms")
+            } else if (elapsed < 20000) tracePosition(player, tap, position)
+        }, 20L)
+    }
+
     private fun observePlayer(player: ExoPlayer) {
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioPositionAdvancing(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
                 if (player !== exo || outputTap == 0L) return
-                AppLog.line("PLAYER", "Play to audio output advancing ${SystemClock.elapsedRealtime() - outputTap} ms")
+                ResumeTrace.record("Play to audio output advancing ${SystemClock.elapsedRealtime() - outputTap} ms")
                 outputTap = 0L
             }
         })
@@ -683,7 +741,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))
                     rememberLocal(player)
                 if (player.isPlaying && tapAt > 0) {
-                    AppLog.line("PLAYER", "Play to running ${SystemClock.elapsedRealtime() - tapAt} ms, ${player.currentMediaItem?.mediaId}")
+                    if (ResumeTrace.enabled()) tracePosition(player, tapAt, player.currentPosition)
+                    ResumeTrace.record("Play to running ${SystemClock.elapsedRealtime() - tapAt} ms cached=${player.currentMediaItem?.mediaId == "cached-start"}")
                     tapAt = 0L
                 }
                 if (player.isPlaying && roon?.isStarting == true) showStarting(false)
@@ -913,7 +972,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         main.post {
             if (link !== source) return@post
             if (op == "play") {
-                openingUntil = 0L
+                cancelResume()
                 live.cancel(); staging = false
                 if (session != null || exo?.currentMediaItem?.mediaId == "cached-start") exo?.pause()
             }
@@ -995,15 +1054,34 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 val continuingPreview = displayed != null && session == null
                 val lead = cmd.optLong("position", 0L).coerceAtLeast(0L)
                 val cached = displayed
+                val resumePending = replay && pendingPlayUntil > SystemClock.elapsedRealtime() && !pauseOpening && !cmd.optBoolean("play", true)
+                val confirmed = if (resumePending) ResumePreview.fromZone(cmd.optJSONObject("zone"))?.track() else null
+                if (resumePending && continuingPreview && cached != null && cmd.has("position") &&
+                    p.currentMediaItem?.mediaId == "cached-start" && p.playerError == null &&
+                    p.playbackState != Player.STATE_ENDED && ResumeStart.replayMatches(cached, confirmed)) {
+                    // The hello and paused open belong to the same link. A replay alone never starts audio.
+                    ResumeTrace.record("resume confirmed paused replay")
+                    openingUntil = pendingPlayUntil
+                    pendingPlayUntil = 0L
+                    beforeAudio()
+                    p.play()
+                    staging = true
+                    live.begin(p, cachedStart, cached, cmd.put("play", true), url)
+                    confirmed?.let(live::confirm)
+                    link?.streamOpened()
+                    link?.control("play")
+                    return
+                }
                 if (continuingPreview && cached != null && maxOf(pendingPlayUntil, openingUntil) > SystemClock.elapsedRealtime() &&
                     p.currentMediaItem?.mediaId == "cached-start" && p.playWhenReady && !pauseOpening &&
                     cmd.optBoolean("play", true) && !cmd.optBoolean("preparedFallback") && (!replay || cmd.has("position"))) {
                     staging = true
+                    ResumeTrace.record("align cache to stream")
                     live.begin(p, cachedStart, cached, cmd, url)
                     link?.streamOpened()
                     return
                 }
-                val resumePending = replay && pendingPlayUntil > SystemClock.elapsedRealtime() && !pauseOpening && !cmd.optBoolean("play", true)
+                ResumeTrace.record("open stream replay=$replay pausedPlay=$resumePending")
                 displayed = null
                 pendingPlayUntil = 0L
                 openingUntil = 0L

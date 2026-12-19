@@ -19,6 +19,14 @@ class ResumePreviewTest {
         "kind":"play_now","preview":true,"now_playing":{"line1":"North","line2":"Band",
         "line3":"Night","seek_position":92,"length":245,"image_key":"art"}}}""")
 
+    @Test fun fractionalPauseSurvivesBothServerResponses() {
+        val data = reply()
+        data.getJSONObject("preview").getJSONObject("now_playing").put("seek_position", 92.875)
+        assertEquals(92875L, ResumePreview.read(data)!!.positionMs)
+        val zone = JSONObject("""{"zone_id":"phone","state":"paused","title":"North","seek":92.875,"length":245}""")
+        assertEquals(92875L, ResumePreview.fromZone(zone)!!.positionMs)
+    }
+
     @Test fun pausedTimelineKeepsSelection() {
         val p = ResumePreview.read(reply())!!
         assertEquals("North", p.title)

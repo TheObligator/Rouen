@@ -61,12 +61,14 @@ object Downloader {
 
     @Volatile private var wanted: String? = null
     private var retryAfter = 0L
+    @Volatile private var priorityTitle = ""
     private var requested: Triple<String, String, String>? = null
 
     /** One disposable album. Automatic transfers may use cellular independently of manual downloads. */
     @Synchronized internal fun cacheCurrent(c: Context, api: Api, song: LastTrack, image: String) {
         if (song.album.isBlank() || song.artist.isBlank() || song.title.isBlank()) return
         val identity = Triple(api.server, song.album, song.artist)
+        priorityTitle = song.title
         if (requested == identity && android.os.SystemClock.elapsedRealtime() < retryAfter) return
         requested = identity
         val key = DownloadPlan.cacheKey(api.server, song.album, song.artist)
@@ -80,20 +82,22 @@ object Downloader {
                 val root = DownloadStore.cacheRoot(context)
                 val dir = File(root, key)
                 root.listFiles()?.filter { it != dir }?.forEach { it.deleteRecursively() }
-                if (DownloadStore.find(context, DownloadPlan.key(song.album, song.artist)) != null ||
+                if (DownloadStore.find(context, DownloadPlan.key(song.album, song.artist))?.state == "done" ||
                     DownloadStore.cached(context) != null) return@run
                 val draft = DownloadStore.Album(key, song.album, song.artist, image, "opus", "downloading",
                     emptyList(), "", System.currentTimeMillis(), dir)
                 val previous = DownloadStore.read(dir)
                 if (!waitForLiveReserve { wanted != key || Prefs.server(context) != api.server }) return@run
                 val album = tracksOf(context, api, draft)
-                val order = DownloadPlan.cacheOrder(album.tracks.map { it.title }, song.title)
+                val titles = album.tracks.map { it.title }
+                val order = DownloadPlan.cacheOrder(titles, priorityTitle).toMutableList()
                 if (order.isEmpty() || wanted != key) return@run
                 if (previous?.tracks?.map { it.title } != album.tracks.map { it.title }) dir.deleteRecursively()
                 DownloadStore.save(album)
-                for (i in order) {
+                while (order.isNotEmpty()) {
                     if (!waitForLiveReserve { wanted != key || Prefs.server(context) != api.server }) return@run
-                    val t = album.tracks[i]
+                    // Finish the current transfer, then prefer the track now playing on this album.
+                    val t = album.tracks[DownloadPlan.takeNext(titles, order, priorityTitle)]
                     if (File(dir, t.file).length() == 0L && !fetchAutomatic(api, album, t) { wanted != key || Prefs.server(context) != api.server }) return@run
                 }
                 runCatching { cover(api, album) }

@@ -70,6 +70,7 @@ object AppLog {
     /** Switched on or off (the page): off deletes the log. */
     fun switch(c: Context, to: Boolean) {
         Prefs.setLogging(c, to)
+        if (PlaybackBridge.remote) io.execute { PlaybackBridge.call(c, "resumeLogging", to.toString()) }
         if (to) {
             begin(c)
         } else {
@@ -212,6 +213,10 @@ object AppLog {
             val all = ByteArrayOutputStream()
             all.write("Rouen for Android's log: the app's, then Rouen's side. It is made without personal data; please look through it before you send it.\n\n— The app —\n".toByteArray())
             dir?.let { d -> for (f in listOf(File(d, "previous.log"), File(d, "current.log"))) if (f.exists()) f.inputStream().use { it.copyTo(all) } }
+            if (on && PlaybackBridge.remote) {
+                val trace = PlaybackBridge.call(a, "resumeTrace")
+                all.write("\n— Playback resumes (elapsed ms) —\n$trace\n".toByteArray())
+            }
             all.write("\n— Rouen (the server) —\n".toByteArray())
             for (path in listOf("/api/debug/phones", "/api/tailscale", "/api/debug/share-card")) {
                 val text = if (base == null) "(no way to Rouen now)" else try {

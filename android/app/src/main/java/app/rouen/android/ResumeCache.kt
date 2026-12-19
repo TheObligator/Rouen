@@ -27,26 +27,31 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
         val track = prior.copy(position = roon.currentPosition)
         val position = player.currentPosition
         Prefs.remember(context, server, track)
+        val window = buffer.window(session.toString()) ?: return
         work.execute {
-            runCatching { buffer.save(dir, server, session.toString(), track, position) }
+            runCatching { window.save(dir, server, session.toString(), track, position) }
                 .onFailure { AppLog.line("PLAYER", "Resume buffer unavailable: ${it.javaClass.simpleName}") }
         }
     }
 
+    data class Audio(val uri: Uri, val start: Long, val duration: Long, val kind: String)
+
     /** File lookup runs on the cache worker. A download in the UI app uses its existing descriptor bridge. */
-    fun source(server: String, track: LastTrack): Pair<Uri, Long>? {
+    fun source(server: String, track: LastTrack): Audio? {
         if (server != Prefs.server(context)) return null
         runCatching { DownloadStore.resumeFile(context, server, track, true) }.getOrNull()?.let {
-            return Uri.fromFile(it) to track.position
+            return Audio(Uri.fromFile(it), track.position, track.length, "album")
         }
-        runCatching { buffer.load(dir, server, track) }.getOrNull()?.let { return Uri.fromFile(it.first) to it.second }
+        runCatching { buffer.load(dir, server, track) { ResumeTrace.record("clip miss $it") } }
+            .onFailure { ResumeTrace.record("clip read failed") }
+            .getOrNull()?.let { return Audio(Uri.fromFile(it.file), it.offset, it.duration, "clip") }
         runCatching { DownloadStore.resumeFile(context, server, track, false) }.getOrNull()?.let {
-            return Uri.fromFile(it) to track.position
+            return Audio(Uri.fromFile(it), track.position, track.length, "manual")
         }
         if (!PlaybackBridge.standalone) return null
         val key = DownloadPlan.key(track.album, track.artist)
         val album = runCatching { PlaybackBridge.albums(context, key).singleOrNull() }.getOrNull() ?: return null
         val hit = DownloadStore.resumeTrack(album, track) ?: return null
-        return Uri.parse("content://${PlaybackBridge.LIBRARY}/$key/${hit.n}") to track.position
+        return Audio(Uri.parse("content://${PlaybackBridge.LIBRARY}/$key/${hit.n}"), track.position, track.length, "shared")
     }
 }

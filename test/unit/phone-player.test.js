@@ -111,10 +111,18 @@ test("the phone ran out with no early STMu said: the real STMu; a session ended 
   await core.waitFor(() => core.got.some((m) => m.op === "HELO"));
   core.send("strm", req("/a", core.streamPort));
   await core.waitFor(() => core.got.some((m) => m.op === "DSCO"));
+  // DSCO marks the input ending. Make the decoder finish before the report too,
+  // so report() and its synchronous tick both see a complete segment.
+  await core.waitFor(() => p.info().timeline[0]?.ok);
   p.report({ session: 1, position: 0, state: "playing" });
   p.report({ session: 1, position: 49990, state: "ended" });
-  await core.waitFor(() => count(core, "STMu") === 1, 2000, "STMu");
+  p.report({ session: 1, position: 49990, state: "ended" });
+  core.send("strm", strm({ cmd: "q" }));
+  await core.waitFor(() => count(core, "STMf") === 1);
+  assert.equal(count(core, "STMu"), 1);
   assert.equal(sent[0].op, "open");
+  assert.equal(sent.at(-1).op, "stop");
+  assert.equal(p.info().session, null);
 });
 
 test("lossless: a new rate waits for the phone to finish the old session, then opens the next", async (t) => {

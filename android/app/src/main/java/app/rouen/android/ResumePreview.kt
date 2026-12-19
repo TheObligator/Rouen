@@ -1,6 +1,7 @@
 package app.rouen.android
 
 import org.json.JSONObject
+import kotlin.math.roundToLong
 
 /** Metadata for an idle phone. The server validates the original selection again on Play. */
 internal class ResumePreview private constructor(
@@ -17,6 +18,9 @@ internal class ResumePreview private constructor(
         now < until && (fromHome || track().matches(displayed))
 
     companion object {
+        private fun JSONObject.millis(key: String) =
+            ((optDouble(key, 0.0).takeIf { it.isFinite() } ?: 0.0).coerceIn(0.0, 86400.0) * 1000).roundToLong()
+
         fun fetch(api: Api, device: String): ResumePreview? {
             val reply = api.get("/api/phone/resume?device_id=$device&wait=1", 5000)
             if (reply.code != 200) error("resume unavailable")
@@ -37,8 +41,8 @@ internal class ResumePreview private constructor(
         fun fromZone(zone: JSONObject?): ResumePreview? {
             if (zone == null || zone.optString("state") !in setOf("paused", "stopped")) return null
             if (zone.isNull("zone_id") || zone.isNull("title") || zone.optString("title").isBlank()) return null
-            val length = zone.optLong("length").coerceIn(0L, 86400L) * 1000
-            val position = zone.optLong("seek").coerceIn(0L, 86400L) * 1000
+            val length = zone.millis("length")
+            val position = zone.millis("seek")
             return ResumePreview(JSONObject().put("live", true), zone.getString("title"),
                 zone.optString("artist", ""), zone.optString("album", ""), position, length,
                 if (zone.isNull("image_key")) null else zone.optString("image_key"))
@@ -51,8 +55,8 @@ internal class ResumePreview private constructor(
                 request.optString("zone_or_output_id").isBlank() || !request.has("offset")) return null
             val title = item.optString("line1")
             if (title.isBlank()) return null
-            val pos = item.optLong("seek_position").coerceIn(0L, 86400L) * 1000
-            val duration = item.optLong("length").coerceIn(0L, 86400L) * 1000
+            val pos = item.millis("seek_position")
+            val duration = item.millis("length")
             return ResumePreview(request, title, item.optString("line2"), item.optString("line3"),
                 if (duration > 0) pos.coerceAtMost(duration - 1) else pos, duration,
                 if (item.isNull("image_key")) null else item.optString("image_key").takeIf { it.isNotBlank() })

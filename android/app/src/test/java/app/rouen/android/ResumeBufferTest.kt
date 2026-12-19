@@ -17,13 +17,13 @@ class ResumeBufferTest {
         val song = LastTrack("Song", "Artist", "Album", 120000, 24000, "art")
         b.open("5", 0)
         val first = page(0, 0, "OpusHead") + page(1, 0, "OpusTags")
-        b.read(first, 0, 5)
-        b.read(first, 5, first.size - 5)
+        b.read("5", first, 0, 5)
+        b.read("5", first, 5, first.size - 5)
         var received = first.size.toLong()
         for (i in 1..60) {
             val data = page(i + 1, i * 48000L, "sample-$i.")
             if (i == 35) b.open("5", received)
-            b.read(data, 0, data.size)
+            b.read("5", data, 0, data.size)
             received += data.size
         }
         val dir = kotlin.io.path.createTempDirectory().toFile()
@@ -32,15 +32,15 @@ class ResumeBufferTest {
             assertNull(b.load(dir, "home", song))
             b.save(dir, "home", "5", song, 32400)
             val clip = b.load(dir, "home", song)!!
-            val raw = clip.first.readBytes().decodeToString()
+            val raw = clip.file.readBytes().decodeToString()
             assertTrue(raw.contains("sample-33."))
-            assertFalse(raw.contains("sample-30."))
+            assertFalse(raw.contains("sample-28."))
             assertFalse(raw.contains("sample-55."))
-            assertEquals(1400L, clip.second)
-            assertEquals(6400L, b.load(dir, "home", song.copy(position = 29000))!!.second)
-            assertEquals(11400L, b.load(dir, "home", song.copy(position = 34000))!!.second)
-            assertNull(b.load(dir, "home", song.copy(position = 37000)))
-            assertNull(b.load(dir, "home", song.copy(position = 22000)))
+            assertEquals(4400L, clip.offset)
+            assertEquals(9400L, b.load(dir, "home", song.copy(position = 29000))!!.offset)
+            assertEquals(14400L, b.load(dir, "home", song.copy(position = 34000))!!.offset)
+            assertNull(b.load(dir, "home", song.copy(position = 44000)))
+            assertNull(b.load(dir, "home", song.copy(position = 19000)))
             assertNull(b.load(dir, "home", song.copy(length = 100000)))
             assertNull(b.load(dir, "other", song))
             assertNull(b.load(dir, "home", song.copy(title = "Other")))
@@ -48,14 +48,44 @@ class ResumeBufferTest {
             assertNull(b.load(dir, "home", song.copy(image = "other")))
             assertTrue(java.io.File(dir, "start.json").setLastModified(System.currentTimeMillis() - 90000000))
             assertNull(b.load(dir, "home", song))
-            assertFalse(clip.first.exists())
+            assertFalse(clip.file.exists())
             b.open("5", 876L)
             b.save(dir, "home", "5", song, 32400)
             assertNull(b.load(dir, "home", song))
             b.open("6", 0)
-            b.read(ByteArray(27), 0, 27)
+            b.read("6", ByteArray(27), 0, 27)
             b.save(dir, "home", "6", song, 32400)
             assertNull(b.load(dir, "home", song))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun pauseAtSixtyPercentSurvivesPreloadAndPositionCorrection() {
+        val b = ResumeBuffer()
+        val song = LastTrack("Song", "Artist", "Album", 240000, 144000, "art")
+        fun feed(data: ByteArray) = b.read("9", data, 0, data.size)
+        b.open("9", 0)
+        feed(page(0, 0, "OpusHead") + page(1, 0, "OpusTags"))
+        for (i in 1..1700) feed(page(i + 1, i * 4800L, "page-$i."))
+        b.open("10", 0)
+        val next = b.window("10")
+        b.open("11", 0)
+        assertNull(b.window("10"))
+        b.open("10", 0)
+        assertNotSame(next, b.window("10"))
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            b.save(dir, "home", "9", song, song.position)
+            val clip = b.load(dir, "home", song)
+            assertNotNull(clip)
+            assertTrue(java.io.File(dir, "start.json").setLastModified(System.currentTimeMillis() - 180000))
+            assertEquals(clip!!.offset - 1800, b.load(dir, "home", song.copy(position = 142200))!!.offset)
+            assertNull(b.load(dir, "home", song.copy(position = 139999)))
+            assertNotNull(b.load(dir, "home", song.copy(position = 161000)))
+            assertNotNull(b.load(dir, "home", song.copy(position = 163000)))
+            assertNull(b.load(dir, "home", song.copy(position = 163001)))
+            b.select("10")
+            assertNull(b.window("9"))
+            assertNotNull(b.window("10"))
         } finally { dir.deleteRecursively() }
     }
 
@@ -63,14 +93,14 @@ class ResumeBufferTest {
         val b = ResumeBuffer()
         val song = LastTrack("Song", "Artist", "Album", 700000, 32400)
         b.open("1", 0)
-        fun feed(data: ByteArray) = b.read(data, 0, data.size)
+        fun feed(data: ByteArray) = b.read("1", data, 0, data.size)
         feed(page(0, 0, "OpusHead") + page(1, 0, "OpusTags"))
         for (i in 1..6000) feed(page(i + 1, i * 4800L, "page-$i."))
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {
             b.save(dir, "home", "1", song, song.position)
             val (file, offset) = b.load(dir, "home", song)!!
-            assertEquals(1000L, offset)
+            assertEquals(4000L, offset)
             assertTrue(file.readBytes().decodeToString().contains("page-325."))
         } finally { dir.deleteRecursively() }
     }

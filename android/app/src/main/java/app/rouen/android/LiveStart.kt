@@ -96,7 +96,8 @@ internal class LiveStart(
                 nextRefresh = elapsed + 300L
             }
             // Roon waits for actual playback before seeking the restored track.
-            if (!reported && waitingForSeek && !matched && local.isPlaying && next.playbackState == Player.STATE_READY) {
+            if (!reported && waitingForSeek && !matched && local.isPlaying) {
+                ResumeTrace.record("cached audio playing, ready for saved seek")
                 reported = true
                 audible(cmd)
             }

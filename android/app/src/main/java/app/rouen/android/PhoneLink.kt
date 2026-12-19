@@ -84,7 +84,8 @@ class PhoneLink(
             val body = identify().put("title",track.title).put("artist",track.artist).put("album",track.album)
                 .put("image",track.image).put("position",track.position)
             val reply = runCatching { api.post("/api/phone/resume-play", body, 20000) }.getOrNull()
-            done(reply?.code in 200..299, reply?.code == 409 && reply.json()?.optBoolean("refresh") == true)
+            val verdict = ResumeReply.read(reply)
+            done(verdict == ResumeReply.ACCEPTED, verdict == ResumeReply.REFRESH)
         }
     }
     private val watch = NowWatch(::readNow)
@@ -218,7 +219,7 @@ class PhoneLink(
         if (running) host.onHello(this, j)
         // A session Roon is already playing to this phone (the app restarted mid-album): picked up again. Marked as
         // Rouen's own memory of it, not Roon starting it now: it doesn't take the player from the phone's own play.
-        j.optJSONObject("open")?.let { if (running) host.onCommand(this, it.put("replay", true)) }
+        j.optJSONObject("open")?.let { if (running) host.onCommand(this, it.put("replay", true).put("zone", j.optJSONObject("zone"))) }
         return true
     }
 

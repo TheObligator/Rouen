@@ -480,7 +480,8 @@ What the probe taught, made into the player each phone gets.
     - STMt's elapsed is the position in the current Roon stream;
     - STMs when the device crosses into the next stream;
     - STMd and the early STMu as in the probe (30 s and 10 s before the stream's audio runs out);
-    - the real STMu when the device has played everything.
+    - the real STMu when the device has played everything. Send at most one STMu per segment.
+      Only an early transition may suppress the following Roon stop.
   - Between the early STMu and the next STMs, elapsed is reported as 0 (the probe's one cost, §4.1).
   - From 2.1.1-t23, if a fully decoded final segment has 1.5 seconds or less left and the
     three-second transition window has passed without another stream, finish the encoder.
@@ -1707,11 +1708,11 @@ this." Asked, they chose:
 - **Car resume (2.1.1-t25).** A Play tap reports buffering and “Starting playback…” to Media3 until
   playback starts, the request fails, the user cancels or the 20-second wait expires. Wake the existing
   command poller's retry and read the live zone and saved preview in one response. Keep the older server fallback.
-  The companion can use the UI app's download provider. On pause, keep up to 15 seconds of already received
+  The companion can use the UI app's download provider. On pause, keep up to 22 seconds of already received
   Opus audio and a short decoder lead-in in the player's private cache. This single temporary file expires
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
-  in Server & playback for players older than t34, which includes offline PC resume,
+  in Server & playback for players older than t35, which includes faster paused-song resumes, offline PC resume,
   event-driven song changes, byte-accurate stream recovery, and the 2 s startup buffer. Keep
   installation manual because replacing the player stops playback.
 - **Preview to playback:** Keep the preview visible through the stream opening and the first matching live
@@ -1868,7 +1869,7 @@ support. Resolve the device to one ungrouped zone before assigning a listener. O
 continue to use the zone list. Only a definite refusal before dispatch permits a second request.
 
 The phone may checkpoint already received audio every ten seconds during playback, as well as
-on pause. Keep one private clip for up to 24 hours with up to 15 seconds ahead at the checkpoint.
+on pause. Keep one private clip for up to 24 hours with up to 22 seconds ahead at the checkpoint.
 Use whole Opus pages or fixed-block FLAC frames. The clip remains bound to the server, song and
 position. Retain Opus by elapsed samples and bytes so 100 ms pages work with long buffers.
 A matching cached start can keep playing while a second paused decoder prepares live audio.
@@ -1880,6 +1881,17 @@ The car reports a pending request immediately. A confirmed track change can ackn
 selection within the same session. The main browser transport marks a pending request until
 the zone confirms, the request fails, or the deadline expires. A second tap requests pause.
 
+### Resuming the paused song (2.1.1-t35)
+
+On explicit Play, wake the current stream and resume a ready player locally while sending
+the transport command. Keep the recent-contact and buffer checks during a route change.
+A successful fast resume validates the displayed recording and position for this request only.
+Use a matching prepared clip or completed file while the live decoder catches up. A paused
+replay can use the clip on a pending Play when the same hello confirms the position.
+Keep fractional seconds and check the stored audio bounds while Media3 measures the duration.
+Preloading the next song must leave the current clip available. Keep one active window and
+one for the next load. Capture the resume path and output timing without track or account data.
+
 ### Car startup and reconnects (2.1.1-t28)
 
 Keep one short-lived explicit Play while a fresh session reconnects. The same buffered
@@ -1889,7 +1901,7 @@ in parallel with the home probe and reports readiness to the companion. Only a c
 route determines transfers. Use connection events to wake registration and browsing.
 
 Prefer local starts with a verified position inside the clip, at least three seconds remaining
-and up to one second of pre-roll, including FLAC. Keep the 15 second lookahead and 24 hour expiry.
+and up to four seconds of pre-roll, including FLAC. Keep the 22 second lookahead and 24 hour expiry.
 Confirm the live track independently from artwork. During saved-track recovery tell the server
 when matching cached audio is actually running so Roon can progress to its seek. A new decoder
 rejoining a long session can request a framed suffix with its own stream clock. Reports remain

@@ -90,6 +90,7 @@ class PlaybackBridge : ContentProvider() {
                 putString("settings", JSONObject(values).toString())
                 putString("cookie", Way.sessionValue(cookie))
                 putBoolean("visible", visible)
+                putBoolean("logging", AppLog.on)
             }
             val zone = send(c, ENGINE, "configure", args) ?: return false
             Prefs.setRoonZone(c, zone)
@@ -196,6 +197,7 @@ class PlaybackBridge : ContentProvider() {
     }
 
     private fun configure(c: Context, data: Bundle): String {
+        ResumeTrace.enable(data.getBoolean("logging"))
         val settings = JSONObject(data.getString("settings")!!)
         val old = Prefs.server(c)
         val previousName = Prefs.name(c)
@@ -221,6 +223,11 @@ class PlaybackBridge : ContentProvider() {
     }
 
     private fun control(c: Context, method: String, data: Bundle): String {
+        if (method == "resumeTrace") return ResumeTrace.snapshot()
+        if (method == "resumeLogging") {
+            ResumeTrace.enable(data.getString("arg0") == "true")
+            return ""
+        }
         val phone = RouenPhone(c).apply { origin = PageRelay.ADDRESS }
         fun arg(i: Int) = data.getString("arg$i")
         return when (method) {

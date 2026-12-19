@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t35] — 2026-12-18
+
+- Android Auto can resume a paused song from the phone while Roon reconnects. Keep the pause position to the millisecond, protect the current song when preloading the next one, and use matching audio after server confirmation. Logging now includes the resume path and playback timing. Update the Android app and Rouen Playback if installed.
+- The playback worker now reports each track ending once, even if the decoder finishes just as the phone reaches the end. Update the pinned worker when listening is idle.
+
 ## [2.1.1-t34] — 2026-12-18
 
 - Android Auto now receives song changes as soon as Roon reports them, including tracks that share album artwork. Update the server, Android app and Rouen Playback if installed.

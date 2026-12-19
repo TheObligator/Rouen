@@ -8,10 +8,59 @@ import org.json.JSONObject
 /**
  * Reuse audio already in flight while a paused phone rejoins Roon. Rouen's Opus
  * encoder sends independent Ogg pages. Lossless uses fixed FLAC frames. Keep at most
- * one load-ahead window in memory and one short, expiring start in private cache.
+ * the playing and preloaded streams in memory and one short, expiring start in private cache.
  * Never request more music, or treat a stream as a downloadable album.
  */
 internal class ResumeBuffer {
+    private var active = ""
+    private val windows = mutableMapOf<String, ResumeWindow>()
+
+    // Media3 may read the next item before the current one is paused.
+    @Synchronized fun select(id: String?) {
+        active = id.orEmpty()
+        windows.keys.retainAll(setOf(active))
+    }
+
+    @Synchronized fun open(id: String, offset: Long) {
+        if (active.isEmpty()) active = id
+        if (id != active) windows.keys.retainAll(setOf(active, id))
+        windows.getOrPut(id) { ResumeWindow() }.open(id, offset)
+    }
+
+    @Synchronized fun window(id: String) = windows[id]
+    fun read(id: String, bytes: ByteArray, offset: Int, count: Int) {
+        window(id)?.read(id, bytes, offset, count)
+    }
+
+    fun save(dir: File, server: String, id: String, song: LastTrack, position: Long) =
+        window(id)?.save(dir, server, id, song, position)
+
+    data class Clip(val file: File, val offset: Long, val duration: Long)
+
+    fun load(dir: File, server: String, song: LastTrack, miss: (String) -> Unit = {}): Clip? {
+        fun unavailable(reason: String): Clip? { miss(reason); return null }
+        val meta = File(dir, "start.json")
+        if (!meta.isFile) return unavailable("no clip")
+        if (System.currentTimeMillis() - meta.lastModified() !in 0..86_400_000L) {
+            meta.delete()
+            File(dir, "start.ogg").delete()
+            File(dir, "start.flac").delete()
+            return unavailable("expired")
+        }
+        val raw = meta.readText()
+        val saved = LastTrack.decode(raw, server) ?: return unavailable("invalid metadata")
+        if (!song.matches(saved) || kotlin.math.abs(song.length - saved.length) > 3000) return unavailable("recording changed")
+        if (song.position - saved.position < -4000) return unavailable("before clip")
+        val details = JSONObject(raw)
+        val audio = File(dir, if (details.optString("type") == "flac") "start.flac" else "start.ogg")
+        val offset = details.getLong("offset") + song.position - saved.position
+        if (offset < 0 || offset + 3000 > details.optLong("duration", 0L)) return unavailable("outside playable window")
+        if (!audio.isFile || audio.length() != details.getLong("bytes")) return unavailable("missing or incomplete file")
+        return Clip(audio, offset, details.getLong("duration"))
+    }
+}
+
+internal class ResumeWindow {
     private data class Page(val bytes: ByteArray, val start: Long, val end: Long)
     private val pages = ArrayDeque<Page>()
     private val headers = mutableListOf<ByteArray>()
@@ -36,8 +85,6 @@ internal class ResumeBuffer {
         used = 0
         target = 27
     }
-
-    @Synchronized fun read(bytes: ByteArray, offset: Int, count: Int) = read(session, bytes, offset, count)
 
     @Synchronized fun read(id: String, bytes: ByteArray, offset: Int, count: Int) {
         if (session.isEmpty() || id != session) return
@@ -102,7 +149,7 @@ internal class ResumeBuffer {
         if (remaining < 3000 || position < 0) return
         val lossless = synchronized(this) {
             if (session != id) return
-            flac?.clip(position, minOf(15000L, remaining - 500), minOf(position, song.position, 1000L))
+            flac?.clip(position, minOf(22000L, remaining - 500), minOf(position, song.position, 4000L))
         }
         if (lossless != null) {
             store(dir, server, song, lossless.offset, lossless.duration, "flac", lossless.write)
@@ -111,7 +158,7 @@ internal class ResumeBuffer {
         val (head, body) = synchronized(this) {
             if (session != id || headers.size != 2) return
             headers.toList() to pages.filter {
-                it.end > (position - 1000) * 48 && it.end <= (position + minOf(15000L, remaining - 500)) * 48
+                it.end > (position - 4000) * 48 && it.end <= (position + minOf(22000L, remaining - 500)) * 48
             }
         }
         val start = body.firstOrNull()?.start ?: return
@@ -145,26 +192,6 @@ internal class ResumeBuffer {
         File(dir, if (type == "ogg") "start.flac" else "start.ogg").delete()
         meta.writeText(JSONObject(song.encode(server)).put("type",type).put("duration",duration).put("offset", offset)
             .put("bytes", data.length()).toString())
-    }
-
-    fun load(dir: File, server: String, song: LastTrack): Pair<File, Long>? {
-        val meta = File(dir, "start.json")
-        if (!meta.isFile) return null
-        if (System.currentTimeMillis() - meta.lastModified() !in 0..86_400_000L) {
-            meta.delete()
-            File(dir, "start.ogg").delete()
-            File(dir, "start.flac").delete()
-            return null
-        }
-        val raw = meta.readText()
-        val saved = LastTrack.decode(raw, server) ?: return null
-        if (!song.matches(saved) || song.position - saved.position < -1500 ||
-            kotlin.math.abs(song.length - saved.length) > 3000) return null
-        val details = JSONObject(raw)
-        val audio = File(dir, if (details.optString("type") == "flac") "start.flac" else "start.ogg")
-        val offset = details.getLong("offset") + song.position - saved.position
-        if (offset < 0 || offset + 3000 > details.optLong("duration", 0L) || !audio.isFile || audio.length() != details.getLong("bytes")) return null
-        return audio to offset
     }
 
     companion object {

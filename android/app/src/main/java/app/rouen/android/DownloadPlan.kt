@@ -32,6 +32,11 @@ object DownloadPlan {
         return (start until titles.size).toList() + (0 until start).toList()
     }
 
+    internal fun takeNext(titles: List<String>, order: MutableList<Int>, current: String): Int {
+        val priority = order.indexOfFirst { titles[it].trim().equals(current.trim(), true) }
+        return order.removeAt(priority.coerceAtLeast(0))
+    }
+
     fun query(title: String, artist: String): String = "title=" + enc(title) + "&artist=" + enc(artist)
 
     /** Track [n]'s file, as Rouen sends it: the ending its file has, or .ogg for Opus. */
