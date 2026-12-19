@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a pending Rouen playback worker update
+
+[Timer]
+OnActiveSec=15s
+OnUnitInactiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

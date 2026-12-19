@@ -73,7 +73,7 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
   const valid = { cookie: "rouen_session=" + token };
   const id = "b".repeat(32), link = "c".repeat(32);
   const advisory = "Some peers are advertising routes but --accept-routes is false";
-  const tailscale = { status: () => ({ enabled: true, health: [advisory, "DNS failure"] }), address: () => "http://100.64.0.1:3399" };
+  const tailscale = { status: () => ({ enabled: true, online: true, serving: true, health: [advisory, "DNS failure"] }), address: () => "http://100.64.0.1:3399" };
   let push, audio, players = 0, position;
   const { socket, entry, devices } = serve({ dir, port: 0, express, tailscale, makePlayer(o, send) {
     players++;
@@ -94,7 +94,7 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
       next();
     });
     app.use((req, res, next) => req.headers.cookie === "test=1" ? next() : res.sendStatus(401));
-    const o = { host: () => "127.0.0.1", zones: () => ({ phone: { display_name: "Rouen Test", zone_id: "phone", state:"paused",
+    const o = { idleMs: () => 70000, host: () => "127.0.0.1", zones: () => ({ phone: { display_name: "Rouen Test", zone_id: "phone", state:"paused",
         now_playing:{three_line:{line1:"A",line2:"B",line3:"C"},seek_position:12} } }),
       control: (z, op, done) => { actions.push([z, op]); done(null); } };
     // The startup middleware must run before the worker routes it wraps.
@@ -126,7 +126,17 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
       body: body && JSON.stringify({ device_id: id, link_id: link, ...body }) });
   }
   assert.deepEqual((await (await call("tailscale")).json()).health, ["DNS failure"]);
+  const maintenance = () => new Promise((resolve, reject) => {
+    http.get({ socketPath: path.join(dir, "maintenance.sock"), path: "/idle" }, res => {
+      let raw = "";
+      res.on("data", part => { raw += part; });
+      res.on("end", () => resolve(JSON.parse(raw)));
+    }).on("error", reject);
+  });
+  assert.equal((await fetch(base + "/idle")).status, 401);
+  assert.deepEqual(await maintenance(), { ready: true, idle: true });
   const hello = await (await call("phone/hello", { name: "Test", quality: "opus", startup:true })).json();
+  assert.deepEqual(await maintenance(), { ready: true, idle: false });
   assert.equal(hello.away_address, tailscale.address());
   assert.equal(hello.resume_play,true);
   assert.equal(hello.zone.zone_id,"phone");

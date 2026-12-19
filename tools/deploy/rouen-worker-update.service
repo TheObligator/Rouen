@@ -1,0 +1,8 @@
+[Unit]
+Description=Update Rouen playback worker when listening is idle
+After=rouen-update.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/rouen-update --worker-only
+TimeoutStartSec=6min

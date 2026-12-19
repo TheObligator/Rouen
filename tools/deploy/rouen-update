@@ -249,7 +249,124 @@ def deploy(old,image,sha):
     docker('rm',cid)
     print('Verified revision',sha)
 
-def main(check):
+# Probe the app over its private socket. It watches every Roon zone change
+# and queries the actual worker for open streams, preloads and Tailscale.
+PROBE = """
+const req = require("node:http").get({
+  socketPath: process.env.ROUEN_PLAYBACK_DIR + "/maintenance.sock", path: "/idle"
+}, res => {
+  if (res.statusCode !== 200) process.exit(1);
+  res.pipe(process.stdout);
+});
+req.on("error", () => process.exit(1));
+req.setTimeout(3000, () => req.destroy());
+"""
+
+def worker_status(app):
+    try:
+        raw = subprocess.check_output(['docker','exec',app,'node','-e',PROBE],
+                                      timeout=6, stderr=subprocess.PIPE)
+        state = json.loads(raw)
+        if isinstance(state,dict) and state.get('ready') is True:
+            return 'idle' if state.get('idle') is True else 'busy'
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return 'unavailable'
+
+def verify_worker(j):
+    # Missing or never-started candidate after a host restart: restore immediately.
+    candidate = inspect(PLAYER)
+    require(candidate['Image']==j['image'] and candidate['State']['Running'] and
+            candidate['Config']['Labels'].get('rouen.transaction')==j['backup'])
+    verify(j['app'])
+    for _ in range(15):
+        if worker_status(j['app']) != 'unavailable':
+            d = inspect(PLAYER)
+            require(d['Image']==j['image'] and d['Config']['Labels']['rouen.transaction']==j['backup']
+                    and d['RestartCount']==0 and player_identity()[0]==d['Id'])
+            return
+        time.sleep(2)
+    raise RuntimeError()
+
+def rollback_worker(j):
+    global stage
+    stage = 'worker rollback'
+    old = inspect(j['id'])
+    if old['Name']!='/'+PLAYER:
+        remove_candidate(PLAYER,j['backup'])
+        docker('rename',j['id'],PLAYER)
+    if not old['State']['Running']:
+        docker('start',j['id'])
+    verify(j['app'])
+    require(player_identity()[0]==j['id'])
+    # Avoid repeatedly bouncing the gateway on a bad release.
+    (ROOT/'worker-failed').write_text(j['image'])
+    JOURNAL.unlink()
+    print('Previous playback worker restored')
+
+def finish_worker(j):
+    JOURNAL.unlink()
+    print('Playback worker verified',j['revision'])
+    docker('rm',j['id'])
+
+def recover_worker(j):
+    # A kill after startup must not interrupt music that has since resumed.
+    if inspect(j['id'])['Name']!='/'+PLAYER:
+        try:
+            verify_worker(j)
+        except (ValueError, RuntimeError, subprocess.CalledProcessError):
+            pass
+        else:
+            return finish_worker(j)
+    rollback_worker(j)
+
+def update_worker(app):
+    global stage
+    stage = 'worker preflight'
+    env = config(app)
+    require(split(env) and env.get('ROUEN_IMAGE_MANAGED')=='1')
+    image = app['Image']
+    sha = app['Config']['Labels'][REV]
+    require(re.fullmatch('[0-9a-f]{40}',sha))
+    old = inspect(PLAYER)
+    if old['Image']==image:
+        print('Playback worker already current',sha)
+        return
+    failed = ROOT/'worker-failed'
+    if failed.exists() and failed.read_text()==image and time.time()-failed.stat().st_mtime < 3600:
+        print('Playback worker retry deferred after rollback')
+        return
+    status = worker_status(app['Id'])
+    if status!='idle':
+        print('Playback worker deferred:',status)
+        return
+    # Reuse the exact immutable image that passed the app release transaction.
+    docker('run','--rm','--network','none','--label',LABEL,'--entrypoint','node',image,
+           '-e', "require('./lib/playback/service');require('express');require('ffmpeg-static')")
+    require(ready(app['Id']) and player_identity()==(old['Id'],old['State']['StartedAt']))
+    j = dict(kind='worker',app=app['Id'],id=old['Id'],backup='worker-'+os.urandom(12).hex(),
+             image=image,revision=sha)
+    # Never use the app's during-playback override or stale log evidence here.
+    if worker_status(app['Id'])!='idle':
+        print('Playback worker deferred: idle no longer confirmed')
+        return
+    record(j)
+    try:
+        stage = 'worker replacement'
+        docker('stop','-t','5',old['Id'])
+        docker('rename',old['Id'],PLAYER+'-previous-'+old['Id'][:12])
+        new = create(PLAYER,image,env,j['backup'])
+        docker('start',new)
+        stage = 'worker verification'
+        verify_worker(j)
+    except BaseException:
+        failed_stage = stage
+        rollback_worker(j)
+        stage = failed_stage
+        raise
+    finish_worker(j)
+
+def main(check,worker=False):
     global stage
     os.umask(0o077)
     ROOT.mkdir(parents=True,exist_ok=True)
@@ -261,8 +378,17 @@ def main(check):
             return
         if JOURNAL.exists():
             require(not check)
+            pending = json.loads(JOURNAL.read_text())
+            if pending.get('kind')=='worker':
+                return recover_worker(pending)
+            if worker:
+                print('Playback worker deferred: pending app transaction')
+                return
             return rollback()
         old = inspect(NAME)
+        if worker:
+            require(not check)
+            return update_worker(old)
         env = config(old)
         require(ready(old['Id']))
         current = old['Config']['Labels'].get(REV)
@@ -300,7 +426,7 @@ def main(check):
 
 if __name__=='__main__':
     try:
-        require(sys.argv[1:] in ([],['--check']))
-        main(bool(sys.argv[1:]))
+        require(sys.argv[1:] in ([],['--check'],['--worker-only']))
+        main('--check' in sys.argv,'--worker-only' in sys.argv)
     except Exception as e:
         sys.exit('Update failed during '+stage+' ('+type(e).__name__+')')

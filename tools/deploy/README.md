@@ -14,14 +14,39 @@ moves playback out of the old process and can interrupt a current stream once.
 
 The updater starts `rouen-playback` from the first compatible verified image. It checks
 that the container ID and start time stay the same across later app releases.
-The app and playback service must share a trusted data volume. Neither socket should
+The app and playback service must share a trusted data volume. No private socket should
 be exposed on the network. Verify the public HTML page, Roon pairing, the phone's
 queue and the Tailscale connection after installation. The listener's health probe
 alone cannot establish that the app has restarted.
 
-The playback image stays pinned across app deployments. Changes to the playback service,
-including its dependencies, require separate maintenance when listening is idle. Keep the
-private protocol compatible with the installed player. The app rollback archive deliberately
-excludes the live `phone`, `tailscale` and `playback` directories. Include them in a separate
-offline backup for disaster recovery. An interrupted deployment leaves a journal and the
-next update rolls it back before attempting another release.
+## Idle playback updates
+
+Install the host files from the same verified revision as the app. From the repository root run
+
+```sh
+install -Dm700 tools/deploy/rouen-update "$HOME/.local/bin/rouen-update"
+install -Dm644 tools/deploy/rouen-worker-update.service "$HOME/.config/systemd/user/rouen-worker-update.service"
+install -Dm644 tools/deploy/rouen-worker-update.timer "$HOME/.config/systemd/user/rouen-worker-update.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now rouen-worker-update.timer
+```
+
+Keep the hourly app timer enabled. The worker stays pinned during each app deployment.
+The separate timer runs `rouen-update --worker-only` every two minutes under the same lock.
+It compares local Docker image IDs and uses the running app's exact image. It never fetches
+a release or restarts the app. To request an extra check use
+`systemctl --user start rouen-worker-update.service`. Inspect the result with
+`journalctl --user -u rouen-worker-update.service -n 20`.
+
+The private `maintenance.sock` reports readiness and idle state. Require a complete Roon
+subscription with all zones paused or stopped for 60 seconds, no active or pending phone
+streams and a healthy Tailscale connection when enabled. A missing or uncertain reading
+defers the swap, even with the app's during-playback override. The worker owns the public
+gateway, so allow a brief loss of access during replacement.
+
+Keep the private protocol compatible with the previous worker. The worker transaction
+keeps the old container until the new gateway, app HTML, private worker connection, Roon
+subscription and Tailscale check pass. Failure restores the previous worker and delays
+another attempt on that image for one hour. The next timer run recovers an interrupted
+worker transaction. The app rollback archive excludes the live `phone`, `tailscale` and
+`playback` directories. Include them in a separate offline backup for disaster recovery.

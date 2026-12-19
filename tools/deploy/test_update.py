@@ -84,5 +84,126 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual((root/name/'active').read_text(), 'playing')
 
 
+
+class WorkerTest(unittest.TestCase):
+    def setUp(self):
+        loader = importlib.machinery.SourceFileLoader('worker_update', str(Path(__file__).with_name('rouen-update')))
+        self.u = u = importlib.util.module_from_spec(importlib.util.spec_from_loader('worker_update',loader))
+        loader.exec_module(u)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        u.ROOT = Path(tmp.name)
+        u.JOURNAL = u.ROOT/'pending'
+        u.ALLOW_DURING_PLAYBACK = True
+        self.app = dict(Id='app', Image='target', Config=dict(Labels={u.REV:'a'*40}))
+        self.old = dict(Id='old', Image='original', Name='/'+u.PLAYER,
+                        State=dict(Running=True, StartedAt='before'))
+        self.new = dict(Id='new', Image='target', RestartCount=0,
+                        State=dict(Running=False, StartedAt='after'))
+        self.current = self.old
+        u.config = Mock(return_value=dict(TZ='UTC', ROUEN_PLAYBACK_DIR=u.SOCKETS, ROUEN_IMAGE_MANAGED='1'))
+        u.inspect = Mock(side_effect=lambda name: {u.NAME:self.app, u.PLAYER:self.current, 'old':self.old, 'new':self.new}[name])
+        u.player_identity = Mock(side_effect=lambda: (self.current['Id'],self.current['State']['StartedAt']))
+        u.docker = Mock(side_effect=self.docker)
+        u.ready = Mock(return_value=True)
+        u.verify = Mock()
+        u.worker_status = Mock(return_value='idle')
+        u.create = Mock(side_effect=self.create)
+        u.fetch = Mock(side_effect=AssertionError('no release request on a worker tick'))
+        u.remove_candidate = Mock()
+        self.addCleanup(u.os.umask, u.os.umask(0o077))
+
+    def docker(self, op, *args):
+        if op in ('start','stop'):
+            self.u.inspect(args[-1])['State']['Running'] = op=='start'
+        if op=='rename':
+            self.u.inspect(args[0])['Name'] = '/'+args[1]
+            if args[1]==self.u.PLAYER:
+                self.current = self.old
+
+    def create(self,name,image,env,transaction):
+        self.assertEqual((name,image),(self.u.PLAYER,'target'))
+        self.new.update(Name='/'+name, Config=dict(Labels={'rouen.transaction':transaction}))
+        self.current = self.new
+        return 'new'
+
+    def tick(self):
+        self.u.main(False,worker=True)
+
+    def test_current_never_probes_or_restarts(self):
+        self.old['Image'] = 'target'
+        self.tick()
+        self.u.worker_status.assert_not_called()
+        self.u.docker.assert_not_called()
+
+    def test_during_playback_override_never_applies_to_worker(self):
+        for result in ('busy','unavailable'):
+            self.u.worker_status.return_value = result
+            self.tick()
+        self.u.docker.assert_not_called()
+        self.assertFalse(self.u.JOURNAL.exists())
+
+    def test_play_started_during_preflight_then_later_idle_tick(self):
+        u = self.u
+        u.worker_status.side_effect = ['idle','busy','idle','idle','busy']
+        self.tick()
+        self.assertEqual([c.args[0] for c in u.docker.call_args_list],['run'])
+        self.tick()
+        self.assertEqual([c.args[0] for c in u.docker.call_args_list],['run','run','stop','rename','start','rm'])
+        u.docker.assert_any_call('stop','-t','5','old')
+        u.verify.assert_called_once_with('app')
+        self.assertFalse(u.JOURNAL.exists())
+        self.assertTrue(self.new['State']['Running'])
+        self.tick()
+        u.create.assert_called_once()
+
+    def test_verification_failure_restores_worker_only_and_backs_off(self):
+        u = self.u
+        u.verify.side_effect = [RuntimeError(),None]
+        with self.assertRaises(RuntimeError):
+            self.tick()
+        self.assertTrue(self.old['State']['Running'])
+        self.assertEqual(self.old['Name'],'/'+u.PLAYER)
+        u.remove_candidate.assert_called_once_with(u.PLAYER,self.new['Config']['Labels']['rouen.transaction'])
+        self.assertFalse(u.JOURNAL.exists())
+        self.tick()
+        u.create.assert_called_once()
+
+    def test_crash_after_start_verifies_running_candidate_without_a_restart(self):
+        u = self.u
+        self.old.update(Name='/previous')
+        self.old['State']['Running'] = False
+        self.create(u.PLAYER,'target',{},'worker-1')
+        self.new['State']['Running'] = True
+        u.record(dict(kind='worker',app='app',id='old',backup='worker-1',image='target',revision='a'*40))
+        u.worker_status.return_value = 'busy'
+        self.tick()
+        u.docker.assert_called_once_with('rm','old')
+        self.assertFalse(u.JOURNAL.exists())
+
+    def test_interrupted_stop_recovers_even_when_public_gateway_is_down(self):
+        u = self.u
+        self.old['State']['Running'] = False
+        u.record(dict(kind='worker',app='app',id='old',backup='worker-1',image='target'))
+        self.tick()
+        u.docker.assert_called_once_with('start','old')
+        self.assertFalse(u.JOURNAL.exists())
+
+    def test_worker_timer_leaves_app_journal_to_the_app_updater(self):
+        u = self.u
+        u.record(dict(id='app',backup='app-backup'))
+        self.tick()
+        u.docker.assert_not_called()
+        self.assertTrue(u.JOURNAL.exists())
+
+    def test_check_mode_cannot_recover_or_install_a_worker(self):
+        u = self.u
+        u.record(dict(kind='worker',id='old'))
+        with self.assertRaises(ValueError):
+            u.main(True)
+        u.docker.assert_not_called()
+        self.assertTrue(u.JOURNAL.exists())
+
+
 if __name__ == '__main__':
     unittest.main()
