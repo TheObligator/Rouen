@@ -5,6 +5,8 @@ import java.io.File
 
 /** The queue is a hint for downloads, never a local playback command. */
 internal object SongCache {
+    fun bufferedToEnd(remaining: Long, reserve: Long) = remaining > 0 && reserve >= remaining
+
     fun upcoming(current: LastTrack, reply: JSONObject?): List<LastTrack>? {
         val items = reply?.optJSONArray("items") ?: return null
         fun song(index: Int): LastTrack? {

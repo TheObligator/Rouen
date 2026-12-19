@@ -23,7 +23,7 @@ internal class LiveStart(
     private val refresh: () -> Unit,
     private val audible: (JSONObject) -> Unit,
     private val buffering: (JSONObject) -> Unit,
-    private val progress: (JSONObject, Long, Long) -> Unit,
+    private val progress: (JSONObject, Long, Long, Long) -> Unit,
     private val fallback: (JSONObject) -> Unit
 ) {
     private var warming: ExoPlayer? = null
@@ -40,6 +40,8 @@ internal class LiveStart(
     fun confirmed() = pending != null && matched && (warming?.bufferedPosition ?: 0L) > 0
     fun hasReserve() = confirmed() && (warming?.totalBufferedDuration ?: 0L) >= 30000
 
+    fun sessionId() = pending?.opt("session")
+    fun sessionOrigin() = pending?.optLong("origin") ?: 0L
     fun owns(id: Any?) = pending?.opt("session") == id && warming != null
 
     fun preload(id: Any, url: String) {
@@ -230,7 +232,7 @@ internal class LiveStart(
                 }
                 if (keep) {
                     if (elapsed >= nextProgress && local.isPlaying && (retained != null || next.bufferedPosition > base)) {
-                        progress(cmd, at, fileLeft)
+                        progress(cmd, at, fileLeft, next.bufferedPosition)
                         nextProgress = elapsed + 1000L
                     }
                     main.postDelayed({ check() }, if (fileLeft > 1500L) 150L else 20L)
@@ -246,7 +248,7 @@ internal class LiveStart(
                 }
             }
             if (matched && compared && elapsed >= nextProgress && local.isPlaying && (retained != null || next.bufferedPosition > base)) {
-                progress(cmd, at, fileLeft)
+                progress(cmd, at, fileLeft, next.bufferedPosition)
                 nextProgress = elapsed + 1000L
             }
             main.postDelayed({ check() }, if (target < 0) 40 else 10)

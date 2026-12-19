@@ -11,7 +11,20 @@ import java.util.concurrent.ExecutorService
 internal class ResumeCache(private val context: Context, private val buffer: ResumeBuffer, private val work: ExecutorService) {
     private val dir = File(context.cacheDir, "resume")
 
+    private val queued = File(context.cacheDir, "resume-next")
     private var nextSave = 0L
+
+    fun saveNext(server: String, entry: NextSong.Entry) {
+        if (work.isShutdown || server != Prefs.server(context)) return
+        val window = buffer.window(entry.session) ?: return
+        work.execute {
+            runCatching {
+                if (server != Prefs.server(context) ||
+                    DownloadStore.resumeFile(context, server, entry.track, true) != null) return@execute
+                window.save(queued, server, entry.session, entry.track, entry.position)
+            }.onFailure { ResumeTrace.record("next recording unavailable") }
+        }
+    }
     fun checkpoint(player: Player, roon: RoonPlayer?, session: Any?) {
         val now = android.os.SystemClock.elapsedRealtime()
         if (session == null || !player.isPlaying || now < nextSave) return
@@ -46,10 +59,12 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
             return Audio(Uri.fromFile(it), track.position, track.length, "manual")
         }
         if (PlaybackBridge.standalone) shared(context, track)?.let { return it }
-        runCatching { buffer.load(dir, server, track) { ResumeTrace.record("clip miss $it") } }
-            .onFailure { ResumeTrace.record("clip read failed") }
-            .getOrNull()?.let { return Audio(Uri.fromFile(it.file), it.offset, it.duration, "clip") }
-        return null
+        return listOf(dir, queued).mapNotNull { slot ->
+            runCatching { buffer.load(slot, server, track) }
+                .onFailure { ResumeTrace.record("clip read failed") }.getOrNull()
+        }.maxByOrNull { it.duration - it.offset }?.let {
+            Audio(Uri.fromFile(it.file), it.offset, it.duration, if (it.file.parentFile == queued) "next" else "clip")
+        }
     }
 
     private fun shared(context: Context, track: LastTrack): Audio? {

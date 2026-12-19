@@ -134,6 +134,31 @@ class ResumeBufferTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun nextSongKeepsItsOwnOffsetWithoutReplacingTheCurrentRecording() {
+        val b = ResumeBuffer()
+        b.open("1", 0)
+        fun feed(data: ByteArray) = b.read("1", data, 0, data.size)
+        feed(page(0, 0, "OpusHead") + page(1, 0, "OpusTags"))
+        for (i in 1..2600) feed(page(i + 1, i * 4800L, "page-$i."))
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        val queued = java.io.File(dir,"next")
+        try {
+            val one = LastTrack("One","Artist","Album",120025,72000)
+            val two = LastTrack("Two","Other","Album B",120000,0)
+            b.save(dir,"home","1",one,72000)
+            val original = b.load(dir,"home",one)!!.file.readBytes()
+            b.save(queued,"home","1",two,120025)
+            val resumed = ResumeBuffer()
+            val next = resumed.load(queued,"home",two)!!
+            assertEquals(25L, next.offset)
+            assertEquals(51025L, resumed.load(queued,"home",two.copy(position=51000))!!.offset)
+            assertArrayEquals(original, resumed.load(dir,"home",one)!!.file.readBytes())
+            assertNull(resumed.load(queued,"other",two))
+            assertNull(resumed.load(queued,"home",one))
+            assertNull(resumed.load(queued,"home",two.copy(title="Reordered")))
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun shortPagesRetainTheFullLoadAheadWindow() {
         val b = ResumeBuffer()
         val song = LastTrack("Song", "Artist", "Album", 700000, 32400)

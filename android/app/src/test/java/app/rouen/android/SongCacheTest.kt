@@ -8,6 +8,13 @@ import java.io.File
 class SongCacheTest {
     private val song = LastTrack("A", "Artist", "One", 240000, 50000, "art")
 
+    @Test fun partialReserveIsNotACompletedSong() {
+        assertFalse(SongCache.bufferedToEnd(120000, 30000))
+        assertFalse(SongCache.bufferedToEnd(0, 30000))
+        assertTrue(SongCache.bufferedToEnd(120000, 120000))
+        assertTrue(SongCache.bufferedToEnd(120000, 121000))
+    }
+
     @Test fun onlyTwoVerifiedSuccessorsInQueueOrder() {
         val response = JSONObject("""{"items":[
             {"title":"A","subtitle":"Artist","album":"One","length":240,"image_key":"art"},

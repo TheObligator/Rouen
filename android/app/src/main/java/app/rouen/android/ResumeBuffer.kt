@@ -8,7 +8,7 @@ import org.json.JSONObject
 /**
  * Reuse audio already in flight while a paused phone rejoins Roon. Rouen's Opus
  * encoder sends independent Ogg pages. Lossless uses fixed FLAC frames. Keep at most
- * the playing and preloaded streams in memory and one expiring song in private cache.
+ * the playing and preloaded streams in memory and two expiring songs in private cache.
  * Never request more music, or treat a stream as a downloadable album.
  */
 internal class ResumeBuffer {
@@ -77,7 +77,7 @@ internal class ResumeWindow {
     @Volatile private var generation = 0L
     private data class Saved(val generation: Long, val server: String, val song: LastTrack,
                              val start: Long, val end: Long, val bytes: Long, val modified: Long)
-    private var saved: Saved? = null
+    private val snapshots = mutableMapOf<File, Saved>()
 
     @Synchronized fun open(id: String, offset: Long) {
         if (id == session && offset > 0 && nextByte == offset) return
@@ -192,7 +192,10 @@ internal class ResumeWindow {
         val (head, body) = synchronized(this) {
             if (session != id || headers.size != 2) return
             headers.toList() to pages.filter {
-                it.start >= (position - song.position) * 48 && it.end <= (position + remaining) * 48
+                // At a non-page-aligned boundary retain the straddling page
+                // for decoding and start playback inside it at the saved offset.
+                (if (song.position == 0L) it.end > position * 48 else it.start >= (position - song.position) * 48) &&
+                    it.end <= (position + remaining) * 48
             }
         }
         val start = body.firstOrNull()?.start ?: return
@@ -220,7 +223,7 @@ internal class ResumeWindow {
         val meta = File(dir, "start.json")
         val start = position - offset
         val end = start + duration
-        val old = saved
+        val old = snapshots[dir]
         // Do not rewrite tens of MB every ten seconds when only the playhead moved.
         if (old != null && old.generation == revision && old.server == server && old.song.matches(song) &&
             old.song.length == song.length && old.start <= start && old.end >= end &&
@@ -236,7 +239,7 @@ internal class ResumeWindow {
         File(dir, if (type == "ogg") "start.flac" else "start.ogg").delete()
         meta.writeText(JSONObject(song.encode(server)).put("type",type).put("duration",duration).put("offset", offset)
             .put("bytes", data.length()).toString())
-        saved = Saved(revision, server, song.copy(position = song.position - offset), start, end, data.length(), data.lastModified())
+        snapshots[dir] = Saved(revision, server, song.copy(position = song.position - offset), start, end, data.length(), data.lastModified())
     }
 
     companion object {

@@ -48,6 +48,8 @@ class PhoneLink(
         fun onHello(source: PhoneLink, answer: JSONObject)
         /** Rouen did not answer at [Api.base] (nothing there, or no network). Called on the link's thread. */
         fun onUnreachable()
+        /** Confirmed segment boundary in response to a recent playback report. */
+        fun onNextAudio(source: PhoneLink, request: Long, info: JSONObject)
         /** One of the phone's own buttons ([op]) could not be sent: Rouen did not answer. Called on the link's thread. */
         fun onControlLost(source: PhoneLink, op: String, disconnected: Boolean = false)
     }
@@ -134,7 +136,11 @@ class PhoneLink(
             val r = api.post("/api/phone/state", body, REQUEST_MS)
             if (r.code == 200) {
                 contact = SystemClock.elapsedRealtime()
-                if (r.json()?.optBoolean("recovering") == true) catchUp(cursor)
+                val reply = r.json()
+                if (reply?.optBoolean("recovering") == true) catchUp(cursor)
+                if (running && body.has("cache_request")) reply?.optJSONObject("next_audio")?.let {
+                    host.onNextAudio(this, body.getLong("cache_request"), it)
+                }
             }
             if (r.code == 409) needHello = true
         }

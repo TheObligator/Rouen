@@ -64,12 +64,14 @@ object Downloader {
     private var requested: LastTrack? = null
     private var route: Api? = null
     private var requestedZone = ""
+    private var waitingForEnd = false
 
     /** Reuse the existing transfer line and give the queue priority over filling the album. */
-    @Synchronized internal fun cacheCurrent(c: Context, api: Api, song: LastTrack, zone: String) {
+    @Synchronized internal fun cacheCurrent(c: Context, api: Api, song: LastTrack, zone: String, bufferedToEnd: Boolean) {
         if (song.album.isBlank() || song.artist.isBlank() || song.title.isBlank()) return
         if (route === api && song.matches(requested) && (zone.isBlank() || zone == requestedZone) &&
-            android.os.SystemClock.elapsedRealtime() < retryAfter) return
+            android.os.SystemClock.elapsedRealtime() < retryAfter && !(waitingForEnd && bufferedToEnd)) return
+        waitingForEnd = false
         route = api
         requested = song
         requestedZone = zone
@@ -104,20 +106,27 @@ object Downloader {
             }
             fun ensure(a: DownloadStore.Album, track: DownloadStore.Track): Boolean =
                 File(a.dir, track.file).length() > 0 || fetchAutomatic(api, a, track, ::stale)
-            fun prioritize(t: LastTrack) {
-                if (!waitForLiveReserve(::stale)) return
-                try {
-                    val album = albumFor(t) ?: return
-                    val track = DownloadStore.resumeTrack(album, t) ?: return
+            fun prioritize(t: LastTrack): Boolean {
+                if (!waitForLiveReserve(::stale)) return false
+                return try {
+                    if (DownloadStore.resumeFile(context, api.server, t, false) != null) return true
+                    val album = albumFor(t) ?: return false
+                    val track = DownloadStore.resumeTrack(album, t) ?: return false
                     ensure(album, track)
                 } catch (_: NotLocal) {
-                    // Only recordings found in the owner's library have a file route.
+                    false
                 } catch (e: Exception) {
                     AppLog.line("DOWNLOAD", "Queue track unavailable: ${e.javaClass.simpleName}")
+                    false
                 }
             }
             try {
-                prioritize(song)
+                // Never spend bandwidth on queue files while the current
+                // track is still incomplete. A stream can fill between polls.
+                if (!prioritize(song) && !bufferedToEnd) {
+                    synchronized(this) { if (generation == token) waitingForEnd = true }
+                    return@run
+                }
                 if (!waitForLiveReserve(::stale)) return@run
                 val next = if (zone.isBlank()) null else runCatching {
                     val path = "/api/queue?cache=1&zone=" + java.net.URLEncoder.encode(zone, "UTF-8")

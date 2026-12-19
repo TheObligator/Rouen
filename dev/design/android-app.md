@@ -1714,7 +1714,7 @@ this." Asked, they chose:
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
   once per app version on opening Rouen, in Settings → Updates & Logging, and in Server & playback
-  for players older than t41 (201001141), which includes whole-song caching, audio alignment on resume, empty-stream recovery,
+  for players older than t42 (201001142), which includes separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
   between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,
@@ -1896,6 +1896,18 @@ replay can use the clip on a pending Play when the same hello confirms the posit
 Keep fractional seconds and check the stored audio bounds while Media3 measures the duration.
 Preloading the next song must leave the current clip available. Keep one active window and
 one for the next load. Capture the resume path and output timing without track or account data.
+
+### Separate next-song audio (2.1.1-t42)
+
+Keep one additional expiring file for audio received ahead of the audible song. Wait for
+a completed segment, its audio buffered to within one packet of the end, and the next
+recording identified by Roon. Ask for the decoder boundary during a transition. Use the
+new session clock for a separate preload, or the exact segment offset in a continuous
+stream. Preserve the playing song’s file. A later Play still requires a matching recording,
+server and position. Completed library files continue to take priority. Wait for a complete
+file or a live buffer covering the rest of the song before starting queue file downloads.
+Only ask the pinned t29 worker for its private timeline during a transition. It provides
+decoded lengths and completion flags. Newer workers also flag failed segments explicitly.
 
 ### Whole-song cache and queue (2.1.1-t41)
 
