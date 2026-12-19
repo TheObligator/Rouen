@@ -22,12 +22,19 @@ object PageRelay {
     const val BASE = "http://$ADDRESS"
 
     @Volatile private var relay: Relay? = null
+    @Volatile private var listening = false
+    @Volatile private var lastRoute: String? = null
 
     /**
      * Rouen can't be reached, and the page is the app's own copy (§4.19, v1.9.72-t29): every connection is answered by
      * [OfflineSite] rather than waiting for a way to Rouen. Set and cleared by MainActivity as the way says.
      */
     @Volatile var offline = false
+        set(value) {
+            if (field == value) return
+            field = value
+            relay?.resetConnections()
+        }
 
     /** The page's own address is open. */
     fun running(): Boolean = relay?.running() == true
@@ -44,6 +51,15 @@ object PageRelay {
         val ok = r.start()
         if (ok) {
             adoptLogin(app)
+            if (!listening) {
+                listening = true
+                Away.listen { a ->
+                    val route = "${a.server}|${a.base}|${a.reach}"
+                    val prev = lastRoute
+                    lastRoute = route
+                    if (prev != null && prev != route) relay?.resetConnections()
+                }
+            }
             AppLog.line("PAGE", "the page's own address is open: the way to Rouen can change under it")
         } else {
             AppLog.line("PAGE", "the page's own address could not be opened: the page loads from the way itself", anomaly = true)

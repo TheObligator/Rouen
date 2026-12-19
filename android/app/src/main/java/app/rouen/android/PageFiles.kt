@@ -97,18 +97,23 @@ object PageFiles {
         val offline = PageRelay.offline
         if (request.isForMainFrame) {
             own = false
-            // Rouen's version for this load: one short answer with the ETag (offline: the APK's copy, as before).
-            val now = if (offline) null else hear(a)
-            val v = s.pin(now?.listing?.version)
+            // Stale-while-revalidate: serve a whole local copy on disk immediately (zero network block on cold start)
+            // and check Rouen in the background so any newer version syncs for the next resume.
+            val local = if (offline) null else s.current()
+            val v = if (local != null) {
+                s.pin(local)
+            } else {
+                val now = if (offline) null else hear(a)
+                s.pin(now?.listing?.version)
+            }
             AppLog.line("PAGE", when {
                 v != null -> "the page from the phone's copy of Rouen $v"
                 offline -> "the page from the app's own copy, offline"
-                now == null -> "the page from Rouen (its version not known now)"
-                else -> "the page from Rouen (${now.listing.version}, not yet whole on the phone)"
+                else -> "the page from Rouen (not yet whole on the phone)"
             })
             worker.execute {
                 s.prune()
-                if (now != null && v == null) bringUp(a, now)
+                if (!offline) ask(a)
             }
         }
         val v = s.pinned ?: return null

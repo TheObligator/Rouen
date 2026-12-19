@@ -63,16 +63,14 @@
 
   /** @param {any} h */
   async function start(h) {
-    // The layout is server-persisted, so it is the same on every device. Read it before the first paint; on failure
-    // the table's own default order stands, which is a working Home rather than a blank one.
+    // Instant open: paint the last Home from cache BEFORE awaiting the network layout or pairing, so reopening the
+    // app on slow mobile data shows content on frame 0 instead of blocking on /api/settings/home-rows.
+    const hydrated = !!h.hydrate();
+    if (!hydrated) h.setBanner("Connecting to Roon…");
     const layout = h.layout();
     let status = read("/api/status");
     void menu(boot.display);
     await layout;
-    // Instant open: paint the last Home from cache before we've reconnected, so reopening the PWA shows content
-    // immediately instead of reloading the whole screen. Skipped when a filtered wall is being restored, and when
-    // there's nothing cached (first-ever launch) we fall back to the banner.
-    if (!h.hydrate()) h.setBanner("Connecting to Roon…");
     for (let i = 0; ; i++) {
       const paired = (await status)?.paired;
       if (paired) {

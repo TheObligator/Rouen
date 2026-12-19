@@ -374,8 +374,8 @@ class RouenPhone(context: Context) {
         if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localJump", id)
         val p = PlayerService.current ?: return JSONObject().put("error", "Nothing is playing on this phone.").toString()
         val i = id?.toIntOrNull() ?: return JSONObject().put("error", "id, please").toString()
-        onMain { p.local.jump(i) }
-        return JSONObject().put("ok", true).toString()
+        val ok = onMain { p.local.jump(i); true } == true
+        return (if (ok) JSONObject().put("ok", true) else JSONObject().put("error", "Player busy.")).toString()
     }
 
     @JavascriptInterface
@@ -383,8 +383,8 @@ class RouenPhone(context: Context) {
         if (!allowed()) return refused()
         if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localControl", op)
         val p = PlayerService.current ?: return JSONObject().put("error", "Nothing is playing on this phone.").toString()
-        onMain { p.local.control(op.orEmpty()) }
-        return JSONObject().put("ok", true).toString()
+        val ok = onMain { p.local.control(op.orEmpty()); true } == true
+        return (if (ok) JSONObject().put("ok", true) else JSONObject().put("error", "Player busy.")).toString()
     }
 
     @JavascriptInterface
@@ -393,8 +393,8 @@ class RouenPhone(context: Context) {
         if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localSeek", seconds)
         val p = PlayerService.current ?: return JSONObject().put("error", "Nothing is playing on this phone.").toString()
         val s = seconds?.toDoubleOrNull() ?: return JSONObject().put("error", "seconds, please").toString()
-        onMain { p.local.seek(s) }
-        return JSONObject().put("ok", true).toString()
+        val ok = onMain { p.local.seek(s); true } == true
+        return (if (ok) JSONObject().put("ok", true) else JSONObject().put("error", "Player busy.")).toString()
     }
 
     /** The album wholly on the phone, by the page's title and artist. */
@@ -404,9 +404,19 @@ class RouenPhone(context: Context) {
     /** [f] on the main thread, where the player is, its answer waited for (2 s at most; null when it didn't come). */
     private fun <T> onMain(f: () -> T): T? {
         val latch = java.util.concurrent.CountDownLatch(1)
+        val expired = java.util.concurrent.atomic.AtomicBoolean(false)
         val out = java.util.concurrent.atomic.AtomicReference<T?>(null)
-        main.post { try { out.set(f()) } finally { latch.countDown() } }
-        latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        main.post {
+            try {
+                if (!expired.get()) out.set(f())
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
+            expired.set(true)
+            return null
+        }
         return out.get()
     }
 

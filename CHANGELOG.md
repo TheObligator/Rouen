@@ -6,6 +6,14 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t36] — 2026-12-18
+
+- Improve playback immediacy, network-handoff reliability, and UI responsiveness across server, web, and Android (Phases 1–4):
+  - **Playback & handoff (Phase 1):** Pause/Stop now silences ExoPlayer locally right away and handles HTTP control errors consistently; `PhoneLink` separates urgent transport controls from slow background resume/verify calls; `Relay` severs stale keep-alive sockets on Wi-Fi↔cellular route changes and `Api` preserves keep-alive pooling; `devices`/`player` clear closed session descriptors after the 45 s sweep and reconnect existing players on Roon Core IP changes; terminal decoder/player errors release paused upstream streams and feed into guarded stall recovery; transient 3 s Android Auto companion bind delays fall back for the session instead of permanently disabling the companion.
+  - **Instant open, controls & offline bridge (Phase 2):** `PageFiles` serves cached local pages stale-while-revalidate on cold open; `app-start` hydrates cached Home before awaiting layout; transport controls add order-safe `fetchState` guards, optimistic Pause/Shuffle/Repeat/Mute with rollback, seek rollback on error, instant cached zone pickers, instant album cover preview upgrades, and fixed Queue error/auto-zone-switch sync; Android's offline bridge skips unused state reads and expires timed-out commands.
+  - **Real-time push, fast search & Android Auto (Phase 3):** Added `/api/events` SSE push for zone and live revision updates; pre-indexed/LRU-cached library search (`lib/search-cache.js`), fixed cold-build search progress, and split streaming search from Pitchfork scrapes; Android Auto serves covers asynchronously via `CarCoverProvider` and pages Library A–Z in parallel.
+  - **Audio latency, asset bundling & cover caching (Phase 4):** Runtime content-hashed immutable CSS/JS bundles collapse the 73-request HTTP/1.1 cold-load waterfall to 3 requests; adaptive 750 ms home-LAN startup buffer with tap-to-audio timing telemetry; `PageImages` canonicalizes tile-band sizes to 500 px with immutable caching; dual-container `rouen-playback` advertises worker capabilities and skips redundant registry syncs on fresh hot controls. Update the Android app, Rouen Playback companion, and `rouen-playback` worker when idle.
+
 ## [2.1.1-t35] — 2026-12-18
 
 - Android Auto can resume a paused song from the phone while Roon reconnects. Keep the pause position to the millisecond, protect the current song when preloading the next one, and use matching audio after server confirmation. Logging now includes the resume path and playback timing. Update the Android app and Rouen Playback if installed.

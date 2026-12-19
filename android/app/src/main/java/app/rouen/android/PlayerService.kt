@@ -69,10 +69,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         private const val LOW_RESERVE_MS = 12_000L
         private const val CACHE_PAUSE_RESERVE_MS = 15_000L
         private const val CACHE_RESUME_RESERVE_MS = 30_000L
-        // Build a 2 s initial buffer on Play for rock-solid startup; consecutive tracks inside one
-        // session (or preloaded next sessions) transition seamlessly without paying this wait again.
+        // Build an adaptive initial buffer: 750 ms on home LAN for snappy starts, 2 s away/cellular for rock-solid resilience.
         private const val BUFFER_MIN_MS = 90_000
         private const val BUFFER_MAX_MS = 10 * 60_000
+        private const val BUFFER_START_HOME_MS = 750
         private const val BUFFER_START_MS = 2_000
         private const val BUFFER_REBUFFER_MS = 3_500
         private const val LOAD_RETRIES = 40
@@ -429,7 +429,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             link.connect(intent?.action)?.let { return it }
             link.close()
             carLink = null
-            PlaybackSetup.recoverBuiltIn(this)
+            PlaybackSetup.fallbackForSession(this)
             if (!setUp()) return null
         }
         return super.onBind(intent)
@@ -644,6 +644,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
             return
         }
+        if ((op == "pause" || op == "stop") && session != null && !local.on && player != null) {
+            // Silence audio immediately on explicit Pause/Stop; Roon reconciles asynchronously.
+            pausedHere = session
+            player.pause()
+        }
         if (op == "play" && session != null && player != null && !player.playWhenReady && link != null) {
             val buffered = player.bufferedPosition - player.currentPosition
             val ready = player.playbackState == Player.STATE_READY && ResumeStart.ready(true, false, buffered)
@@ -741,8 +746,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))
                     rememberLocal(player)
                 if (player.isPlaying && tapAt > 0) {
+                    val elapsed = SystemClock.elapsedRealtime() - tapAt
                     if (ResumeTrace.enabled()) tracePosition(player, tapAt, player.currentPosition)
-                    ResumeTrace.record("Play to running ${SystemClock.elapsedRealtime() - tapAt} ms cached=${player.currentMediaItem?.mediaId == "cached-start"}")
+                    ResumeTrace.record("Play to running $elapsed ms cached=${player.currentMediaItem?.mediaId == "cached-start"}")
+                    AppLog.line("PLAYER", "Tap to audio in $elapsed ms (cached=${player.currentMediaItem?.mediaId == "cached-start"}, lan=${baseKind == Way.Kind.HOME && baseOnLan != false})")
                     tapAt = 0L
                 }
                 if (player.isPlaying && roon?.isStarting == true) showStarting(false)
@@ -852,9 +859,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableAudioFloatOutput(true)
         // The device's own buffer is the cache (§4.5): up to ten minutes ahead, 64 MB at most,
-        // with a 2 s initial start cushion so playback never stutters right after Play.
+        // with a snappy 750 ms start cushion on home LAN and 2 s on cellular/away.
+        val startMs = if (baseKind == Way.Kind.HOME && baseOnLan != false) BUFFER_START_HOME_MS else BUFFER_START_MS
         val ahead = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(BUFFER_MIN_MS, BUFFER_MAX_MS, BUFFER_START_MS, BUFFER_REBUFFER_MS)
+            .setBufferDurationsMs(BUFFER_MIN_MS, BUFFER_MAX_MS, startMs, BUFFER_REBUFFER_MS)
             .setTargetBufferBytes(64 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()

@@ -100,16 +100,16 @@
    * @returns {[number, any] | null}
    */
   function answer(u, method, body) {
-    const p = u.pathname, s = state();
+    const p = u.pathname;
     if (method === "POST") {
       if (p === "/api/control") return done(ask(() => bridge.localControl(String(body.command || "")), failed));
       if (p === "/api/seek") return done(ask(() => bridge.localSeek(String(Number(body.seconds) || 0)), failed));
       if (p === "/api/play-from-here") return done(ask(() => bridge.localJump(String(Number(body.queue_item_id) || 0)), failed));
       return null;
     }
-    if (p === "/api/zone-state") return [200, { zone: zone(s) }];
+    if (p === "/api/zone-state") return [200, { zone: zone(state()) }];
     if (p === "/api/queue") return [200, queue()];
-    if (p === "/api/album/now-playing") return [200, nowPlaying(s)];
+    if (p === "/api/album/now-playing") return [200, nowPlaying(state())];
     return null;
   }
 

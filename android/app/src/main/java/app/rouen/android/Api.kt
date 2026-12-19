@@ -62,11 +62,17 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
     fun bytes(path: String, timeoutMs: Int, what: String = "a cover"): ByteArray? {
         if (AppLog.on) AppLog.line("NET", "GET ${path.take(200)} ($what)")
         val conn = open("GET", path, timeoutMs)
+        var ok = false
         try {
-            if (conn.responseCode != 200) return null
-            return conn.inputStream.use { it.readBytes() }
+            if (conn.responseCode != 200) {
+                conn.errorStream?.use { it.readBytes() }
+                return null
+            }
+            val data = conn.inputStream.use { it.readBytes() }
+            ok = true
+            return data
         } finally {
-            conn.disconnect()
+            if (!ok) conn.disconnect()
         }
     }
 
@@ -76,17 +82,23 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
      * An image the page shows ([PageImages], phone-page.md §3.3): its type, its Cache-Control and its bytes, or null for
      * anything but a 200. Logged only when it fails: the page shows hundreds.
      */
-    fun image(path: String, timeoutMs: Int, login: String?): Image? {
+    fun image(path: String, timeoutMs: Int, login: String?, onStatus: ((Int) -> Unit)? = null): Image? {
         try {
             val conn = open("GET", path, timeoutMs, login)
+            var ok = false
             try {
-                if (conn.responseCode != 200) {
-                    if (AppLog.on) AppLog.line("NET", "GET ${path.take(200)} (an image) → HTTP ${conn.responseCode}", anomaly = true)
+                val code = conn.responseCode
+                onStatus?.invoke(code)
+                if (code != 200) {
+                    conn.errorStream?.use { it.readBytes() }
+                    if (AppLog.on) AppLog.line("NET", "GET ${path.take(200)} (an image) → HTTP $code", anomaly = true)
                     return null
                 }
-                return Image(conn.contentType, conn.getHeaderField("Cache-Control"), conn.inputStream.use { it.readBytes() })
+                val img = Image(conn.contentType, conn.getHeaderField("Cache-Control"), conn.inputStream.use { it.readBytes() })
+                ok = true
+                return img
             } finally {
-                conn.disconnect()
+                if (!ok) conn.disconnect()
             }
         } catch (e: IOException) {
             if (AppLog.on) AppLog.line("NET", "GET ${path.take(200)} (an image) → ${e.javaClass.simpleName}: ${e.message}", anomaly = true)
@@ -107,6 +119,7 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
 
     private fun call(method: String, path: String, body: JSONObject?, timeoutMs: Int, headers: Map<String, String> = emptyMap()): Reply {
         val conn = open(method, path, timeoutMs)
+        var ok = false
         try {
             conn.setRequestProperty("Accept", "application/json")
             for ((k, v) in headers) conn.setRequestProperty(k, v)
@@ -120,9 +133,10 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            ok = true
             return Reply(code, text, conn.getHeaderField("ETag"))
         } finally {
-            conn.disconnect()
+            if (!ok) conn.disconnect()
         }
     }
 

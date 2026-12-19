@@ -21,14 +21,9 @@
     const npDevicePopover = document.getElementById("np-device-popover");
     const npDeviceList    = document.getElementById("np-device-list");
 
-    async function renderDeviceList() {
+    /** @param {any[]} list */
+    function paintDeviceList(list) {
       if (!npDeviceList) return;
-      let list = host.zones();
-      try {
-        const r = await fetch("/api/zones", { cache: "no-store" });
-        if (r.ok) { const j = await r.json(); if (Array.isArray(j.zones)) { host.setZones(j.zones); list = j.zones; } }
-      } catch (e) { /* fall back to cached zones */ }
-
       npDeviceList.innerHTML = "";
       if (!list.length) {
         const empty = document.createElement("div");
@@ -56,15 +51,36 @@
       }
     }
 
+    let listSeq = 0;
+    function renderDeviceList() {
+      if (!npDeviceList) return;
+      // Show cached zones immediately so the speaker button feels instant; refresh live in-place.
+      const cached = host.zones();
+      if (cached.length) paintDeviceList(cached);
+      const seq = ++listSeq;
+      fetch("/api/zones", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (seq !== listSeq) return;
+          if (j && Array.isArray(j.zones)) {
+            host.setZones(j.zones);
+            paintDeviceList(j.zones);
+          } else if (!cached.length) {
+            paintDeviceList([]);
+          }
+        })
+        .catch(() => { if (seq === listSeq && !cached.length) paintDeviceList([]); });
+    }
+
     if (npDeviceBtn && npDevicePopover) {
-      npDeviceBtn.addEventListener("click", async (e) => {
+      npDeviceBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         const vp = document.getElementById("np-vol-popover");
         const vb = document.getElementById("np-volbtn");
         if (vp) vp.classList.add("hidden");
         if (vb) vb.setAttribute("aria-expanded", "false");
         const willShow = npDevicePopover.classList.contains("hidden");
-        if (willShow) await renderDeviceList();
+        if (willShow) renderDeviceList();
         npDevicePopover.classList.toggle("hidden", !willShow);
         npDeviceBtn.setAttribute("aria-expanded", String(willShow));
       });

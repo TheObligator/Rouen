@@ -377,54 +377,44 @@
     if (!liveRev) return "?";
     return keys.map(k => k + "=" + (liveRev[k] === undefined ? "" : String(liveRev[k]))).join("&");
   }
-  let liveInFlight = false;
-  // Set while the server cannot be reached. A screen whose re-read failed in
-  // that time is stale with nothing left to tell it so — the revisions may not
-  // move again for hours — so the first answer after an outage asks every
-  // screen to check itself (liveCatchUp), whether or not anything moved.
-  let liveUnreachable = false;
+  let liveInFlight = false, liveUnreachable = false;
+  function applyLiveRev(next) {
+    if (!next || typeof next !== "object") return;
+    const recovered = liveUnreachable;
+    liveUnreachable = false;
+    const first = !liveRev;
+    const changed = new Set();
+    for (const k of Object.keys(next)) {
+      if (first || String(liveRev[k]) !== String(next[k])) changed.add(k);
+    }
+    liveRev = next;
+    if (!changed.size) { if (recovered) liveCatchUp(); return; }
+    for (const fn of liveListeners) {
+      try { fn(changed, first); } catch (e) { console.error("[live]", e); }
+    }
+  }
   async function pollLive() {
     if (liveInFlight) return;
     liveInFlight = true;
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    const t = ctl ? setTimeout(() => ctl.abort(), 10000) : null;
     try {
-      const r = await fetch("/api/live", { cache: "no-store" });
+      const r = await fetch("/api/live", { cache: "no-store", signal: ctl ? ctl.signal : undefined });
       if (!r.ok) { liveUnreachable = true; return; }
       const j = await r.json();
-      const next = j && j.rev;
-      if (!next || typeof next !== "object") return;
-      const recovered = liveUnreachable;
-      liveUnreachable = false;
-      // The first answer of a page reports every key as changed — nothing was
-      // known before it — and says so, for listeners that would otherwise
-      // repeat work the boot path already does.
-      const first = !liveRev;
-      const changed = new Set();
-      for (const k of Object.keys(next)) {
-        if (first || String(liveRev[k]) !== String(next[k])) changed.add(k);
-      }
-      liveRev = next;
-      if (!changed.size) {
-        if (recovered) liveCatchUp();
-        return;
-      }
-      for (const fn of liveListeners) {
-        // One screen's fault must not stop the others hearing about the change.
-        try { fn(changed, first); } catch (e) { console.error("[live]", e); }
-      }
-    } catch (e) {
-      // Offline, or the server restarting: the next tick asks again, and the
-      // first answer after it brings every screen up to date (see above).
-      liveUnreachable = true;
-    } finally {
-      liveInFlight = false;
-    }
+      applyLiveRev(j && j.rev);
+    } catch (e) { liveUnreachable = true; }
+    finally { if (t) clearTimeout(t); liveInFlight = false; }
   }
   let liveTimer = null;
   function startLive() {
     if (liveTimer) return;
     pollLive();
-    liveTimer = setInterval(pollLive, LIVE_POLL_MS);
+    liveTimer = setInterval(() => {
+      if (!window.RouenEvents || !window.RouenEvents.isOpen()) pollLive();
+    }, LIVE_POLL_MS);
   }
+  if (window.RouenEvents) window.RouenEvents.onLive(applyLiveRev);
   function stopLive() {
     if (!liveTimer) return;
     clearInterval(liveTimer);
@@ -3191,7 +3181,7 @@
     if (t.image_key) {
       art.dataset.artKey = t.image_key;
       const img = document.createElement("img");
-      img.loading = "lazy"; img.alt = "";
+      img.loading = "lazy"; img.decoding = "async"; img.alt = "";
       img.src = `/api/image/${encodeURIComponent(t.image_key)}?size=80`;
       img.onerror = () => { art.classList.add("no-image"); img.remove(); };
       art.appendChild(img);
@@ -5397,7 +5387,7 @@
     // rule exists because that distinction has bitten this file before.
     const RETRY_MS = [1200, 3500, 8000];
     const img = document.createElement("img");
-    img.loading = "lazy"; img.alt = "";
+    img.loading = "lazy"; img.decoding = "async"; img.alt = "";
     const url = `/api/image/${encodeURIComponent(key)}?size=${size}`;
     let tries = 0;
     img.onerror = () => {
@@ -5825,8 +5815,10 @@
         const name = JSON.parse(window.RouenPhone?.localState?.() || "{}").roon_zone;
         if (name) phone = zones.find(z => ("phone_zone" in z ? z.phone_zone : z.display_name) === name);
       } catch { /* ordinary browser or no phone yet */ }
+      const beforeZone = selectedZoneId;
       selectedZoneId = (prev && zones.some(z => z.zone_id === prev)) ? prev : (phone || zones[0]).zone_id;
       zoneSel.value = selectedZoneId;
+      if (beforeZone && beforeZone !== selectedZoneId && window.__queueMoved) window.__queueMoved();
     } catch (e) { return false; /* status banner handles */ }
     return true;
   }
@@ -6055,10 +6047,9 @@
     document.getElementById("album-bio-source").classList.add("hidden");
     document.getElementById("album-bio-text").dataset.clipped = "true";
     setModalQuality(album);   // tile data may already carry it
-    // A suggestion's own picture (2.0.6-t14) until Roon's arrives with the album (fetchAlbumDetail).
-    // Hidden until it has loaded, so the album opened before never shows under this one's title (album-cover.js, 2.0.9-t11).
     const cover = album.image_key ? `/api/image/${encodeURIComponent(album.image_key)}?size=800` : album.image_url || null;
-    window.RouenAlbumCover.show(modalImg, cover);
+    const preview = album.image_key ? `/api/image/${encodeURIComponent(album.image_key)}?size=${tileImgSize()}` : null;
+    window.RouenAlbumCover.show(modalImg, cover, preview);
     modalImg.style.display = cover ? "" : "none";
     modal.classList.remove("hidden");
     document.body.style.overflow = "hidden";
@@ -6433,7 +6424,13 @@
     try {
       const r = await fetch(`/api/queue?zone=${encodeURIComponent(zoneId)}`);
       if (seq !== queueSeq) return;
-      if (silent && !r.ok) return;
+      if (!r.ok) {
+        if (!silent) {
+          const err = await r.json().catch(() => ({}));
+          summary.textContent = "Couldn't load queue" + (err.error ? ": " + err.error : "");
+        }
+        return;
+      }
       const j = await r.json();
       if (seq !== queueSeq) return;
       const items = j.items || [];
@@ -7612,10 +7609,7 @@
 
     let seq           = 0;     // guards against out-of-order responses
     let abort         = null;  // in-flight fetch controller
-    let debounceTimer = null;
-    let retryTimer    = null;
-    let extTimer      = null;  // delayed external (streaming, Pitchfork) search
-    let active        = false; // currently showing search results?
+    let debounceTimer = null, retryTimer = null, extTimer = null, streamTimer = null, active = false;
 
     function setStatus(msg) { statusEl.textContent = msg || ""; }
 
@@ -7627,9 +7621,8 @@
       active = false;
       seq++;                                   // invalidate any pending response
       if (abort) { try { abort.abort(); } catch (e) {} abort = null; }
-      clearTimeout(retryTimer);
-      clearTimeout(extTimer);
-      extWrap = null; extWrapSeq = -1;         // release the rendered external sections
+      clearTimeout(retryTimer); clearTimeout(extTimer); clearTimeout(streamTimer);
+      extWrap = null; extWrapSeq = -1;
       setStatus("");
       setBanner(null);
       grid.innerHTML = "";
@@ -7648,8 +7641,9 @@
       // against a rate-limit-sensitive site. Scheduled
       // before the library fetch so external results appear even when the
       // library search errors or has zero matches.
-      clearTimeout(extTimer);
-      extTimer = setTimeout(() => runExternal(q, mySeq), 600);
+      clearTimeout(extTimer); clearTimeout(streamTimer);
+      streamTimer = setTimeout(() => runExternal(q, mySeq, "streaming"), 250);
+      extTimer = setTimeout(() => runExternal(q, mySeq, "pitchfork"), 600);
       extAllowBannerClear = false;
       try {
         const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=60`,
@@ -7772,23 +7766,22 @@
       return true;
     }
 
-    async function runExternal(q, mySeq) {
+    async function runExternal(q, mySeq, only) {
       try {
-        const r = await fetch(`/api/search/external?q=${encodeURIComponent(q)}`, { cache: "no-store" });
+        const r = await fetch(`/api/search/external?q=${encodeURIComponent(q)}&only=${only}`, { cache: "no-store", signal: abort ? abort.signal : undefined });
         if (mySeq !== seq || !r.ok) return;
         const j = await r.json();
         if (mySeq !== seq) return;
-        const wrap = document.createElement("div");
-        wrap.className = "ext-search-wrap";
-        // Your streaming services' albums and Pitchfork's reviews: public/search-external.js (moved out in 2.0.9).
-        if (!window.RouenSearchExternal || !window.RouenSearchExternal.sections(wrap, j, stopSearch)) return;
-        extWrap = wrap;
-        extWrapSeq = mySeq;
-        // Externals may arrive while a "No matches for X" banner shows —
-        // clear THAT banner (there are matches after all), but never the
-        // Roon-disconnect/error banners, which explain the missing library rows.
+        const part = only === "streaming" ? { streaming: j.streaming || [] } : { pitchfork: j.pitchfork || [] };
+        const frag = document.createDocumentFragment();
+        if (!window.RouenSearchExternal || !window.RouenSearchExternal.sections(frag, part, stopSearch)) return;
+        if (extWrapSeq !== mySeq || !extWrap) { extWrap = document.createElement("div"); extWrap.className = "ext-search-wrap"; extWrapSeq = mySeq; grid.appendChild(extWrap); }
+        const cls = "ext-slot-" + only, old = extWrap.querySelector("." + cls);
+        if (old) old.remove();
+        const slot = document.createElement("div"); slot.className = cls; slot.style.display = "contents"; slot.appendChild(frag);
+        const pf = extWrap.querySelector(".ext-slot-pitchfork");
+        if (only === "streaming" && pf) extWrap.insertBefore(slot, pf); else extWrap.appendChild(slot);
         if (extAllowBannerClear) setBanner(null);
-        grid.appendChild(wrap);
       } catch (e) { /* best-effort — external sections just don't appear */ }
     }
 
@@ -8597,7 +8590,7 @@
         if (lb.logo_url) {
           art.className = "album-art-wrap is-label-logo";
           const img = document.createElement("img");
-          img.loading = "lazy"; img.alt = "";
+          img.loading = "lazy"; img.decoding = "async"; img.alt = "";
           img.src = lb.logo_url;
           img.onerror = () => { img.remove(); setLabelTextArt(art, lb.title); };
           art.appendChild(img);
@@ -9260,23 +9253,22 @@
   const paintTransportArt = (/** @type {string} */ k) => window.RouenMiniBar.art(artEl, k);
   function restoreTransportState() { if (window.RouenMiniBar.restore(miniEls)) bar.classList.remove("hidden"); }
 
+  let stateReqSeq = 0, stateAppliedSeq = 0;
   async function fetchState() {
     const zid = selectedZoneId();
     if (!zid) {
-      // No zone: the bar says so (v1.9.72-t26), once the zone list has come (until then the select is empty).
       const sel = document.getElementById("zone-select");
       if (sel && sel.options.length) renderZone(null);
       return;
     }
+    const seq = ++stateReqSeq;
     try {
       const r = await fetch("/api/zone-state?zone=" + encodeURIComponent(zid) + "&resume=1", { cache: "no-store" });
-      if (!r.ok) return;  // server/network error — keep current state
+      if (!r.ok || seq < stateAppliedSeq) return;
       const j = await r.json();
-      if (zid !== selectedZoneId()) return;
-      if (j.zone === null && window.RouenPhone && window.__rouenLoadZones) {
-        await window.__rouenLoadZones();
-        return;
-      }
+      if (zid !== selectedZoneId() || seq < stateAppliedSeq) return;
+      stateAppliedSeq = seq;
+      if (j.zone === null && window.RouenPhone && window.__rouenLoadZones) { await window.__rouenLoadZones(); return; }
       if (j.zone?.resume) {
         renderZone({ ...j.zone, state:"paused", is_play_allowed:true,
           is_next_allowed:false, is_previous_allowed:false, is_seek_allowed:false,
@@ -9285,9 +9277,7 @@
         renderZone(j.zone);
         window.RouenMiniBar.save(j.zone);
       }
-    } catch (e) {
-      // network blip — keep what we have
-    }
+    } catch (e) { /* network blip — keep what we have */ }
   }
 
   // What the zone says about its QUEUE, as one string (v1.8.65): the track now
@@ -9319,8 +9309,6 @@
       const qs = queueSigOf(zone);
       const zid = zone ? zone.zone_id : null;
       if (qs !== lastQueueSig || zid !== lastQueueZone) {
-        // Not on the first read (the state the tab was opened in), and not on
-        // a zone switch (see above).
         const moved = lastQueueSig !== null && zid !== null && zid === lastQueueZone;
         lastQueueSig = qs;
         lastQueueZone = zid;
@@ -9884,25 +9872,25 @@
       "var(--seek-rest, var(--border)) " + pct + "%, var(--seek-rest, var(--border)) 100%)");
   }
 
+  let seekReqSeq = 0;
   async function seek(seconds) {
     if (!currentZone) return;
-    // Believe our own seek, BEFORE the await so the caller can paint straight
-    // after this returns into its first suspension. The refresh scheduled below
-    // almost always arrives before Roon has applied the seek, so the pre-seek
-    // position came back and yanked the bar to where it had just been — then a
-    // later poll yanked it forward again. Two visible jumps for one drag.
-    // Base and hold are set together, here, so a future second caller cannot
-    // get one without the other and freeze the bar at a stale position.
+    const mySeq = ++seekReqSeq, zoneId = currentZone.zone_id;
     npSetBase(seconds);
-    npSeekHold = Date.now() + 1500;   // longer than the refresh it guards
+    npSeekHold = Date.now() + 1500;
     try {
-      await fetch("/api/seek", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone_or_output_id: currentZone.zone_id, seconds })
+      const r = await fetch("/api/seek", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zone_or_output_id: zoneId, seconds })
       });
-      setTimeout(fetchState, 200);
-    } catch (e) { /* seek is best-effort; fetchState() already scheduled above */ }
+      if (!r.ok) throw new Error("Seek failed");
+      if (mySeq === seekReqSeq) setTimeout(fetchState, 200);
+    } catch (e) {
+      if (mySeq !== seekReqSeq) return;
+      npSeekHold = 0;
+      if (window.__showToast) window.__showToast("Couldn't seek", "error");
+      fetchState();
+    }
   }
 
   const control = command => window.RouenMiniBar.control(currentZone, command, fetchState);
@@ -9950,30 +9938,25 @@
     }
   }
 
-  // Shuffle / repeat / Roon Radio. Mirrors control(): fire, then re-poll, so the
-  // buttons show what the ZONE reports rather than what we asked for — a change
-  // the Core rejects must not leave a button lit.
   async function changeZoneSettings(patch) {
     if (!currentZone) return;
+    const z = currentZone, prev = Object.assign({}, z.settings || {});
+    z.settings = Object.assign({}, prev, patch);
+    paintModeButtons();
     try {
       const r = await fetch("/api/zone-settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(Object.assign({ zone_or_output_id: currentZone.zone_id }, patch))
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ zone_or_output_id: z.zone_id }, patch))
       });
       const j = await r.json().catch(() => ({}));
-      // Shuffle and repeat only — Roon Radio moved to Settings → Playback in
-      // v1.7.71, where the exclusivity rule announces itself by the two
-      // switches moving. So a failure is the only thing left to report here.
       if (!r.ok) {
+        if (currentZone === z) { z.settings = prev; paintModeButtons(); }
         console.warn("zone-settings failed:", j.error || r.status);
         if (window.__showToast) window.__showToast(j.error || "Could not change that", "error");
       }
     } catch (e) {
-      // Network blip. The finally below still re-polls, so the buttons resync.
-    } finally {
-      setTimeout(fetchState, 200);
-    }
+      if (currentZone === z) { z.settings = prev; paintModeButtons(); }
+    } finally { setTimeout(fetchState, 200); }
   }
 
   // The single choke point for every ABSOLUTE volume write — drag, release and
@@ -10043,15 +10026,21 @@
   }
   async function toggleMute() {
     if (!currentZone) return;
-    const muted = (currentZone.outputs || []).some(o => o.is_muted);
+    const z = currentZone, muted = (z.outputs || []).some(o => o.is_muted), next = !muted;
+    const paint = (m) => {
+      iconVol.classList.toggle("hidden", m); iconMute.classList.toggle("hidden", !m);
+      if (npIconVol) npIconVol.classList.toggle("hidden", m);
+      if (npIconMute) npIconMute.classList.toggle("hidden", !m);
+    };
+    paint(next);
     try {
-      await fetch("/api/volume", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zone_or_output_id: currentZone.zone_id, mute: !muted })
+      const r = await fetch("/api/volume", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zone_or_output_id: z.zone_id, mute: next })
       });
+      if (!r.ok && currentZone === z) paint(muted);
       setTimeout(fetchState, 150);
-    } catch (e) { /* mute is best-effort; fetchState() already scheduled above */ }
+    } catch (e) { if (currentZone === z) paint(muted); }
   }
 
   // Wire controls
@@ -10196,48 +10185,49 @@
     btnVol.setAttribute("aria-expanded", "false");
   });
 
-  // Zone picker on the bar (Roon-style speaker button)
-  async function renderBarZoneList() {
+  let barZones = [], barZoneSeq = 0;
+  function paintBarZoneList(list) {
     if (!zoneList) return;
-    let list = [];
-    try {
-      const r = await fetch("/api/zones", { cache: "no-store" });
-      if (r.ok) { const j = await r.json(); if (Array.isArray(j.zones)) list = j.zones; }
-    } catch (e) { /* zone list is non-critical; picker shows "No zones available" */ }
     zoneList.innerHTML = "";
     if (!list.length) {
       const empty = document.createElement("div");
-      empty.className = "np-device-empty";
-      empty.textContent = "No zones available";
-      zoneList.appendChild(empty);
-      return;
+      empty.className = "np-device-empty"; empty.textContent = "No zones available";
+      zoneList.appendChild(empty); return;
     }
-    const sel = document.getElementById("zone-select");
-    const cur = sel && sel.value;
+    const sel = document.getElementById("zone-select"), cur = sel && sel.value;
     for (const z of list) {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "np-device-item" + (z.zone_id === cur ? " is-current" : "");
-      if (window.__fillZoneRow) window.__fillZoneRow(item, z);
-      else item.textContent = z.display_name;
+      if (window.__fillZoneRow) window.__fillZoneRow(item, z); else item.textContent = z.display_name;
       item.addEventListener("click", (e) => {
         e.stopPropagation();
-        zonePop.classList.add("hidden");
-        btnZone.setAttribute("aria-expanded", "false");
+        zonePop.classList.add("hidden"); btnZone.setAttribute("aria-expanded", "false");
         if (!sel || z.zone_id === cur) return;
-        sel.value = z.zone_id;
-        sel.dispatchEvent(new Event("change"));   // reuse the existing switch flow
+        sel.value = z.zone_id; sel.dispatchEvent(new Event("change"));
       });
       zoneList.appendChild(item);
     }
   }
+  function renderBarZoneList() {
+    if (!zoneList) return;
+    if (barZones.length) paintBarZoneList(barZones);
+    const seq = ++barZoneSeq;
+    fetch("/api/zones", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (seq !== barZoneSeq) return;
+        if (j && Array.isArray(j.zones)) { barZones = j.zones; paintBarZoneList(barZones); }
+        else if (!barZones.length) paintBarZoneList([]);
+      })
+      .catch(() => { if (seq === barZoneSeq && !barZones.length) paintBarZoneList([]); });
+  }
   if (btnZone && zonePop) {
-    btnZone.addEventListener("click", async (e) => {
+    btnZone.addEventListener("click", (e) => {
       e.stopPropagation();
-      volPop.classList.add("hidden");
-      btnVol.setAttribute("aria-expanded", "false");
+      volPop.classList.add("hidden"); btnVol.setAttribute("aria-expanded", "false");
       const willShow = zonePop.classList.contains("hidden");
-      if (willShow) await renderBarZoneList();
+      if (willShow) renderBarZoneList();
       zonePop.classList.toggle("hidden", !willShow);
       btnZone.setAttribute("aria-expanded", String(willShow));
     });
@@ -10331,12 +10321,21 @@
   if (npStepMinus) npStepMinus.addEventListener("click", (e) => { e.stopPropagation(); stepVolume(-1); });
   if (npStepPlus)  npStepPlus .addEventListener("click", (e) => { e.stopPropagation(); stepVolume(+1); }); window.__rouenVolumeKey = (d) => stepVolume(d > 0 ? 1 : -1); // Android volume keys → Roon zone (t45)
 
-  // Polling: 1.5s when visible/playing, slower when not
+  let pollTicks = 0;
   function startPolling() {
     if (pollTimer) return;
     fetchState();
-    pollTimer = setInterval(fetchState, 1500);
+    pollTimer = setInterval(() => {
+      pollTicks++;
+      // When SSE is open, skip redundant 1.5 s polls and run a 15 s safety heartbeat instead.
+      if (window.RouenEvents && window.RouenEvents.isOpen() && pollTicks % 10 !== 0) return;
+      fetchState();
+    }, 1500);
   }
+  if (window.RouenEvents) window.RouenEvents.onZone((ids) => {
+    const cur = selectedZoneId();
+    if (!cur || ids.includes("*") || ids.includes(cur)) fetchState();
+  });
   function stopPolling() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
@@ -11930,7 +11929,7 @@ document.body.appendChild(Object.assign(document.createElement("script"), { src:
     art.className = "pf-card-art";
     if (it.cover) {
       const img = document.createElement("img");
-      img.loading = "lazy"; img.alt = ""; img.src = it.cover;
+      img.loading = "lazy"; img.decoding = "async"; img.alt = ""; img.src = it.cover;
       img.addEventListener("error", () => { art.classList.add("pf-art-fallback"); img.remove(); });
       art.appendChild(img);
     } else {

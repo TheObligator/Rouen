@@ -34,9 +34,19 @@ class Relay(
 ) {
     @Volatile private var server: ServerSocket? = null
     private val pool: ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, "relay").apply { isDaemon = true } }
+    private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
 
     /** Listening. */
     fun running(): Boolean = server?.isClosed == false
+
+    /** Close active relayed connections so pooled HTTP keep-alive sockets reopen on the new route immediately. */
+    fun resetConnections() {
+        val sockets = active.toList()
+        active.clear()
+        for (s in sockets) {
+            try { s.close() } catch (_: IOException) { /* already closed */ }
+        }
+    }
 
     /** Listen on 127.0.0.1:[port]; false when the port can't be had (another app holds it). Again is harmless. */
     @Synchronized
@@ -110,6 +120,8 @@ class Relay(
             near.close()
             return
         }
+        active.add(near)
+        active.add(far)
         pool.execute { pump(nearIn, farOut, near, far) }
         pump(farIn, nearOut, near, far)
     }
@@ -141,6 +153,8 @@ class Relay(
         } catch (e: IOException) {
             // One end went (the way left, or the page closed it): both are closed below, which is all there is to do.
         } finally {
+            active.remove(a)
+            active.remove(b)
             a.close()
             b.close()
         }

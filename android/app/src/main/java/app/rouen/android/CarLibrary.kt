@@ -428,18 +428,25 @@ class CarLibrary(
         return null
     }
 
-    /** The library A–Z, 200 at a time, kept ten minutes. */
+    /** The library A–Z, fetched in parallel pages of 200 after learning total, kept ten minutes. */
     private fun wholeLibrary(a: Api): List<CarTree.Row> {
         library?.let { (at, kept) -> if (SystemClock.elapsedRealtime() - at < 10 * 60_000) return kept }
-        val all = ArrayList<CarTree.Row>()
-        var offset = 0
-        while (true) {
-            // Rouen still building its list (503) or out of reach: nothing is kept, the car is told it failed.
-            val r = a.get("/api/library/albums?offset=$offset&count=200", 15_000)
-            val j = r.json()?.takeIf { r.code in 200..299 } ?: throw IllegalStateException("the library: Rouen answered ${r.code}")
-            all.addAll(CarTree.albums(j))
-            offset += 200
-            if (offset >= j.optInt("total", 0)) break
+        val first = a.get("/api/library/albums?offset=0&count=200", 15_000)
+        val firstJson = first.json()?.takeIf { first.code in 200..299 }
+            ?: throw IllegalStateException("the library: Rouen answered ${first.code}")
+        val all = ArrayList<CarTree.Row>(CarTree.albums(firstJson))
+        val total = firstJson.optInt("total", all.size)
+        if (total > 200) {
+            val offsets = (200 until total step 200).toList()
+            val jobs = offsets.map { off ->
+                Callable {
+                    val r = a.get("/api/library/albums?offset=$off&count=200", 15_000)
+                    val j = r.json()?.takeIf { r.code in 200..299 }
+                        ?: throw IllegalStateException("the library: Rouen answered ${r.code}")
+                    CarTree.albums(j)
+                }
+            }
+            for (future in covers.invokeAll(jobs)) all.addAll(future.get())
         }
         library = SystemClock.elapsedRealtime() to all
         return all
@@ -448,18 +455,25 @@ class CarLibrary(
     private fun albums(a: Api, list: List<CarTree.Row>): List<MediaItem> = listed(a, list, CarTree.ALBUM, MediaMetadata.MEDIA_TYPE_ALBUM)
 
     /**
-     * Rows as playable items, each with its cover (as many as come in eight seconds, four at a time). [cover] px:
-     * Mandarin's 300 for its lists of twenty; smaller for the library's runs of a hundred.
+     * Rows as playable items: disk-cached covers attach inline immediately, while uncached covers use
+     * [CarCoverProvider] content URIs so Android Auto renders the list immediately without blocking 8 s.
      */
     private fun listed(a: Api, list: List<CarTree.Row>, prefix: String, type: Int, cover: Int = 300): List<MediaItem> {
-        val jobs = list.map { r -> Callable { if (r.imageKey.isNotEmpty()) runCatching { PageImages.cover(a, r.imageKey, cover, 8_000) }.getOrNull() else null } }
-        val got = runCatching { covers.invokeAll(jobs, 8, TimeUnit.SECONDS) }.getOrDefault(emptyList())
-        return list.mapIndexed { i, r ->
+        val warm = ArrayList<String>()
+        val items = list.map { r ->
             val id = prefix + r.offset
             rows[id] = r
-            val art = got.getOrNull(i)?.let { f -> if (f.isCancelled) null else runCatching { f.get() }.getOrNull() }
-            playable(id, r.title, r.subtitle, art, type)
+            val cached = if (r.imageKey.isNotEmpty()) runCatching { PageImages.cachedCover(a, r.imageKey) }.getOrNull() else null
+            val uri = if (cached == null && r.imageKey.isNotEmpty()) {
+                if (warm.size < 8) warm.add(r.imageKey)
+                CarCoverProvider.uri(context, r.imageKey, cover)
+            } else null
+            playable(id, r.title, r.subtitle, cached, type, uri)
         }
+        for (key in warm) {
+            covers.execute { runCatching { PageImages.cover(a, key, cover, 8_000) } }
+        }
+        return items
     }
 
     private fun folder(id: String, title: String): MediaItem = MediaItem.Builder()
@@ -469,14 +483,19 @@ class CarLibrary(
             .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS).build())
         .build()
 
-    /** Covers go as bytes: Android Auto can't open the phone's files or Rouen's addresses. */
-    private fun playable(id: String, title: String, artist: String, art: ByteArray?, type: Int): MediaItem = MediaItem.Builder()
+    /** Covers go as cached bytes or content:// URIs served by [CarCoverProvider]. */
+    private fun playable(
+        id: String, title: String, artist: String, art: ByteArray?, type: Int, artUri: android.net.Uri? = null
+    ): MediaItem = MediaItem.Builder()
         .setMediaId(id)
         .setMediaMetadata(MediaMetadata.Builder()
             .setTitle(title).setArtist(artist).setAlbumTitle(title)
             .setIsBrowsable(false).setIsPlayable(true)
             .setMediaType(type)
-            .apply { art?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) } }
+            .apply {
+                if (art != null) setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                else if (artUri != null) setArtworkUri(artUri)
+            }
             .build())
         .build()
 

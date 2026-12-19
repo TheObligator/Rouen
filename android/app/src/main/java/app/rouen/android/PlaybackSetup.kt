@@ -69,7 +69,17 @@ object PlaybackSetup {
             .onFailure { AppLog.line("PLAYER", "Built-in player unavailable: $it", anomaly = true) }
     }
 
+    @Volatile private var sessionFallback = false
+
+    /** Fall back to the built-in player for this session without erasing the user's companion preference. */
+    fun fallbackForSession(c: Context) {
+        sessionFallback = true
+        PlaybackBridge.remote = false
+        fallback(c, true)
+    }
+
     fun recoverBuiltIn(c: Context) {
+        sessionFallback = false
         select(c, false)
         PlaybackBridge.remote = false
         fallback(c, true)
@@ -88,7 +98,7 @@ object PlaybackSetup {
 
     fun enabled(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && prefs(c).getBoolean("useCompanion", present(c))
 
-    fun candidate(c: Context) = enabled(c) && Prefs.server(c) != null
+    fun candidate(c: Context) = !sessionFallback && enabled(c) && Prefs.server(c) != null
     fun selected(c: Context) = candidate(c) && trusted(c)
 
     fun routed(c: Context) = prefs(c).getBoolean("configured", false) && selected(c)
@@ -99,6 +109,7 @@ object PlaybackSetup {
     }
 
     fun select(c: Context, useCompanion: Boolean) {
+        if (useCompanion) sessionFallback = false
         val edit = prefs(c).edit().putBoolean("useCompanion", useCompanion)
         if (!useCompanion) edit.remove("configured")
         edit.apply()
@@ -108,6 +119,9 @@ object PlaybackSetup {
         if (installed(a) == null) {
             useBuiltIn(a)
             return
+        }
+        if (sessionFallback && PlayerService.current?.let { !it.local.on && !it.sessionOpen() } != false) {
+            sessionFallback = false
         }
         if (!enabled(a)) {
             PlaybackBridge.remote = false
@@ -164,7 +178,7 @@ object PlaybackSetup {
 
     // UI and player releases have separate lifetimes. Only request a player
     // replacement for a change the installed playback service actually needs.
-    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001135L
+    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001136L
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)

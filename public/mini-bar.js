@@ -134,10 +134,17 @@
     if (cancel && pending?.cancel) return;
     const resume = !!zone.resume && !cancel;
     const opening = toggle && (cancel || command === "play" || zone.state !== "playing");
+    const pausing = (command === "pause" || (command === "playpause" && zone.state === "playing")) && !cancel;
     clear();
     if (opening) {
       pending = { id, cancel, timer:window.setTimeout(clear, 20000) };
       buttons().forEach(b => b.setAttribute("aria-busy","true"));
+    } else if (pausing) {
+      // Optimistic icon flip on explicit pause so the tap feels immediate; refresh() reconciles if rejected.
+      for (const [p, s] of [["mt-icon-play", "mt-icon-pause"], ["np-icon-play", "np-icon-pause"]]) {
+        document.getElementById(p)?.classList.remove("hidden");
+        document.getElementById(s)?.classList.add("hidden");
+      }
     }
     const request = pending;
     try {

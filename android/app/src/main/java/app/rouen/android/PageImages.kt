@@ -53,36 +53,51 @@ object PageImages {
     fun answer(c: Context, request: WebResourceRequest, path: String): WebResourceResponse? {
         val accept = request.requestHeaders.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value ?: return null
         if (!accept.trimStart().startsWith("image/", ignoreCase = true)) return null
-        val address = (request.url.encodedPath ?: path) + (request.url.encodedQuery?.let { "?$it" } ?: "")
+        val rawAddress = (request.url.encodedPath ?: path) + (request.url.encodedQuery?.let { "?$it" } ?: "")
+        val address = canonicalize(rawAddress)
         val server = Prefs.server(c) ?: return null
         val way = Away.active(c)?.takeIf { it.server == server }
         val base = way?.base ?: Prefs.base(server)
         val api = Api(base, CookieManager.getInstance(), PageRelay.loginBase(base), server)
+        val online = !PageRelay.offline && way?.reach == Way.Reach.YES
+        var missing = false
         val hit = try {
-            image(api, address, FETCH_MS, !PageRelay.offline && way?.reach == Way.Reach.YES)
-        } catch (_: IOException) { null } ?: return null   // the relay retries as before
-        return respond(hit.type, hit.body)
+            image(api, address, FETCH_MS, online) { code -> if (code == 404) missing = true }
+        } catch (_: IOException) { null }
+        if (hit != null) return respond(hit.type, hit.body)
+        if (missing) return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        return null   // transient error or offline miss: the relay retries as before
     }
+
+    /** Canonicalize tile-band sizes (64..512 px) to the server's 500 px master so every view shares one cached copy. */
+    internal fun canonicalize(address: String): String {
+        val m = SIZE_QUERY.matchEntire(address) ?: return address
+        val sz = m.groupValues[2].toIntOrNull() ?: return address
+        return if (sz in 64..512) "${m.groupValues[1]}size=500${m.groupValues[3]}" else address
+    }
+
+    private val SIZE_QUERY = Regex("^(/api/image/[^?]+\\?(?:.*&)?)size=(\\d+)(.*)$")
 
     internal fun cachedCover(api: Api, key: String): ByteArray? {
         if (key.isBlank()) return null
-        for (size in listOf(300, 512, 600)) {
-            image(api, "/api/image/${Uri.encode(key)}?size=$size", 0, false)?.let { return it.body }
+        for (size in listOf(500, 300, 512, 600, 800)) {
+            image(api, canonicalize("/api/image/${Uri.encode(key)}?size=$size"), 0, false)?.let { return it.body }
         }
         return null
     }
 
     fun cover(api: Api, key: String, size: Int, timeout: Int): ByteArray? =
-        image(api, "/api/image/${Uri.encode(key)}?size=$size", timeout, true)?.body
+        image(api, canonicalize("/api/image/${Uri.encode(key)}?size=$size"), timeout, true)?.body
 
     fun thumbnail(file: File, decode: () -> ByteArray?): ByteArray? = shared.thumbnail(file, decode)
 
-    private fun image(api: Api, address: String, timeout: Int, online: Boolean): CoverCache.Hit? {
+    private fun image(api: Api, address: String, timeout: Int, online: Boolean, onStatus: ((Int) -> Unit)? = null): CoverCache.Hit? {
         val login = api.cookie()
         var fetched = false
         val fetch = {
             fetched = true
-            api.image(address, timeout, login)
+            val res = api.image(address, timeout, login, onStatus)
+            res
         }
         val hit = shared.image(api.server, Way.sessionValue(login), address, timeout, if (online) fetch else null)
         if (hit != null) count(if (fetched) fromRouen else fromPhone)
@@ -90,7 +105,7 @@ object PageImages {
     }
 
     private fun respond(type: String, body: ByteArray) =
-        WebResourceResponse(type, null, 200, "OK", mapOf("Cache-Control" to "no-cache"), ByteArrayInputStream(body))
+        WebResourceResponse(type, null, 200, "OK", mapOf("Cache-Control" to "public, max-age=604800, immutable"), ByteArrayInputStream(body))
 
     /** Every 200 images, report how many needed their own download and what the cache holds. */
     private fun count(which: AtomicInteger) {

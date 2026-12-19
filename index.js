@@ -68,6 +68,9 @@ const { createSettingsStore } = require("./lib/settings");
 const { createLogin } = require("./lib/login");
 const { createLink } = require("./lib/roon-direct/link");
 const { createZoneLive } = require("./lib/zone-live");
+const { createEventHub } = require("./lib/routes/events");
+const { createSearchEngine } = require("./lib/search-cache");
+const { mountAssetBundle } = require("./lib/asset-bundle");
 const { emergencyOff } = require("./lib/roon-direct/always-on");
 const { createDiscovery } = require("./lib/roon-direct/discovery");
 const { createConnected, aloneStart, readingWords } = require("./lib/roon-direct/unpaired");
@@ -397,6 +400,7 @@ try {
 
 // Your zones, by id: the server's own first, the official API's beside them (lib/zone-live.js, native-remote.md
 // §18.3). One object for the life of the process; each zone's handling below runs from its hooks.
+let eventsHub = null;
 const zoneLive = createZoneLive({
   log: (line) => { console.log("[zones] " + line); }, twin: coverTwin,
   hooks: {
@@ -404,6 +408,7 @@ const zoneLive = createZoneLive({
       desktopRadio.reset();
       if (!outputsFeedLive) outputs = {};
       Object.keys(zonePrevState).forEach(k => delete zonePrevState[k]);   // transitions reset: every zone newly seen
+      eventsHub?.pushZone("*");
     },
     added(z) {
       (z.outputs || []).forEach(o => { outputs[o.output_id] = o; });
@@ -412,6 +417,7 @@ const zoneLive = createZoneLive({
       handleRadioZone(z, true); // isInitial=true: never auto-start on a zone first seen
       scrobbleUpdate(z);
       continueListening().observe(z); phoneStartup.changed();
+      eventsHub?.pushZone(z.zone_id);
     },
     changed(z) {
       (z.outputs || []).forEach(o => { outputs[o.output_id] = o; });
@@ -422,10 +428,11 @@ const zoneLive = createZoneLive({
       desktopRadio.observe(z);
       handleRadioZone(z); scrobbleUpdate(z);
       continueListening().observe(z); phoneStartup.changed();
+      eventsHub?.pushZone(z.zone_id);
       // Warm the NEXT track's waveform while this one plays (gated on the track changing inside wfPrefetchNext).
       wfPrefetchNext(z).catch(() => { /* best effort; the endpoint retries */ });
     },
-    removed(zid) { zoneGone(zid); },
+    removed(zid) { zoneGone(zid); eventsHub?.pushZone(zid); },
   },
 });
 const zones = zoneLive.map;
@@ -6245,76 +6252,15 @@ function stopIndexMaintenance() {
   // (_watchStepping) finishes on its own, and re-arms only if paired again.
 }
 
-// ---- Matching: scoreAlbum and its helpers are lib/album-score.js ----------
-
-function searchLabels(q) {
-  if (!q || !labelsIndex.map.size) return [];
-  const out = [];
-  for (const [, entry] of labelsIndex.map) {
-    if (!entry.display) continue;
-    const norm = normalize(entry.display);
-    if (!norm.includes(q)) continue;
-    out.push({
-      display:    entry.display,
-      albumCount: entry.albums ? entry.albums.length : 0,
-      logo_url:   entry.logo_url || null
-    });
-  }
-  out.sort((a, b) => {
-    const aq = normalize(a.display).startsWith(q) ? 0 : 1;
-    const bq = normalize(b.display).startsWith(q) ? 0 : 1;
-    return aq - bq || b.albumCount - a.albumCount;
-  });
-  return out.slice(0, 10);
-}
-
-function searchArtists(q) {
-  if (!q || !albumIndex.albums.length) return [];
-  const seen = new Map(); // normalised name → { name, n, count }
-  for (const al of albumIndex.albums) {
-    // artistNames is precomputed at index-build time (split + normalized once).
-    const names = al.artistNames;
-    if (!names || !names.length) continue;
-    for (const { name, n } of names) {
-      if (!n.includes(q)) continue;
-      if (seen.has(n)) seen.get(n).count++;
-      else seen.set(n, { name, n, count: 1 });
-    }
-  }
-  return [...seen.values()]
-    .sort((a, b) => {
-      const aq = a.n.startsWith(q) ? 0 : 1;
-      const bq = b.n.startsWith(q) ? 0 : 1;
-      return aq - bq || b.count - a.count;
-    })
-    .slice(0, 8);
-}
-
-function searchAlbums(query, limit) {
-  const q = normalize(query);
-  if (!q) return [];
-  const qTokens    = q.split(" ").filter(Boolean);
-  const qJoined    = q.replace(/ /g, "");
-  const singleChar = qJoined.length <= 1;
-
-  const out = [];
-  for (const al of albumIndex.albums) {
-    const score = scoreAlbum(al, q, qTokens, qJoined, singleChar);
-    if (score > 0) out.push({ al, score });
-  }
-  out.sort((a, b) =>
-    b.score - a.score ||
-    a.al.nTitle.localeCompare(b.al.nTitle) ||
-    a.al.nArtist.localeCompare(b.al.nArtist)
-  );
-  return out.slice(0, limit).map(({ al, score }) => withSource({
-    offset:    al.offset,
-    title:     al.title,
-    subtitle:  al.subtitle,
-    image_key: al.image_key,
-    score
-  }, al));
-}
+// ---- Search: precomputed artist/label indexes & LRU cache (lib/search-cache.js) ----
+const searchEngine = createSearchEngine({
+  normalize, scoreAlbum, withSource,
+  getAlbums: () => albumIndex.albums,
+  getAlbumRev: () => String(albumIndex.builtAt || 0) + "." + albumIndex.albums.length + "." + libraryMetaVersion,
+  getLabelsMap: () => labelsIndex.map,
+  getLabelsRev: () => String(labelsIndex.builtAt || 0) + "." + labelsIndex.map.size + "." + labelEditsVersion,
+});
+const { searchLabels, searchArtists, searchAlbums } = searchEngine;
 
 // Pitchfork magazine — the side-menu "Pitchfork" page's listings (recent reviews and Best New Music), their
 // 6-hour cache, the library match behind a card and the global search's Pitchfork section: lib/routes/pitchfork.js
@@ -6356,6 +6302,7 @@ app.use(compression());
 // and a time-based cache can serve NEW index.html with OLD app.js after an
 // upgrade (the exact element-ID mismatch class the pre-flight guards against).
 // Anything else (icons, fonts) may cache for an hour.
+mountAssetBundle(app, { publicDir: path.join(__dirname, "public") });
 app.use(express.static(path.join(__dirname, "public"), {
   maxAge: "1h",
   setHeaders(res, filePath) {
@@ -6449,6 +6396,8 @@ app.get("/api/live", (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({ rev: liveRevisions() });
 });
+eventsHub = createEventHub({ revisions: liveRevisions, noteClient: noteLibraryClient });
+eventsHub.mount(app);
 
 // Roon's per-zone playback modes, normalised so no client has to cope with a
 // missing `settings` block (a zone that has never been played doesn't get one).

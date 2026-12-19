@@ -23,6 +23,7 @@
         android:theme="@style/AppTheme">
 
         <provider android:name=".PlaybackBridge" android:authorities="app.rouen.android.player.bridge" android:exported="true" />
+        <provider android:name=".CarCoverProvider" android:authorities="${applicationId}.carcover" android:exported="true" />
         <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />

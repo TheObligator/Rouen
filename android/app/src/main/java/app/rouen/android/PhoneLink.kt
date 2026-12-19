@@ -61,8 +61,10 @@ class PhoneLink(
     /** The quality the last hello asked for (null: none yet). */
     @Volatile private var sentQuality: String? = null
     private val pending = AtomicReference<JSONObject?>(null)
+    private val pendingSeek = AtomicReference<JSONObject?>(null)
     private val reports: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-state").apply { isDaemon = true } }
     private val controls: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-control").apply { isDaemon = true } }
+    private val housekeeping: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-bg").apply { isDaemon = true } }
     private val commandThread = Thread({ commandLoop() }, "phone-commands").apply { isDaemon = true }
     private val covers = Executors.newSingleThreadExecutor()
     @Volatile private var cover: Pair<String, ByteArray>? = null
@@ -75,11 +77,11 @@ class PhoneLink(
     // Recheck an existing poll without letting an obsolete service reclaim the phone.
     fun verifySession() {
         retryNow()
-        if (running && !needHello) submit(controls) { if (running && !needHello && !hello(true)) needHello = true }
+        if (running && !needHello) submit(housekeeping) { if (running && !needHello && !hello(true)) needHello = true }
     }
 
     internal fun resume(track: LastTrack, valid: () -> Boolean, done: (Boolean, Boolean) -> Unit) {
-        submit(controls) {
+        submit(housekeeping) {
             if (!canResume() || !valid()) { done(false, true); return@submit }
             val body = identify().put("title",track.title).put("artist",track.artist).put("album",track.album)
                 .put("image",track.image).put("position",track.position)
@@ -108,6 +110,7 @@ class PhoneLink(
         covers.shutdownNow()
         reports.shutdownNow()
         controls.shutdownNow()
+        housekeeping.shutdownNow()
     }
 
     /** The last report the app's log was told (its state, session and error), so it says each change once. */
@@ -136,6 +139,20 @@ class PhoneLink(
     /** A track-specific action is never replayed on a new connection. Refresh even on rejection. */
     fun media(action: JSONObject) {
         if (!running) return
+        if (action.optString("op") == "seek") {
+            val had = pendingSeek.getAndSet(action) != null
+            if (had) return
+            submit(controls) {
+                val latest = pendingSeek.getAndSet(null) ?: return@submit
+                try {
+                    val r = api.post("/api/phone/media", identify(latest), REQUEST_MS)
+                    if (r.code != 200) Log.w(TAG, "media command: HTTP ${r.code}")
+                } finally {
+                    watch.refresh()
+                }
+            }
+            return
+        }
         submit(controls) {
             try {
                 val r = api.post("/api/phone/media", identify(action), REQUEST_MS)
@@ -158,7 +175,7 @@ class PhoneLink(
                 if (r.code != 200) {
                     Log.w(TAG, "control $op: HTTP ${r.code}")
                     AppLog.line("LINK", "Roon refused $op: HTTP ${r.code}", anomaly = true)
-                    if (running && op == "play") host.onControlLost(this, op)
+                    if (running && (op == "play" || op == "pause" || op == "stop")) host.onControlLost(this, op)
                 }
             } catch (e: IOException) {
                 AppLog.line("LINK", "$op not sent: Rouen didn't answer (${e.javaClass.simpleName})", anomaly = true)
@@ -173,7 +190,7 @@ class PhoneLink(
      */
     fun qualityChanged() {
         if (!running || sentQuality == null || quality() == sentQuality) return
-        submit(controls) { if (!hello()) needHello = true }
+        submit(housekeeping) { if (!hello()) needHello = true }
     }
 
     private fun submit(pool: ExecutorService, job: () -> Unit) {
