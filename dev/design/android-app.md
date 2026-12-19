@@ -1714,7 +1714,7 @@ this." Asked, they chose:
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
   once per app version on opening Rouen, in Settings → Updates & Logging, and in Server & playback
-  for players older than t38 (201001138), which includes route-aware rebuffering, fewer reconnects
+  for players older than t39 (201001139), which includes empty-stream recovery, route-aware rebuffering, fewer reconnects
   between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,
   faster paused-song resumes, offline PC resume, event-driven song changes, and byte-accurate stream
@@ -1895,6 +1895,16 @@ replay can use the clip on a pending Play when the same hello confirms the posit
 Keep fractional seconds and check the stored audio bounds while Media3 measures the duration.
 Preloading the next song must leave the current clip available. Keep one active window and
 one for the next load. Capture the resume path and output timing without track or account data.
+
+### Empty stream on car resume (2.1.1-t39)
+
+While confirmed cached audio plays, report a live decoder stuck at zero before the clip expires.
+Two fresh reports at least half a second apart can trigger an early retry only if the worker
+finished decoding the sole segment with zero sound. Check session ownership, queue item, zone,
+playback state and position. Retry once, one second back so the cached and live positions can
+still match. Pause on another empty session. Retain the ordinary ten-second window for slow
+streams. Check for replacement commands immediately after recovery and treat a zero-byte end
+as a missing stream so Media3 cannot repeatedly reopen it.
 
 ### Car startup and reconnects (2.1.1-t28)
 

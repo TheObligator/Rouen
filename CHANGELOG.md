@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t39] — 2026-12-18
+
+- Recover sooner when Roon sends an empty stream on car resume. Check the live decoder while cached audio plays, request the same song once near the saved position, and stop reopening a stream that ended without audio. Update Rouen Playback with the Android app.
+
 ## [2.1.1-t38] — 2026-12-18
 
 - Reduce gaps between phone tracks. Request the next Roon stream up to 15 seconds ahead, keep the current encoder open longer for late arrivals, and recover a clean track ending even if the phone is already buffering.

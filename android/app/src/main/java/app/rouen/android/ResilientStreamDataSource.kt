@@ -234,6 +234,9 @@ internal class ResilientStreamEngine(
             if (n < 0) {
                 closeActive()
                 if (token != nudgeCount.get() && !closed) continue
+                // Media3 treats a missing file as permanent. Feeding an extractor an
+                // empty session instead makes it reopen the retired URL in a loop.
+                if (bytesDelivered == 0L) throw java.io.FileNotFoundException("Rouen session ended empty")
                 return -1
             }
         }
@@ -336,7 +339,7 @@ internal class ResilientStreamEngine(
     }
 
     private fun headerValue(headers: Map<String, List<String>>, name: String): String? =
-        headers.entries.firstOrNull { it.key != null && it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
+        headers.entries.firstOrNull { name.equals(it.key, ignoreCase = true) }?.value?.firstOrNull()
 
     companion object {
         private const val EOF_MARKER = -2L

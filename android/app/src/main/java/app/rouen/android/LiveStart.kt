@@ -18,6 +18,7 @@ internal class LiveStart(
     private val promote: (ExoPlayer, JSONObject, Long) -> Unit,
     private val refresh: () -> Unit,
     private val audible: (JSONObject) -> Unit,
+    private val buffering: (JSONObject) -> Unit,
     private val fallback: (JSONObject) -> Unit
 ) {
     private var warming: ExoPlayer? = null
@@ -77,6 +78,8 @@ internal class LiveStart(
         setStream(next, item, base)
         next.prepare()
         var nextRefresh = 300L
+        var nextReport = 500L
+        var emptySince: Long? = null
         var reported = false
         var target = -1L
         fun check() {
@@ -84,12 +87,22 @@ internal class LiveStart(
             val elapsed = SystemClock.elapsedRealtime() - began
             val played = (local.currentPosition - start).coerceAtLeast(0L)
             val at = base + (played + origin).coerceAtLeast(0L)
-            if (!local.playWhenReady || next.playerError != null || elapsed >= 12000 ||
+            // An early recovery seek closes the empty stream just before opening
+            // its replacement. Keep the clip audible across that command pair.
+            val empty = next.playerError?.cause is java.io.FileNotFoundException
+            if (empty && emptySince == null) emptySince = elapsed
+            val failed = next.playerError != null && (!empty || elapsed - (emptySince ?: elapsed) >= 2000L)
+            if (!local.playWhenReady || failed || elapsed >= 12000 ||
                 (!matched && elapsed > 3500) || local.playbackState == Player.STATE_ENDED) {
                 val play = local.playWhenReady
                 cancel()
                 fallback(JSONObject(cmd.toString()).put("play",play).put("position",if (matched) at else base))
                 return
+            }
+            if (elapsed >= nextReport && next.playbackState == Player.STATE_BUFFERING &&
+                ResumeStart.waitingForAudio(matched, local.isPlaying, base + cmd.optLong("origin"), next.bufferedPosition)) {
+                buffering(cmd)
+                nextReport = elapsed + 1000L
             }
             if (!matched && elapsed >= nextRefresh) {
                 refresh()

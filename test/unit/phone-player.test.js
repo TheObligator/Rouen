@@ -208,6 +208,43 @@ test("the trail says how fast Roon's sound came: a stream slower than it plays, 
   assert.doesNotMatch(p.info().trail.join("\n"), /segment 0 of session 1: /, "a session Roon stopped says nothing of its sound");
 });
 
+test("a 102-byte resume decoding to zero samples recovers without announcing a track ending", async t => {
+  let clock = 100000;
+  const actions = [];
+  const pass = fakeSpawn();
+  const spawn = (bin, args) => {
+    const child = pass(bin, args);
+    if (args.includes("flac")) {
+      child.stdin.unpipe();
+      child.stdin.resume();
+      child.stdin.on("end", () => child.stdout.end());
+    }
+    return child;
+  };
+  const recovery = {
+    zone: () => ({ zone_id: "phone", state: "playing", is_seek_allowed: true,
+      now_playing: { queue_item_id: 41, length: 700, seek_position: 306.119, three_line: { line1: "Track" } } }),
+    media: { settings: () => ({}), transport: { seek: (...args) => actions.push(args.slice(0, 3)) } },
+    control: (id, op) => actions.push([id, op]),
+  };
+  const { core, p } = await setup(t, { "/empty": flac(44100, 16, 1).subarray(0, 102) }, "opus",
+    { now: () => clock, recovery, spawn });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/empty", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.done);
+  const report = { session: 1, state: "buffering", position: 0, buffered: 0 };
+  p.report(report);
+  clock += 1000;
+  p.report(report);
+  assert.deepEqual(actions, [["phone", "absolute", 305]]);
+  p.report({ ...report, state: "ended" });
+  core.send("strm", strm({ cmd: "t", gain: 99 }));
+  await core.waitFor(() => stmts(core, "STMt").some(m => m.payload.readUInt32BE(47) === 99));
+  assert.equal(count(core, "STMd"), 0);
+  assert.equal(count(core, "STMu"), 0);
+});
+
 test("a stuck phone stream retries the same song once, even across a new stream, then pauses", async (t) => {
   let clock = 100000;
   const zone = { zone_id: "phone", state: "playing", is_seek_allowed: true,

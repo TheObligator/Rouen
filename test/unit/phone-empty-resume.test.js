@@ -1,0 +1,77 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { once } = require("node:events");
+const { connectPlayer } = require("../../lib/playback/client");
+const { emptyStart } = require("../../lib/phone/stall");
+
+test("only a single completed segment with no PCM is empty", () => {
+  const empty = { done: true, length: 0 };
+  assert.equal(emptyStart([empty]), true);
+  for (const rows of [undefined, [], [{ done: false, length: 0 }], [{ done: true, length: 1 }], [empty, empty]])
+    assert.equal(emptyStart(rows), false);
+});
+
+for (const pinned of [true, false]) test("empty car resume over " + (pinned ? "legacy" : "current") + " worker IPC", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dry-"));
+  const id = "a".repeat(32);
+  const device = { device_id: id, zone: "Rouen Test", online: true };
+  const player = { session: 7, pending: null, device: { state: "buffering", position: 0 }, timeline: [{ done: true, length: 0 }] };
+  let snapshots = 0, current = true;
+  const worker = http.createServer((req, res) => {
+    req.resume();
+    const send = data => res.end(JSON.stringify(data));
+    if (req.url === "/registry") return send({ devices: [device], tailscale: { enabled: false } });
+    if (req.url === "/api/debug/phones") {
+      snapshots++;
+      return send({ phones: [{ ...device, player }] });
+    }
+    assert.equal(req.url, "/api/phone/state");
+    if (current) res.setHeader("x-rouen-current", "1");
+    if (!pinned) res.setHeader("x-rouen-empty", "1");
+    send({ ok: true });
+  });
+  worker.listen(path.join(dir, "player.sock"));
+  await once(worker, "listening");
+  let state;
+  const app = { all() {}, get() {}, post(route, fn) { if (route === "/api/phone/state") state = fn; } };
+  const actions = [];
+  const zone = { display_name: device.zone, zone_id: "phone", state: "playing", is_seek_allowed: true,
+    now_playing: { queue_item_id: 123, three_line: { line1: "Song" }, length: 700, seek_position: 306.119 } };
+  const client = connectPlayer(app, dir, { host: () => "", zones: () => ({ phone: zone }),
+    media: { settings: () => ({}), transport: { seek: (...args) => actions.push(args.slice(0, 3)) } },
+    control: (...args) => actions.push(args.slice(0, 2)) }, false);
+  t.after(() => {
+    client.close();
+    worker.closeAllConnections();
+    worker.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await client.tailscale.start();
+  async function report() {
+    let result;
+    await state({ method: "POST", body: { device_id: id, session: 7, state: "buffering", position: 0, buffered: 0 } },
+      { set() { return this; }, status(code) { assert.equal(code, 200); return this; }, json(data) { result = data; } });
+    return result;
+  }
+  current = false;
+  assert.deepEqual(await report(), { ok: true });
+  current = true;
+  assert.deepEqual(await report(), { ok: true });
+  assert.equal(snapshots, 0);
+  await require("node:timers/promises").setTimeout(550);
+  if (pinned) {
+    player.session = 8;
+    assert.deepEqual(await report(), { ok: true }, "discard a stale worker snapshot");
+    player.session = 7;
+    await require("node:timers/promises").setTimeout(550);
+  }
+  assert.deepEqual(await report(), { ok: true, recovering: true });
+  assert.deepEqual(await report(), { ok: true });
+  assert.deepEqual(actions, [["phone", "absolute", 305]]);
+  if (!pinned) assert.equal(snapshots, 0);
+});

@@ -130,9 +130,29 @@ class PhoneLink(
         submit(reports) {
             val body = pending.getAndSet(null) ?: return@submit
             identify(body)
+            val cursor = after
             val r = api.post("/api/phone/state", body, REQUEST_MS)
-            if (r.code == 200) contact = SystemClock.elapsedRealtime()
+            if (r.code == 200) {
+                contact = SystemClock.elapsedRealtime()
+                if (r.json()?.optBoolean("recovering") == true) catchUp(cursor)
+            }
             if (r.code == 409) needHello = true
+        }
+    }
+
+    // The old long poll can be stranded on the previous network. Cover the
+    // recovery stop/open pair with a bounded check. take() deduplicates by seq.
+    private fun catchUp(cursor: Long) = submit(housekeeping) {
+        var since = cursor
+        repeat(3) {
+            if (!running || needHello) return@submit
+            val r = api.get("/api/phone/commands?device_id=$deviceId&link_id=$linkId&after=$since&wait=1500", 3000)
+            if (!running || r.code != 200) return@submit
+            val j = r.json() ?: return@submit
+            take(j)
+            val commands = j.optJSONArray("commands") ?: return@submit
+            if (commands.length() == 0 || (0 until commands.length()).any { commands.optJSONObject(it)?.optString("op") == "open" }) return@submit
+            since = after
         }
     }
 

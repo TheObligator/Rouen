@@ -33,6 +33,14 @@ class ResumeStartTest {
         assertFalse(ResumeStart.ready(false, false, 30000))
     }
 
+    @Test fun stagingReportsOnlyAConfirmedEmptyLiveStartDuringCachedPlayback() {
+        assertTrue(ResumeStart.waitingForAudio(true, true, 0, 0))
+        assertFalse(ResumeStart.waitingForAudio(false, true, 0, 0))
+        assertFalse(ResumeStart.waitingForAudio(true, false, 0, 0))
+        assertFalse(ResumeStart.waitingForAudio(true, true, 5000, 0))
+        assertFalse(ResumeStart.waitingForAudio(true, true, 0, 100))
+    }
+
     @Test fun pausedReplayRequiresTheSameRecordingAndPosition() {
         assertTrue(ResumeStart.replayMatches(track, track.copy(position = 143125)))
         assertFalse(ResumeStart.replayMatches(track, null))

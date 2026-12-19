@@ -13,9 +13,9 @@ function setup() {
     media: { settings: () => ({}), transport: { seek: (...args) => actions.push(args.slice(0, 3)) } },
     control: (id, op) => actions.push([id, op]),
   }, () => time, () => {});
-  return { actions, zone, song, report(at, patch = {}) {
+  return { actions, zone, song, report(at, patch = {}, empty = false) {
     time = at;
-    observe({ session: 1, position: 50000, buffered: 50000, state: "buffering", ...patch });
+    observe({ session: 1, position: 50000, buffered: 50000, state: "buffering", ...patch }, empty);
   } };
 }
 
@@ -53,4 +53,33 @@ test("successful play restores the retry budget and seeking never goes below zer
   f.report(23000);
   f.report(33000);
   assert.deepEqual(f.actions, [["phone", "absolute", 0], ["phone", "absolute", 19]]);
+});
+
+test("a confirmed empty resume retries near the saved position while the clip is still playing", () => {
+  const f = setup();
+  f.song.length = 700;
+  f.song.seek_position = 306.119;
+  const dry = { position: 0, buffered: 0 };
+  f.report(500, dry, true);
+  assert.deepEqual(f.actions, []);
+  f.report(1500, dry, true);
+  f.report(2500, dry, true);
+  assert.deepEqual(f.actions, [["phone", "absolute", 305]]);
+  f.report(3100, { ...dry, session: 2 }, true);
+  f.report(4100, { ...dry, session: 2 }, true);
+  assert.deepEqual(f.actions, [["phone", "absolute", 305], ["phone", "pause"]]);
+});
+
+test("a slow start, progress, a pause, another song or a seek cannot fast-retry", () => {
+  for (const change of ["slow", "audio", "pause", "track", "seek"]) {
+    const f = setup();
+    const dry = { position: 0, buffered: 0 };
+    f.report(500, dry);
+    if (change === "track") f.song.queue_item_id++;
+    if (change === "pause") f.zone.state = "paused";
+    if (change === "seek") f.song.seek_position = 32;
+    if (change === "audio") dry.buffered = 100;
+    f.report(1500, dry, change !== "slow");
+    assert.deepEqual(f.actions, []);
+  }
 });

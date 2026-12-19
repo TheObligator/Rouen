@@ -35,6 +35,10 @@ internal class ResumeStart {
         fun ready(connected: Boolean, recent: Boolean, buffered: Long) =
             if (connected) buffered > 0 else recent && buffered >= 350
 
+        // Report only the live decoder's clock. The clip can already be several seconds ahead.
+        fun waitingForAudio(confirmed: Boolean, playingClip: Boolean, base: Long, buffered: Long) =
+            confirmed && playingClip && base == 0L && buffered == 0L
+
         fun replayMatches(track: LastTrack, zone: LastTrack?) =
             zone != null && track.matches(zone) && track.album.isNotBlank() &&
                 abs(track.position - zone.position) <= 1500 && abs(track.length - zone.length) <= 3000

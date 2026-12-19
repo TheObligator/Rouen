@@ -60,6 +60,20 @@ class ResilientStreamDataSourceTest {
     }
 
     @Test
+    fun stoppedSessionWithNoBytesIsNotAPlayableEndOrRetryableExtractorInput() {
+        val engine = ResilientStreamEngine({ it }, { FakeConn(it.uri, 200, ArrayDeque()) }, clock = { 1L })
+        engine.open(StreamRequest("http://localhost/api/phone/audio?session=1", 0))
+        try {
+            engine.read(ByteArray(16), 0, 16)
+            fail("an empty session should fail permanently")
+        } catch (expected: java.io.FileNotFoundException) {
+            assertTrue(expected.message.orEmpty().contains("empty"))
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
     fun midStreamErrorReconnectsAtExactByteOffsetWithoutLosingBytes() {
         val positions = mutableListOf<Long>()
         val full = "0123456789abcdefghij".toByteArray()

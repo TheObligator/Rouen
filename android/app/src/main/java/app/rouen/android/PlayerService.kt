@@ -784,6 +784,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         LiveStart(main, ::buildPlayer, ::setStream, ::promoteLive, { link?.streamOpened() }, { cmd ->
             val position = cmd.optLong("origin") + cmd.optLong("position")
             link?.report(JSONObject().put("session", cmd.opt("session")).put("position", position).put("state", "playing"))
+        }, { cmd ->
+            link?.report(JSONObject().put("session", cmd.opt("session")).put("position", 0L)
+                .put("buffered", 0L).put("state", "buffering"))
         }) { cmd ->
             apply(cmd.put("preparedFallback", true))
         }

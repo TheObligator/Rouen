@@ -178,7 +178,7 @@ object PlaybackSetup {
 
     // UI and player releases have separate lifetimes. Only request a player
     // replacement for a change the installed playback service actually needs.
-    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001138L
+    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001139L
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)
