@@ -8,6 +8,14 @@ internal class ResumePreview private constructor(
     val positionMs: Long, val durationMs: Long, val cover: String?
 ) {
     val live get() = request.optBoolean("live")
+    val fromHome get() = !live && request.optBoolean("from_home")
+    fun track() = LastTrack(title, artist, album, durationMs, positionMs, cover.orEmpty())
+
+    // The phone's cached title may predate listening on the PC. Only an
+    // explicit, still pending Play may follow the server's home selection.
+    fun acceptsPlay(displayed: LastTrack?, now: Long, until: Long) =
+        now < until && (fromHome || track().matches(displayed))
+
     companion object {
         fun fetch(api: Api, device: String): ResumePreview? {
             val reply = api.get("/api/phone/resume?device_id=$device&wait=1", 5000)

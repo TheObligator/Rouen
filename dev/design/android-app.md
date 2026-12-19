@@ -1675,8 +1675,10 @@ this." Asked, they chose:
   as Opus, starting with the current track. It appears in Downloaded albums once complete. Manual downloads
   retain their own storage and Wi-Fi settings. Streaming-only releases are excluded.
 - **Cached start:** Keep the last phone song across empty reconnect responses. Prepare a paused timeline at
-  startup and substitute a matching complete local track when available. An explicit Play can start that file
-  while the phone reconnects. Only a validated preview can restore the remote queue.
+  startup and substitute a matching complete local track when available. On a fresh connection, wait for
+  the server to confirm the selection before sounding that file. A saved preview marked `from_home`
+  takes precedence over a paused phone replay. A pending explicit Play can follow that newer queue
+  even when the cached title differs. A cancelled or expired Play cannot start it.
 - **Car resume (2.1.1-t25).** A Play tap reports buffering and “Starting playback…” to Media3 until
   playback starts, the request fails, the user cancels or the 20-second wait expires. Wake the existing
   command poller's retry and read the live zone and saved preview in one response. Keep the older server fallback.

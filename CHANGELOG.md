@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t30] — 2026-12-18
+
+- When the PC is off, Android Auto can continue the newer PC queue on Play even if Roon still has the previous trip paused on the phone. Rouen checks the phone queue before replacing it.
+- Wait for Rouen to confirm the selection before playing a cached clip from a previous trip. Update the Android player as well as the server.
+
 ## [2.1.1-t29] — 2026-12-18
 
 - Omit the informational Tailscale advisory about unused subnet routes from phone and server health reports. Other warnings and network settings are unchanged.

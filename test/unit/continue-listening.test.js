@@ -159,7 +159,7 @@ test("a phone queue that changes while a preview is visible wins over the old se
   assert.deepEqual(calls,[]);
 });
 
-test("second car start prefers the renamed phone's queue after home listening and restart",async t=>{
+test("turning off outgoing transfer retains the renamed phone's queue through home listening and restart",async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"rouen-car-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const {r,zones,deps,calls}=setup({file:path.join(dir,"state.json"),isPhone:z=>z.zone_id==="phone"});
@@ -175,6 +175,8 @@ test("second car start prefers the renamed phone's queue after home listening an
   zones.phone={zone_id:"phone",state:"stopped",queue_items_remaining:0};
   const restarted=createContinue(deps);
   restarted.observe(zones.phone);
+  assert.equal(restarted.preview("me","phone").subtitle,"A · 1:32");
+  deps.allowed=()=>false;
   const p=restarted.preview("me","phone");
   assert.equal(p.subtitle,"B · 2:25");
   assert.deepEqual(calls,[]);
@@ -213,12 +215,15 @@ test("phone remembers a long queue across years, checkpoints and restarts until 
 });
 
 test("first sight of a paused phone saves it without replacing the home suggestion",async()=>{
-  const {r,zones,leave}=setup({isPhone:z=>z.zone_id==="phone"});
+  const {r,zones,leave,deps}=setup({isPhone:z=>z.zone_id==="phone"});
   const home=await leave();
   Object.assign(zones.phone,{state:"paused",now_playing:item("C"),queue_items_remaining:1});
   r.observe(zones.phone);
   assert.equal(r.row("me").offset,home.offset);
+  assert.equal(r.preview("me","phone"),null);
   zones.phone={zone_id:"phone",state:"stopped"};
+  assert.equal(r.preview("me","phone").now_playing.line1,"B");
+  deps.allowed=()=>false;
   assert.equal(r.preview("me","phone").now_playing.line1,"C");
 });
 
@@ -363,4 +368,94 @@ test("wait for a loading output to allow seeking and retry only a definite SeekN
     else await restoring;
     assert.deepEqual(attempts,Array(reason==="SeekNotAllowed"?2:1).fill(["playing",92]),reason);
   }
+});
+
+async function outbound(t, paused) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),"rouen-outbound-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let clock=1;
+  const {r,zones,deps,calls}=setup({file:path.join(dir,"state.json"),now:()=>clock,
+    isPhone:z=>z.zone_id==="phone",queue:async id=>id==="phone" ? [item("Last night"),item("Old")] :
+      [item("B"),item("C"),item("D","Morning")]});
+  const phone={zone_id:"phone",display_name:"Car",state:"playing",now_playing:item("Last night"),queue_items_remaining:2};
+  zones.phone=phone;
+  r.observe(phone);
+  await settled();
+  r.gone(phone);
+  delete zones.phone;
+  clock+=12*3600000;
+  r.observe(zones.pc);
+  await settled();
+  zones.pc.state="paused";
+  zones.pc.now_playing.seek_position=181;
+  r.gone(zones.pc);
+  delete zones.pc;
+  clock+=300000;
+  zones.phone=paused ? {...phone,state:"paused"} : {zone_id:"phone",state:"stopped",queue_items_remaining:0};
+  const restarted=createContinue(deps);
+  restarted.observe(zones.phone);
+  return {r:restarted,zones,deps,calls,expire:()=>{clock+=86400001;}};
+}
+
+test("after PC shutdown the newest listening wins over last night's empty or paused car reconnect",async t=>{
+  for(const paused of [false,true]) {
+    const {r,zones,calls}=await outbound(t,paused);
+    const p=r.preview("me","phone");
+    assert.equal(p?.subtitle,"B · 3:01");
+    assert.equal(r.preview("other","phone"),null);
+    assert.deepEqual(calls,[]);
+    await r.restore("me","phone",p);
+    await settled();
+    assert.deepEqual(calls,[["play_now","B","Night"],["seek","phone",181],["radio","pc","phone"],
+      ["queue","C","Night"],["queue","D","Morning"]]);
+    assert.equal(zones.phone.now_playing.three_line.line1,"B");
+  }
+});
+
+test("outbound Play protects a changed phone and rechecks the PC and transfer setting",async t=>{
+  for(const change of ["off","expired","PC online","playing","changed","seek","queue","tail","during lookup"]) {
+    const {r,zones,deps,calls,expire}=await outbound(t,true);
+    const p=r.preview("me","phone");
+    assert.equal(p?.subtitle,"B · 3:01");
+    if(change==="off") deps.allowed=()=>false;
+    if(change==="expired") expire();
+    if(change==="PC online") zones.pc={zone_id:"pc"};
+    if(change==="playing") zones.phone.state="playing";
+    if(change==="changed") zones.phone.now_playing=item("New");
+    if(change==="seek") zones.phone.now_playing.seek_position++;
+    if(change==="queue") zones.phone.queue_items_remaining++;
+    if(change==="tail") deps.queue=async()=>[item("Last night"),item("Replacement")];
+    if(change==="during lookup") deps.tracks=async()=>{zones.phone.now_playing=item("New");return [{title:"B"}];};
+    else r.observe(zones.phone);
+    await assert.rejects(r.restore("me","phone",p),undefined,change);
+    assert.deepEqual(calls,[],change);
+  }
+});
+
+test("a long offline PC queue reaches the car in order past the first 40 tracks",async()=>{
+  const list=[item("B"),...Array.from({length:60},(_,i)=>item("Song "+i))];
+  const {r,zones,leave,calls}=setup({isPhone:z=>z.zone_id==="phone",queue:async(id,n)=>list.slice(0,n)});
+  zones.pc.queue_items_remaining=list.length;
+  await leave();
+  await r.restore("me","phone",r.preview("me","phone"));
+  await settled();
+  assert.deepEqual(calls.filter(([op])=>op==="queue").map(([,title])=>title),list.slice(1).map(t=>t.three_line.line1));
+});
+
+test("a paused queue edit survives a completed refresh and an empty phone filling during Play is protected",async t=>{
+  const {r,zones,deps}=await outbound(t,true);
+  deps.queue=async()=>[item("Last night")];
+  zones.phone.queue_items_remaining=1;
+  r.observe(zones.phone);
+  await settled();
+  assert.equal(r.preview("me","phone"),null);
+
+  const other=await outbound(t,false);
+  const p=other.r.preview("me","phone");
+  other.deps.tracks=async()=>{
+    Object.assign(other.zones.phone,{state:"paused",now_playing:item("Last night"),queue_items_remaining:2});
+    return [{title:"B"}];
+  };
+  await assert.rejects(other.r.restore("me","phone",p));
+  assert.deepEqual(other.calls,[]);
 });

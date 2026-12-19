@@ -62,7 +62,14 @@ Roon name, as the phone's own zone is found; a home zone grouped with a phone is
 pauses or stops, and forgotten if it leaves Roon. It lives in memory: after a restart, until a zone plays, it is any
 zone that is paused with something on it.
 
-An empty phone on reconnect previews its own last saved session before a home session for the same profile. Only Play restores it. The phone keeps its queue and position until replaced by new listening on that phone. Only the cross-zone suggestion expires after 24 hours.
+If the last listening for this profile was on a home zone that went offline, offer its saved queue
+for 24 hours while outgoing transfer is enabled. Capture the reported remaining queue, including
+queues longer than 40 tracks. Otherwise keep the phone’s own saved session, which has no time limit.
+
+Only Play restores a preview. The phone must be empty or still hold its older, unchanged session
+paused or stopped. Check the track, position and count, then read and verify the entire occupied
+queue on Play. Refuse a changed, unknown or grouped phone, a pending transfer or a returning source.
+This recovery from a saved queue is separate from moving a live zone with `/api/phone/take` below.
 
 ### 2.3 Leaving home: `POST /api/phone/take { device_id }`
 

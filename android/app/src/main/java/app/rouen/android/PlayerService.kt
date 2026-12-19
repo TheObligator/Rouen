@@ -200,7 +200,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 p.setMediaItem(MediaItem.Builder().setMediaId("cached-start").setUri(uri).build(), start)
                 roon?.rebasePreview(start)
                 p.prepare()
-                if (SystemClock.elapsedRealtime() < maxOf(pendingPlayUntil, openingUntil) && !pauseOpening) { beforeAudio(); p.play() }
+                if (preview != null && SystemClock.elapsedRealtime() < openingUntil && !pauseOpening) { beforeAudio(); p.play() }
             }
         }
     }
@@ -293,10 +293,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 if (pendingPlayUntil > SystemClock.elapsedRealtime() && Away.active(this)?.reach != Way.Reach.YES) return@post
                 AppLog.line("PLAYER", "Resume position confirmed at ${item.positionMs} ms")
                 preview = item
-                val track = LastTrack(item.title, item.artist, item.album, item.durationMs, item.positionMs, item.cover.orEmpty())
+                val track = item.track()
                 Prefs.remember(this, a.server, track)
                 cacheLater(a, track)
-                val requested = SystemClock.elapsedRealtime() < pendingPlayUntil && track.matches(displayed)
+                val requested = item.acceptsPlay(displayed, SystemClock.elapsedRealtime(), pendingPlayUntil)
                 if (pendingPlayUntil > 0 && !requested) showStarting(false)
                 pendingPlayUntil = 0L
                 preparePrevious(p, track, a.server)
@@ -524,19 +524,20 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 pauseOpening = false
                 // Android 15 requires foreground playback before an asynchronous file load requests focus.
                 mediaSession?.let { session -> runCatching { onUpdateNotification(session, true) } }
+                // A cached clip is ready to use, but it may belong to the previous trip.
+                if (preview == null || checking || Away.active(this)?.reach != Way.Reach.YES) {
+                    if (pendingPlayUntil <= SystemClock.elapsedRealtime()) triedResume = false
+                    pendingPlayUntil = SystemClock.elapsedRealtime() + 15000L
+                    if (Away.active(this)?.reach != Way.Reach.YES) Away.retry(this)
+                    requestPreview()
+                    return
+                }
                 if (player?.currentMediaItem?.mediaId == "cached-start" && player.playerError == null) player.play()
                 else if (player != null) {
                     // The first file may have finished downloading since the preview appeared.
                     val track = displayed
                     val server = Prefs.server(this)
                     if (track != null && server != null) loadCached(player, track, server)
-                }
-                if (preview == null || Away.active(this)?.reach != Way.Reach.YES) {
-                    if (pendingPlayUntil <= SystemClock.elapsedRealtime()) triedResume = false
-                    pendingPlayUntil = SystemClock.elapsedRealtime() + 15000L
-                    if (Away.active(this)?.reach != Way.Reach.YES) Away.retry(this)
-                    requestPreview()
-                    return
                 }
             }
         }
@@ -600,7 +601,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         // The same address on another network (home through a VPN, then the Wi-Fi at home): the next hello says it.
         baseOnLan = w.onLan
         if (link != null && w.base == base && api?.server == w.server) return
-        if (api?.server != w.server) cancelReconnect()
+        if (api?.server != w.server) {
+            cancelReconnect()
+            if (api != null) cancelResume()
+        }
+        preview = null
         if (staging) { pendingPlayUntil = SystemClock.elapsedRealtime() + 15000L; openingUntil = 0L }
         live.cancel(); staging = false
         link?.stop()
@@ -817,11 +822,12 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             api?.registered = true
             car.online()
             if (answer.optJSONObject("open") == null) {
-                val stale = session != null && (reconnect.pending || workerEpoch != sessionEpoch)
+                val joined = ResumePreview.read(answer) ?: ResumePreview.fromZone(answer.optJSONObject("zone"))
+                val stale = session != null && (reconnect.pending || workerEpoch != sessionEpoch ||
+                    (joined?.fromHome == true && exo?.playWhenReady == false))
                 cancelReconnect()
                 if (stale) apply(JSONObject().put("op", "stop"))
-                if (preview == null) {
-                    val joined = ResumePreview.read(answer) ?: ResumePreview.fromZone(answer.optJSONObject("zone"))
+                if (preview == null || joined?.fromHome == true) {
                     nextCheck = 0
                     checkPreview(joined)
                 }

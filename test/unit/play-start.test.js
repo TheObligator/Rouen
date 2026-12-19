@@ -98,3 +98,25 @@ test("registration wakes a waiting phone immediately and includes the preview in
   assert.equal(got[1].preview.offset,15);
   assert.equal(got[0].zone.zone_id,"z");
 });
+
+test("a newer PC preview supersedes a paused replay and rejects the old cached Play", () => {
+  const device_id="a".repeat(32),link_id="b".repeat(32);
+  const zone={zone_id:"phone",state:"paused",now_playing:{three_line:{line1:"Old",line2:"Artist",line3:"Album"},seek_position:5}};
+  const saved={preview:true,from_home:true,zone_or_output_id:"phone",kind:"play_now",
+    now_playing:{line1:"New",line2:"Artist",line3:"Album",seek_position:5}};
+  const api=require("../../lib/phone/start").startup({lookup:()=>zone,current:()=>true,preview:()=>saved,play(){}});
+  let reply;
+  const res={statusCode:200,status(code){this.statusCode=code;return this;},json(data){reply=data;}};
+  const hello={method:"POST",path:"/api/phone/hello",body:{device_id,link_id,startup:true}};
+  api.middleware(hello,res,()=>res.json({device_id,open:{play:false}}));
+  assert.equal(reply.preview,saved);
+  assert.equal(reply.open,null);
+  const req={method:"POST",url:"/api/phone/resume-play",get path(){return this.url;},
+    body:{device_id,link_id,title:"Old",artist:"Artist",album:"Album",image:"",position:5000}};
+  api.middleware(req,res,()=>assert.fail("stale Play reached the phone"));
+  assert.deepEqual(reply,{refresh:true});
+  req.body.title="New";
+  api.middleware(req,res,()=>{reply=req.path;});
+  assert.equal(reply,"/api/play");
+  assert.equal(req.body,saved);
+});

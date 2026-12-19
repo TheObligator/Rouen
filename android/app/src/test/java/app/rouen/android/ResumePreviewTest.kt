@@ -40,6 +40,19 @@ class ResumePreviewTest {
         assertNull(ResumePreview.fromZone(zone.put("state", "stopped").put("title", JSONObject.NULL)))
     }
 
+    @Test fun earlyPlayCanFollowTheNewerHomeQueueButNeverStartsOnBrowseOrAfterCancellation() {
+        val old = LastTrack("Last night","Band","Album",123000,10000)
+        val data = reply()
+        val phone = ResumePreview.read(data)!!
+        assertFalse(phone.acceptsPlay(old, 100, 200))
+        assertTrue(phone.acceptsPlay(LastTrack("North","Band","Night",245000,92000), 100, 200))
+        data.getJSONObject("preview").put("from_home",true)
+        val home = ResumePreview.read(data)!!
+        assertTrue(home.acceptsPlay(old, 100, 200))
+        assertFalse(home.acceptsPlay(old, 100, 0))
+        assertFalse(home.acceptsPlay(old, 200, 200))
+    }
+
     @Test fun missingOrUnmarkedSessionIsIgnored() {
         assertNull(ResumePreview.read(null))
         assertNull(ResumePreview.read(JSONObject()))
