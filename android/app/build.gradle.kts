@@ -17,6 +17,7 @@ val stampedCode = (project.findProperty("rouenVersionCode") as String?)?.toIntOr
 val playerOnly = project.name == "player"
 android {
     namespace = "app.rouen.android"
+    sourceSets.getByName("androidTest").java.srcDir(rootProject.file("shared/src/androidTest/java"))
     compileSdk = 36
 
     defaultConfig {

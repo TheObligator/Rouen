@@ -34,6 +34,23 @@ class NextSongTest {
         assertFalse(next.defer(25, one, two, 9304))
     }
 
+    @Test fun nextUsesOnlyConfirmedBufferedAudioFromThisSession() {
+        val token = arm()
+        assertNull(next.bufferedNext(25, 60000, 110000, 150000))
+        next.accept(token, info(), 60000, 200)
+        assertNull(next.bufferedNext(26, 60000, 110000, 150000))
+        assertNull(next.bufferedNext(25, 60000, 110000, 120000))
+        assertEquals(120025L, next.bufferedNext(25, 60000, 110000, 150000))
+        assertFalse(next.takeCrossing(25, 180024))
+        assertFalse(next.takeCrossing(26, 180025))
+        assertTrue(next.takeCrossing(25, 180025))
+        assertFalse(next.takeCrossing(25, 180026))
+        assertNull(next.bufferedNext(25, 60000, 120025, 150000))
+        assertFalse(next.preloadedNext(25, 26))
+        next.clear()
+        assertNull(next.bufferedNext(25, 60000, 110000, 150000))
+    }
+
     @Test fun aLongPauseDoesNotAdvanceTheCurrentSong() {
         val token = arm()
         assertNotNull(next.accept(token, info(), 0, 200))
@@ -51,6 +68,9 @@ class NextSongTest {
         assertNull(next.accept(token, info(25, 0), 60000, 200))
         assertNull(next.accept(token, info(), 180025, 200))
         assertEquals(NextSong.Entry(two, "26", 0), next.accept(token, info(26, 0), 60000, 250))
+        assertFalse(next.preloadedNext(25, 27))
+        assertTrue(next.preloadedNext(25, 26))
+        assertNull(next.bufferedNext(25, 60000, 110000, 150000))
     }
 
     @Test fun staleOrReorderedResponsesCannotWriteTheNextSlot() {

@@ -65,7 +65,7 @@ module.exports = [
   {
     ignores: [
       "**/node_modules/**",
-      "android/app/build/**", // Gradle copies of public/ are linted at their source.
+      "android/*/build/**", // Generated Gradle reports and copies of public/ in both APKs.
       "docs/**",
       "old/**",
       "data/**",

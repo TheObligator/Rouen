@@ -484,8 +484,9 @@ What the probe taught, made into the player each phone gets.
     - the real STMu when the device has played everything. Send at most one STMu per segment.
       Only an early transition may suppress the following Roon stop.
   - Between the early STMu and the next STMs, elapsed is reported as 0 (the probe's one cost, §4.1).
-  - After an early STMu, allow the Core's two transition stops for up to 6 s, ending the allowance
-    when the next stream starts. Flush completed Opus pages and FLAC packets promptly. Keep the
+  - After an early STMu, allow the Core's first two transition stops for up to 6 s and a third
+    within the first 1.25 s. The next stream start cancels the allowance immediately.
+    Flush completed Opus pages and FLAC packets promptly. Keep the
     encoder open until 500 ms remain or the phone stalls in the final 2 s, allowing at least 1.5 s
     for the next stream to start. A later successor preloads separately.
 - **Stalled phone streams.** Bound the playing clock by report freshness and buffered audio.
@@ -577,10 +578,12 @@ A phone that plays a few seconds and moves on is diagnosed from the trail, not g
 - A device that has not polled for 45 s is offline: its player disconnects, and its zone leaves Roon (§4.9).
 
 **`POST /api/phone/state`**
-- Body: `{device_id, session, position, state, buffered?}`.
+- Body: `{device_id, session, position, state, buffered?, link_id?, after?}`.
   - `position` is the place in the session.
   - `state` is one of `playing`, `paused`, `buffering`, `stopped`, `ended`.
-- Answer: `{ok: true}`.
+- A linked phone can send its last command sequence in `after`. If commands are missing, the
+  worker includes `seq` and `commands` with `{ok: true}`. The phone applies each sequence once
+  across reports and long polls, even when a network change delays the old poll.
 - Sent every second while playing, and on every change.
 
 **`GET /api/phone/audio?device_id=&session=<n>`**
@@ -589,11 +592,14 @@ A phone that plays a few seconds and moves on is diagnosed from the trail, not g
 - 404 for a session no longer kept.
 
 **`POST /api/phone/control`**
-- Body: `{device_id, op: "play" | "pause" | "playpause" | "next" | "previous" | "stop"}`.
+- Body: `{device_id, op: "play" | "pause" | "playpause" | "next" | "previous" | "stop", track?}`.
 - Answer: `{ok: true}`.
-- The phone's own buttons (notification, lock screen, headset, Bluetooth) do not act on the phone's player. They ask
-  Roon, through this route, on the device's own zone. Roon then sends the command back (§4.9), so Roon stays the one
-  that holds the queue and the state.
+- The phone asks Roon to control its own zone. A skip includes the displayed `controls.track`
+  when available. A changed track returns HTTP 409 with `changed: true`. Never replay skips on reconnect.
+  Ignore repeat taps in the same direction until new audio plays, the request is rejected,
+  or 30 seconds pass. Drop requests still waiting to be sent after three seconds.
+- If Roon already advanced and the phone has a confirmed, buffered successor, Next moves to
+  that audio locally. Sending another Next to Roon would skip the successor.
 
 **`GET /api/phone/now?device_id=`**
 - With `watch=1` and the active `link_id`, the app server advertises `watch: true` and accepts
@@ -1714,7 +1720,7 @@ this." Asked, they chose:
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
   once per app version on opening Rouen, in Settings → Updates & Logging, and in Server & playback
-  for players older than t42 (201001142), which includes separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
+  for players older than t44 (201001144), which includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
   between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,

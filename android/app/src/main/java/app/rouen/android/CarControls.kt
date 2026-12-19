@@ -87,13 +87,30 @@ abstract class CarControls : MediaLibrarySession.Callback {
         return !md.albumTitle.isNullOrBlank() && !md.artist.isNullOrBlank()
     }
 
+    private var detachListener: (() -> Unit)? = null
+
+    fun detach() {
+        detachListener?.invoke()
+        detachListener = null
+        canSave = false
+        canExclude = false
+    }
+
+    fun replacePlayer(session: MediaSession, replacement: RoonPlayer) {
+        session.setPlayer(replacement)
+        attach(session)
+    }
+
     fun attach(session: MediaSession) {
+        detach()
+        var active = true
         val player = session.player
         val listener = object : Player.Listener {
             private var last: List<CommandButton>? = null
             private var identity: Triple<String, String, Boolean>? = null
             private var generation = 0
             fun update() {
+                if (!active || session.player !== player) return
                 val md = player.mediaMetadata
                 val r = player as? RoonPlayer
                 val key = if (r?.albumReady == true && !md.albumTitle.isNullOrBlank() && !md.artist.isNullOrBlank())
@@ -104,7 +121,7 @@ abstract class CarControls : MediaLibrarySession.Callback {
                     canSave = false
                     canExclude = false
                     if (key != null) checkAlbum(key.first, key.second) { online, discovery ->
-                        if (generation == request && session.player === player) {
+                        if (active && generation == request && session.player === player) {
                             canSave = discovery
                             canExclude = online
                             publish()
@@ -123,6 +140,10 @@ abstract class CarControls : MediaLibrarySession.Callback {
             override fun onAvailableCommandsChanged(availableCommands: Player.Commands) = update()
             override fun onRepeatModeChanged(repeatMode: Int) = update()
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = update()
+        }
+        detachListener = {
+            active = false
+            player.removeListener(listener)
         }
         player.addListener(listener)
         listener.update()

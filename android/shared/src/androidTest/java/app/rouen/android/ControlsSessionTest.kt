@@ -155,6 +155,55 @@ class ControlsSessionTest {
         }
     }
 
+    @Test fun albumButtonsFollowCacheAndLiveHandoffs() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        val players = mutableListOf<ExoPlayer>()
+        lateinit var session: MediaLibrarySession
+        lateinit var controller: MediaController
+        val controls = object : CarControls() {
+            override fun checkAlbum(title: String, artist: String, done: (Boolean, Boolean) -> Unit) = done(true, true)
+            override fun albumCommand(player: Player, action: String) =
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+        fun fresh(): RoonPlayer {
+            val inner = ExoPlayer.Builder(context).build()
+            players.add(inner)
+            inner.setMediaSource(SilenceMediaSource(1200000000L))
+            inner.prepare()
+            return RoonPlayer(inner) { error("Unexpected control: $it") }
+        }
+        val song = RoonPlayer.Now("Song", "Band", "Album", TrackProgress(240000, 0), null,
+            TrackControls("song", true, false, "disabled"))
+        runner.runOnMainSync {
+            session = MediaLibrarySession.Builder(context, fresh(), controls).build()
+            controls.attach(session)
+            controller = MediaController(context, session.platformToken)
+        }
+        val notification = SessionController.Builder(context, session.token)
+            .setConnectionHints(Bundle().apply { putBoolean(SessionController.KEY_MEDIA_NOTIFICATION_CONTROLLER_FLAG, true) })
+            .setApplicationLooper(context.mainLooper).buildAsync()
+        try {
+            notification.get(4, TimeUnit.SECONDS)
+            repeat(2) {
+                runner.runOnMainSync {
+                    val previous = session.player as RoonPlayer
+                    val current = fresh()
+                    controls.replacePlayer(session, current)
+                    current.setNow(song)
+                    previous.setNow(song.copy(controls = null))
+                }
+                val deadline = SystemClock.elapsedRealtime() + 3000
+                fun buttons() = controller.playbackState?.customActions.orEmpty().map { it.action.substringAfterLast('.') }
+                while (buttons().size < 7 && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(40)
+                assertTrue("missing controls: ${buttons()}", buttons().containsAll(listOf("SKIP_ALBUM", "ADD_ALBUM",
+                    "REMOVE_ALBUM", "BACK_10", "FORWARD_10", "SHUFFLE", "REPEAT")))
+            }
+        } finally {
+            runner.runOnMainSync { SessionController.releaseFuture(notification); session.release(); players.forEach { it.release() } }
+        }
+    }
+
     @Test fun platformControlsFollowTheActivePlayer() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

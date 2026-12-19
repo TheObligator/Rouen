@@ -67,6 +67,7 @@ class PhoneLink(
     private val reports: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-state").apply { isDaemon = true } }
     private val controls: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-control").apply { isDaemon = true } }
     private val housekeeping: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-bg").apply { isDaemon = true } }
+    private val catchups = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-catchup").apply { isDaemon = true } }
     private val commandThread = Thread({ commandLoop() }, "phone-commands").apply { isDaemon = true }
     private val covers = Executors.newSingleThreadExecutor()
     @Volatile private var cover: Pair<String, ByteArray>? = null
@@ -113,6 +114,7 @@ class PhoneLink(
         reports.shutdownNow()
         controls.shutdownNow()
         housekeeping.shutdownNow()
+        catchups.shutdownNow()
     }
 
     /** The last report the app's log was told (its state, session and error), so it says each change once. */
@@ -133,10 +135,12 @@ class PhoneLink(
             val body = pending.getAndSet(null) ?: return@submit
             identify(body)
             val cursor = after
+            body.put("after", cursor)
             val r = api.post("/api/phone/state", body, REQUEST_MS)
             if (r.code == 200) {
                 contact = SystemClock.elapsedRealtime()
                 val reply = r.json()
+                if (running && reply?.has("commands") == true) take(reply)
                 if (reply?.optBoolean("recovering") == true) catchUp(cursor)
                 if (running && body.has("cache_request")) reply?.optJSONObject("next_audio")?.let {
                     host.onNextAudio(this, body.getLong("cache_request"), it)
@@ -148,7 +152,7 @@ class PhoneLink(
 
     // The old long poll can be stranded on the previous network. Cover the
     // recovery stop/open pair with a bounded check. take() deduplicates by seq.
-    private fun catchUp(cursor: Long) = submit(housekeeping) {
+    private fun catchUp(cursor: Long) = submit(catchups) {
         var since = cursor
         repeat(3) {
             if (!running || needHello) return@submit
@@ -189,7 +193,39 @@ class PhoneLink(
         }
     }
 
-    /** One of the phone's own buttons, asked of Roon: play, pause, playpause, next, previous, stop. */
+    /** Never replay a skip after reconnecting. A lost response may already have changed the queue. */
+    internal fun skip(request: SkipGuard.Request, rejected: (Boolean) -> Unit) {
+        submit(controls) {
+            if (!running || request.cancelled) return@submit
+            if (!request.sendable(SystemClock.elapsedRealtime())) {
+                rejected(false)
+                return@submit
+            }
+            val cursor = after
+            val body = identify().put("op", request.op)
+            request.track?.let { body.put("track", it) }
+            try {
+                val r = api.post("/api/phone/control", body, 5000)
+                val ms = SystemClock.elapsedRealtime() - request.started
+                ResumeTrace.record("${request.op} HTTP ${r.code} after $ms ms")
+                if (!running) return@submit
+                if (r.code != 200) {
+                    val changed = r.code == 409 && r.json()?.optBoolean("changed") == true
+                    if (r.code == 409 && !changed) verifySession()
+                    rejected(changed)
+                    if (!changed) return@submit
+                }
+            } catch (e: IOException) {
+                if (!running) return@submit
+                ResumeTrace.record("${request.op} reply lost: ${e.javaClass.simpleName}")
+                host.onUnreachable()
+            }
+            watch.refresh()
+            catchUp(cursor)
+        }
+    }
+
+    /** One of the phone's own buttons, asked of Roon: play, pause, playpause, stop. */
     fun control(op: String) {
         if (!running) return
         AppLog.line("LINK", "the phone's button: $op, asked of Roon")

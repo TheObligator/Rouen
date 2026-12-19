@@ -378,3 +378,40 @@ test("the same long session offers an indexed suffix only to capable phones", as
   assert.equal(old.open.position,65000);
   assert.equal(old.open.url,"/audio?session=1");
 });
+
+test("a late Next for the previous recording cannot skip the newly playing one", async t => {
+  const D = createDevices({ host: () => "h", makePlayer: fakePlayers().makePlayer });
+  t.after(() => D.stopAll());
+  D.hello({ device_id: ID, name: "Pixel", quality: "opus" });
+  const z = { zone_id: "z", display_name: "Rouen Pixel", now_playing: { queue_item_id: 1, three_line: { line1: "Song" } } };
+  const asked = [];
+  const call = api({ devices: D, zones: () => ({ z }), media: { settings: () => ({}) },
+    control: (_, op, done) => { asked.push(op); done(null); } });
+  const sample = await call("GET", "/api/phone/now", { query: { device_id: ID } });
+  const body = { device_id: ID, op: "next", track: sample.body.controls.track };
+  const skip = () => call("POST", "/api/phone/control", { body });
+  assert.equal((await skip()).code, 200);
+  z.now_playing.queue_item_id++;
+  assert.equal((await skip()).body.changed, true);
+  assert.deepEqual(asked, ["next"]);
+});
+
+test("a stranded poll can recover stop and open on a linked heartbeat, once per cursor", async t => {
+  const P = fakePlayers();
+  const D = createDevices({ host: () => "h", makePlayer: P.makePlayer });
+  t.after(() => D.stopAll());
+  const link_id = "b".repeat(32);
+  D.hello({ device_id: ID, link_id, name: "Pixel", quality: "opus" });
+  const call = api({ devices: D });
+  const report = (after, link = link_id) => call("POST", "/api/phone/state", { body: {
+    device_id: ID, link_id: link, session: 1, position: 1234, state: "playing", after
+  } });
+  P.made[0].send({ op: "stop" });
+  P.made[0].send({ op: "open", session: 2, play: true });
+  const missed = (await report(0)).body;
+  assert.deepEqual(missed.commands.map(c => c.op), ["stop", "open"]);
+  assert.equal(missed.seq, 2);
+  assert.deepEqual((await report(2)).body, { ok: true });
+  assert.deepEqual((await report(undefined)).body, { ok: true });
+  assert.equal((await report(0, "d".repeat(32))).code, 410);
+});

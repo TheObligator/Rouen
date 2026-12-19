@@ -12,12 +12,14 @@ internal class NextSong {
     private var nextProbe = 0L
     private var id = ""
     private var boundary: Long? = null
+    private var destination: String? = null
     private var released = false
 
     fun clear() {
         sequence++
         expected = null
         boundary = null
+        destination = null
         released = false
     }
 
@@ -58,6 +60,22 @@ internal class NextSong {
         return false
     }
 
+    /** Roon already advanced. Move only to confirmed audio in this decoder's queue. */
+    fun bufferedNext(session: Any?, origin: Long, position: Long, buffered: Long): Long? {
+        val offset = (boundary ?: return null) - origin
+        if (released || id != session?.toString() || destination != id) return null
+        return offset.takeIf { it > position && buffered >= it + 150 }
+    }
+
+    fun preloadedNext(session: Any?, queued: Any?) =
+        !released && queued != null && id == session?.toString() && destination == queued.toString() && destination != id
+
+    fun takeCrossing(session: Any, position: Long): Boolean {
+        if (id != session.toString() || destination != id || position < (boundary ?: return false)) return false
+        destination = null
+        return true
+    }
+
     fun accept(request: Long, info: JSONObject, origin: Long, now: Long): Entry? {
         val song = expected ?: return null
         if (request != sequence || released || now >= expiresAt) return null
@@ -69,6 +87,7 @@ internal class NextSong {
         if (start != (if (same) end else 0L)) return null
         if (boundary == null) expiresAt = now + 21000L
         boundary = end
+        destination = target.toString()
         return Entry(song, target.toString(), if (same) start - origin else 0)
     }
 }

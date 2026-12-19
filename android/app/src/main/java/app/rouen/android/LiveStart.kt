@@ -44,6 +44,18 @@ internal class LiveStart(
     fun sessionOrigin() = pending?.optLong("origin") ?: 0L
     fun owns(id: Any?) = pending?.opt("session") == id && warming != null
 
+    /** During cached playback the live decoder may already hold the next recording. */
+    fun skipBuffered(songs: NextSong): Boolean {
+        val next = warming ?: return false
+        val cmd = pending ?: return false
+        if (!confirmed() || next.playbackState != Player.STATE_READY) return false
+        val offset = songs.bufferedNext(sessionId(), sessionOrigin(), next.currentPosition, next.bufferedPosition)
+            ?: return false
+        next.seekTo(offset)
+        handOver(next, cmd.put("play", true), (offset - cmd.optLong("position") - origin).coerceAtLeast(0L))
+        return true
+    }
+
     fun preload(id: Any, url: String) {
         val next = warming ?: return
         if (owns(id) || pending?.opt("queued") == id) return

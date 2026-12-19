@@ -176,7 +176,7 @@ test("15 seconds of lead accommodates delayed Core stops, then the new stream ac
   assert.equal(sent.at(-1).op, "stop");
 });
 
-test("transition stops are limited to the Core's pair and expire after six seconds", async (t) => {
+test("outside the initial burst only two transition stops are protected for six seconds", async (t) => {
   let clock = 100000;
   const { core, p, sent } = await setup(t, { "/a": flac(44100, 16, 20000) }, "opus", { now: () => clock });
   p.start();
@@ -191,6 +191,7 @@ test("transition stops are limited to the Core's pair and expire after six secon
       core.send("strm", strm({ cmd: "q" }));
       await core.waitFor(() => count(core, "STMf") === 2);
       assert.equal(p.info().session, session);
+      clock += 1250;
     } else clock += 6000;
     core.send("strm", strm({ cmd: "q" }));
     await core.waitFor(() => count(core, "STMf") === session + 2);
@@ -297,4 +298,28 @@ test("slow trickle buffering without real reserve growth still triggers stall re
     observe({ session: 1, position: 50000, buffered: 50000 + i * 100, state: "buffering" });
   }
   assert.deepEqual(actions, [["phone", "absolute", 17]]);
+});
+
+test("a third stop at 707 ms during advance keeps the next recording on the existing stream", async t => {
+  let clock = 100000;
+  const { core, p, sent } = await setup(t, {
+    "/a": flac(44100, 16, 20000), "/b": flac(44100, 16, 20000)
+  }, "opus", { now: () => clock });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.ok);
+  p.report({ session: 1, state: "playing", position: 5200, buffered: 20000 });
+  await core.waitFor(() => count(core, "STMu") === 1);
+  for (const [index, delay] of [100, 300, 307].entries()) {
+    clock += delay;
+    core.send("strm", strm({ cmd: "q" }));
+    await core.waitFor(() => count(core, "STMf") === index + 1);
+  }
+  assert.equal(p.info().session, 1);
+  core.send("strm", req("/b", core.streamPort));
+  await core.waitFor(() => p.info().timeline[1]?.ok);
+  assert.deepEqual(sent.map(c => c.op), ["open"]);
+  core.send("strm", strm({ cmd: "q" }));
+  await core.waitFor(() => sent.at(-1).op === "stop");
 });
