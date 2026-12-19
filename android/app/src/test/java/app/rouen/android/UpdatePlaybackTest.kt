@@ -5,6 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdatePlaybackTest {
+    @Test fun olderPlayersAreOfferedTheCarResumeAndTrackChangeFixes() {
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001128L))
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001129L))
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001130L))
+        if (BuildConfig.VERSION_CODE >= 201001131) {
+            assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
+        }
+    }
+
     @Test fun restartRequiresRecentPlaybackOnThisServer() {
         assertTrue(UpdatePlayback.fresh(3000, 3010, true))
         assertFalse(UpdatePlayback.fresh(3000, 3010, false))

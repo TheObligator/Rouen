@@ -1689,7 +1689,9 @@ this." Asked, they chose:
   The companion can use the UI app's download provider. On pause, keep up to 15 seconds of already received
   Opus audio and a short decoder lead-in in the player's private cache. This single temporary file expires
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
-  A previously installed companion needs a separate Android package update for this change.
+  A previously installed companion needs a separate Android package update. Offer the update
+  in Server & playback for players older than t31, which includes both offline PC resume and
+  streamed song changes. Keep installation manual because replacing the player stops playback.
 - **Preview to playback:** Keep the preview visible through the stream opening and the first matching live
   sample. Replace artwork when it arrives, and discard it for a different track or cover key.
 - **Resume:** Android Auto can show the last track from phone storage for the configured server while reconnecting.
