@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TrackProgressTest {
+    @Test fun nowPlayingChecksTheTrackBoundaryWithoutSpinningOrPollingPausedSongsFaster() {
+        fun next(position: Long, playing: Boolean = true) = TrackProgress(180000, position).nextPollMs(playing)
+        assertEquals(5000L, next(90000))
+        assertEquals(1500L, next(178500))
+        assertEquals(500L, next(180000))
+        assertEquals(5000L, next(179900, false))
+        assertEquals(5000L, TrackProgress(0, 0).nextPollMs(true))
+    }
+
     @Test fun previewArtworkSurvivesStreamOpenUntilTheMatchingCoverArrives() {
         val cover = byteArrayOf(1, 2, 3)
         val old = RoonPlayer.Now("Song", "Artist", "Album", TrackProgress(200000, 41000), cover, imageKey = "A")

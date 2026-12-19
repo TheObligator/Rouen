@@ -2,12 +2,14 @@ package app.rouen.android
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.source.ForwardingTimeline
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
@@ -51,6 +53,10 @@ class RoonPlayer(
         val controls: TrackControls? = null,
         val imageKey: String = ""
     ) {
+        fun sameSong(previous: Now?): Boolean =
+            previous != null && title == previous.title && artist == previous.artist && album == previous.album &&
+                (controls == null || previous.controls == null || controls.track == previous.controls.track)
+
         /** The first stream sample often arrives before its cover. Never borrow from a different song. */
         fun withArtworkFrom(previous: Now?): Now {
             if (art != null || previous?.art == null || title.isBlank()) return this
@@ -60,6 +66,10 @@ class RoonPlayer(
         }
     }
 
+    // Media3 compares entire items to detect transitions. Keep artwork and temporary
+    // status text in live metadata so they cannot look like another song.
+    private var songItem: MediaItem? = null
+    private var songNumber = 0L
     private var sampleStreamMs = 0L
     fun rebasePreview(start: Long) { sampleStreamMs = start }
     private var starting = false
@@ -71,9 +81,8 @@ class RoonPlayer(
         if (starting == value) return
         starting = value
         now?.let { publish(it) }
-        val events = Player.Events(androidx.media3.common.FlagSet.Builder().addAll(
-            Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
-            Player.EVENT_MEDIA_METADATA_CHANGED).build())
+        val events = Player.Events(FlagSet.Builder().addAll(
+            Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED).build())
         for (listener in proxies.values.toList()) {
             listener.onPlayWhenReadyChanged(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             listener.onPlaybackStateChanged(playbackState)
@@ -114,18 +123,29 @@ class RoonPlayer(
     fun setNow(n: Now) {
         val before = currentPosition
         val previous = controls
+        val oldItem = currentMediaItem
+        val stream = inner.currentMediaItem
+        val transition = !local && stream != null && stream.mediaId.startsWith("rouen-session-") &&
+            (songItem == null || !n.sameSong(now))
+        if (transition) {
+            val info = MediaMetadata.Builder().setTitle(n.title).setArtist(n.artist).setAlbumTitle(n.album).build()
+            songItem = MediaItem.Builder().setMediaId("${stream.mediaId}/song/${++songNumber}")
+                .setMediaMetadata(info).build()
+        }
         sampleStreamMs = inner.currentPosition
         latestSample = n
         val display = n.withArtworkFrom(now)
         now = display
-        val changed = publish(display)
+        val changed = publish(display, transition)
         if (controls != previous) notifyControls()
         // A new track, or Roon seeking: the lock screen is told where it is now.
         val after = currentPosition
-        if (changed || abs(after - before) > JUMP_MS) {
-            val old = positionInfo(before)
-            val new = positionInfo(after)
-            for (l in proxies.values.toList()) l.onPositionDiscontinuity(old, new, Player.DISCONTINUITY_REASON_INTERNAL)
+        if (transition || changed || abs(after - before) > JUMP_MS) {
+            val old = positionInfo(before, oldItem)
+            val new = positionInfo(after, currentMediaItem)
+            val reason = if (transition && oldItem != null) Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+                else Player.DISCONTINUITY_REASON_INTERNAL
+            for (l in proxies.values.toList()) l.onPositionDiscontinuity(old, new, reason)
         }
     }
 
@@ -146,7 +166,7 @@ class RoonPlayer(
     }
 
     /** [n]'s metadata, Rouen out of reach said in it, handed to the listeners when it changed; whether it did. */
-    private fun publish(n: Now): Boolean {
+    private fun publish(n: Now, transition: Boolean = false): Boolean {
         val md = MediaMetadata.Builder()
             .setTitle(n.title.ifEmpty { null })
             .setArtist(if (starting) "Starting playback…" else unreachable ?: n.artist.ifEmpty { null })
@@ -156,7 +176,7 @@ class RoonPlayer(
             .build()
         val changed = md != metadata
         metadata = md
-        if (changed) for (l in proxies.values.toList()) l.onMediaMetadataChanged(md)
+        if (changed || transition) notifySong(transition, changed)
         return changed
     }
 
@@ -166,9 +186,25 @@ class RoonPlayer(
         latestSample = null
         now = null
         metadata = null
+        songItem = null
         notifyControls()
-        val md = mediaMetadata
-        for (l in proxies.values.toList()) l.onMediaMetadataChanged(md)
+        notifySong(false, true)
+    }
+
+    // ExoPlayer sees one continuous stream. Publish the song to both the platform
+    // media session and Media3 controllers without replacing the decoder's source.
+    private fun notifySong(transition: Boolean, changed: Boolean) {
+        val timeline = if (transition || now == null) currentTimeline else null
+        val events = Player.Events(FlagSet.Builder()
+            .addIf(Player.EVENT_TIMELINE_CHANGED, timeline != null)
+            .addIf(Player.EVENT_MEDIA_ITEM_TRANSITION, transition)
+            .addIf(Player.EVENT_MEDIA_METADATA_CHANGED, changed).build())
+        for (l in proxies.values.toList()) {
+            if (timeline != null) l.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
+            if (transition) l.onMediaItemTransition(songItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            if (changed) l.onMediaMetadataChanged(mediaMetadata)
+            l.onEvents(this, events)
+        }
     }
 
     // ---- The buttons: asked of Roon --------------------------------------------------------
@@ -304,6 +340,24 @@ class RoonPlayer(
 
     // ---- What is shown: Roon's track, not the session stream -----------------------------
 
+    override fun getCurrentMediaItem(): MediaItem? = songItem ?: inner.currentMediaItem
+
+    override fun getMediaItemAt(index: Int): MediaItem =
+        if (index == currentMediaItemIndex) songItem ?: inner.getMediaItemAt(index) else inner.getMediaItemAt(index)
+
+    override fun getCurrentTimeline(): Timeline {
+        val source = inner.currentTimeline
+        val item = songItem ?: return source
+        val current = currentMediaItemIndex
+        return object : ForwardingTimeline(source) {
+            override fun getWindow(index: Int, window: Timeline.Window, projectionUs: Long): Timeline.Window {
+                super.getWindow(index, window, projectionUs)
+                if (index == current) window.mediaItem = item
+                return window
+            }
+        }
+    }
+
     override fun getMediaMetadata(): MediaMetadata = (if (local) null else metadata) ?: super.getMediaMetadata()
     // Media3 hides the duration and position of live streams from Android Auto.
     // The transport may be continuous even when the current song has a known duration.
@@ -329,7 +383,7 @@ class RoonPlayer(
         return n.progress.positionAt(sampleStreamMs, inner.currentPosition)
     }
 
-    private fun positionInfo(positionMs: Long): Player.PositionInfo {
+    private fun positionInfo(positionMs: Long, item: MediaItem?): Player.PositionInfo {
         val timeline = inner.currentTimeline
         var windowUid: Any? = null
         var periodUid: Any? = null
@@ -338,7 +392,7 @@ class RoonPlayer(
             periodUid = timeline.getPeriod(inner.currentPeriodIndex, Timeline.Period(), true).uid
         }
         return Player.PositionInfo(
-            windowUid, inner.currentMediaItemIndex, inner.currentMediaItem, periodUid, inner.currentPeriodIndex,
+            windowUid, inner.currentMediaItemIndex, item, periodUid, inner.currentPeriodIndex,
             positionMs, positionMs, C.INDEX_UNSET, C.INDEX_UNSET
         )
     }
@@ -371,6 +425,8 @@ class RoonPlayer(
                 "onAvailableCommandsChanged" -> { target.onAvailableCommandsChanged(availableCommands); null }
                 "onRepeatModeChanged" -> { target.onRepeatModeChanged(repeatMode); null }
                 "onShuffleModeEnabledChanged" -> { target.onShuffleModeEnabledChanged(shuffleModeEnabled); null }
+                "onTimelineChanged" -> { target.onTimelineChanged(currentTimeline, args!![1] as Int); null }
+                "onMediaItemTransition" -> { target.onMediaItemTransition(currentMediaItem, args!![1] as Int); null }
                 "onMediaMetadataChanged" -> { target.onMediaMetadataChanged(mediaMetadata); null }
                 else -> try {
                     method.invoke(target, *(args ?: emptyArray()))

@@ -13,7 +13,13 @@ class TrackProgress(val durationMs: Long, val positionMs: Long) {
         return start + played
     }
 
+    /** Aim at the expected song boundary. Roon may still be reporting the final second. */
+    fun nextPollMs(playing: Boolean): Long = if (playing && durationMs > 0)
+        (durationMs - positionMs).coerceIn(500L, POLL_MS) else POLL_MS
+
     companion object {
+        const val POLL_MS = 5000L
+
         /** Both fields of /api/phone/now are in seconds, including fractional positions. */
         fun fromRoon(now: JSONObject): TrackProgress {
             fun millis(key: String): Long {

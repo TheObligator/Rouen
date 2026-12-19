@@ -1629,6 +1629,10 @@ this." Asked, they chose:
 
 - **The session.** The player service is a Media3 `MediaLibraryService`, and its session is a `MediaLibrarySession`
   whose callback is `CarLibrary.kt`. The tree, as data, is `CarTree.kt` (JVM-tested).
+- **Streamed song changes (2.1.1-t31).** Check the phone zone at the expected track end when it falls
+  before the next five-second poll. A confirmed song change within one stream updates the media ID,
+  timeline, metadata and position together. Keep the same decoder and buffer. A progress sample or
+  a cover download alone must keep the same song ID.
 - **Playback controls (2.1.1-t7).** Media3 advertises timeline seeking on seekable songs. `CarControls.kt` also
   offers 10-second jumps, shuffle and repeat (off → all → one → off) as custom actions. The car chooses their
   placement. Roon receives streamed commands through §4.10. ExoPlayer handles downloads locally and clears

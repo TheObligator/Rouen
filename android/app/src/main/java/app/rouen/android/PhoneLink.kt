@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
  *    [Host.onCommand] in order;
  *  - `POST /api/phone/state`, only the newest report ever sent ([report]);
  *  - `POST /api/phone/control` for the phone's own buttons ([control]);
- *  - `GET /api/phone/now` every 5 s while a session is open, with its cover, to [Host.onNow].
+ *  - `GET /api/phone/now` every 5 s or at the next song boundary while a session is open, with its cover, to [Host.onNow].
  *
  * A 401 means the WebView has not logged in yet: the link waits and tries again, and never
  * fails because of it. Rouen not answering at all goes to [Host.onUnreachable], so the way to it
@@ -281,10 +281,12 @@ class PhoneLink(
                 try { refreshNow.tryAcquire(1000, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return }
                 continue
             }
+            var delayMs = TrackProgress.POLL_MS
             try {
                 val r = api.get("/api/phone/now?device_id=$deviceId", REQUEST_MS)
                 val j = if (r.code == 200) r.json() else null
                 if (j != null) {
+                    delayMs = TrackProgress.fromRoon(j).nextPollMs(j.optString("state") == "playing")
                     val key = if (j.isNull("image_key")) "" else j.optString("image_key", "")
                     if (!running) return
                     val lastArt = cover?.takeIf { it.first == key }?.second
@@ -303,7 +305,7 @@ class PhoneLink(
                 Log.w(TAG, "now: ${e.message}")
             }
             try {
-                if (refreshNow.tryAcquire(NOW_MS, TimeUnit.MILLISECONDS)) {
+                if (refreshNow.tryAcquire(delayMs, TimeUnit.MILLISECONDS)) {
                     // The next sample can update timing again if the zone is still opening.
                     refreshNow.drainPermits()
                 }
@@ -327,6 +329,5 @@ class PhoneLink(
         private const val REQUEST_MS = 10_000
         private const val IMAGE_MS = 15_000
         private const val RETRY_MS = 5_000L
-        private const val NOW_MS = 5_000L
     }
 }

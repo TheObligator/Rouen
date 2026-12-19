@@ -1,13 +1,17 @@
 package app.rouen.android
 
+import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.PlaybackState
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.media3.session.MediaController as SessionController
+import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
@@ -16,9 +20,116 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Drive the same platform media session that car hosts see, without a Roon server or real audio. */
 class ControlsSessionTest {
+    @Test fun consecutiveSongsInOneStreamReachTheCarAsDistinctItems() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        runner.runOnMainSync {
+            val inner = ExoPlayer.Builder(context).build()
+            val player = RoonPlayer(inner) { error("Unexpected control: $it") }
+            val session = MediaSession.Builder(context, player).build()
+            try {
+                val car = MediaController(context, session.platformToken)
+                val source = SilenceMediaSource(1200000000L)
+                source.updateMediaItem(source.mediaItem.buildUpon().setMediaId("rouen-session-7").build())
+                inner.setMediaSource(source, 300000)
+                val first = RoonPlayer.Now("First", "Band", "Album", TrackProgress(240000, 239000), null)
+                player.setNow(first)
+                val firstId = car.metadata!!.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+                val transitions = mutableListOf<String>()
+                var updates = 0
+                player.addListener(object : Player.Listener {
+                    override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                        transitions.add(item!!.mediaId)
+                    }
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        if (events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) updates++
+                    }
+                })
+                val next = first.copy(title = "Second", progress = TrackProgress(180000, 0))
+                player.setNow(next)
+                val current = car.metadata!!
+                assertEquals("Second", current.getString(MediaMetadata.METADATA_KEY_TITLE))
+                val id = current.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+                assertNotEquals(firstId, id)
+                assertEquals(id, player.currentMediaItem!!.mediaId)
+                assertEquals(id, player.currentTimeline.getWindow(0, Timeline.Window()).mediaItem.mediaId)
+                assertEquals("Second", player.getMediaItemAt(0).mediaMetadata.title)
+                assertEquals(0L, car.playbackState!!.position)
+                val second = player.currentMediaItem
+                val tick = next.copy(progress = TrackProgress(180000, 1000))
+                player.setNow(tick)
+                assertEquals(1, updates)
+                player.setCover(tick, byteArrayOf(3, 4))
+                assertEquals(second, player.currentMediaItem)
+                assertEquals(2, updates)
+                assertEquals(listOf(id), transitions)
+                assertEquals("rouen-session-7", inner.currentMediaItem!!.mediaId)
+                assertEquals(300000L, inner.currentPosition)
+            } finally { session.release(); inner.release() }
+        }
+    }
+
+    @Test fun connectedControllerSeesTheNextSongWhileAudioKeepsPlaying() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        lateinit var inner: ExoPlayer
+        lateinit var player: RoonPlayer
+        lateinit var session: MediaSession
+        val first = RoonPlayer.Now("First", "Band", "Album", TrackProgress(240000, 239000), null)
+        val second = first.copy(title = "Second", progress = TrackProgress(180000, 0))
+        val playing = CountDownLatch(1)
+        runner.runOnMainSync {
+            inner = ExoPlayer.Builder(context).build()
+            player = RoonPlayer(inner) { error("Unexpected control: $it") }
+            val source = SilenceMediaSource(1200000000L)
+            source.updateMediaItem(source.mediaItem.buildUpon().setMediaId("rouen-session-1").build())
+            inner.setMediaSource(source)
+            inner.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) playing.countDown() }
+            })
+            player.setNow(first)
+            session = MediaSession.Builder(context, player).build()
+            inner.prepare()
+            inner.play()
+        }
+        val future = SessionController.Builder(context, session.token).setApplicationLooper(context.mainLooper).buildAsync()
+        try {
+            val remote = future.get(5, TimeUnit.SECONDS)
+            assertTrue(playing.await(5, TimeUnit.SECONDS))
+            val moved = CountDownLatch(1)
+            val artwork = CountDownLatch(1)
+            val titles = mutableListOf<String>()
+            runner.runOnMainSync {
+                assertEquals("First", remote.currentMediaItem?.mediaMetadata?.title)
+                remote.addListener(object : Player.Listener {
+                    override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                        titles.add(item?.mediaMetadata?.title.toString())
+                        moved.countDown()
+                    }
+                    override fun onMediaMetadataChanged(metadata: androidx.media3.common.MediaMetadata) {
+                        if (metadata.artworkData != null) artwork.countDown()
+                    }
+                })
+                player.setNow(second)
+            }
+            assertTrue("Missing remote song change", moved.await(2, TimeUnit.SECONDS))
+            runner.runOnMainSync { player.setCover(second, byteArrayOf(1, 2)) }
+            assertTrue("Missing artwork", artwork.await(2, TimeUnit.SECONDS))
+            runner.runOnMainSync {
+                assertEquals(listOf("Second"), titles)
+                assertEquals("Second", remote.mediaMetadata.title)
+                assertTrue(inner.isPlaying)
+            }
+        } finally {
+            runner.runOnMainSync { SessionController.releaseFuture(future); session.release(); inner.release() }
+        }
+    }
+
     @Test fun streamReplacementKeepsPreviewArtworkAndRejectsLateCovers() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {

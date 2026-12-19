@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t31] — 2026-12-18
+
+- Android Auto gets a separate media item and a track change event for each song in a continuous Roon stream. Check for new song info at the expected end of the track. Update Rouen Playback too if installed.
+
 ## [2.1.1-t30] — 2026-12-18
 
 - When the PC is off, Android Auto can continue the newer PC queue on Play even if Roon still has the previous trip paused on the phone. Rouen checks the phone queue before replacing it.
