@@ -1,0 +1,297 @@
+package app.rouen.android
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+class ResilientStreamDataSourceTest {
+
+    private fun interface Step { fun run(): Int }
+
+    private class FakeConn(
+        override val uri: String,
+        override val responseCode: Int,
+        private val chunks: ArrayDeque<Any>,
+        override val responseHeaders: Map<String, List<String>> = emptyMap(),
+        override val contentLength: Long = -1L,
+        private val onClose: () -> Unit = {}
+    ) : StreamConnection {
+        @Volatile var closed = false
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (closed) throw IOException("Socket closed")
+            val next = chunks.removeFirstOrNull() ?: return -1
+            return when (next) {
+                is ByteArray -> {
+                    val n = minOf(length, next.size)
+                    next.copyInto(buffer, offset, 0, n)
+                    if (n < next.size) chunks.addFirst(next.copyOfRange(n, next.size))
+                    n
+                }
+                is Throwable -> throw next
+                is Step -> next.run()
+                else -> -1
+            }
+        }
+
+        override fun closeQuietly() {
+            closed = true
+            onClose()
+        }
+    }
+
+    private fun readAll(engine: ResilientStreamEngine): ByteArray {
+        val out = ArrayList<Byte>()
+        val buf = ByteArray(16)
+        while (true) {
+            val n = engine.read(buf, 0, buf.size)
+            if (n < 0) break
+            for (i in 0 until n) out.add(buf[i])
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun midStreamErrorReconnectsAtExactByteOffsetWithoutLosingBytes() {
+        val positions = mutableListOf<Long>()
+        val full = "0123456789abcdefghij".toByteArray()
+        val calls = AtomicInteger(0)
+        val engine = ResilientStreamEngine(
+            resolveRequest = { it },
+            opener = { req ->
+                positions.add(req.position)
+                when (calls.getAndIncrement()) {
+                    0 -> FakeConn(
+                        req.uri, 200,
+                        ArrayDeque(listOf(full.copyOfRange(0, 7), IOException("connection reset")))
+                    )
+                    else -> FakeConn(
+                        req.uri, 206,
+                        ArrayDeque(listOf(full.copyOfRange(req.position.toInt(), full.size)))
+                    )
+                }
+            },
+            clock = { System.currentTimeMillis() }
+        )
+        engine.open(StreamRequest("http://10.0.0.1:3399/api/phone/audio?device_id=a&session=1", 0))
+        val got = readAll(engine)
+        engine.close()
+
+        assertArrayEquals(full, got)
+        assertEquals(listOf(0L, 7L), positions)
+    }
+
+    @Test
+    fun routeChangeNudgeReconnectsImmediatelyOnNewHostAtExactOffset() {
+        val guard = StreamGuard(clock = { System.currentTimeMillis() }, log = {})
+        val host = AtomicReference("http://10.0.0.1:3399")
+        val seenUris = mutableListOf<String>()
+        val blocked = CountDownLatch(1)
+        val unblocked = CountDownLatch(1)
+        val part1 = "first-chunk".toByteArray()
+        val part2 = "-second-chunk".toByteArray()
+        val calls = AtomicInteger(0)
+
+        val engine = ResilientStreamEngine(
+            resolveRequest = { req ->
+                val path = req.uri.substring(req.uri.indexOf("/api/"))
+                req.copy(uri = host.get() + path)
+            },
+            opener = { req ->
+                seenUris.add("${req.uri}@${req.position}")
+                if (calls.getAndIncrement() == 0) {
+                    FakeConn(
+                        req.uri, 200,
+                        ArrayDeque(listOf(
+                            part1,
+                            Step {
+                                blocked.countDown()
+                                unblocked.await(3, TimeUnit.SECONDS)
+                                throw IOException("Socket closed")
+                            }
+                        )),
+                        onClose = { unblocked.countDown() }
+                    )
+                } else {
+                    FakeConn(req.uri, 206, ArrayDeque(listOf(part2)))
+                }
+            },
+            guard = guard,
+            clock = { System.currentTimeMillis() }
+        )
+
+        var result: ByteArray? = null
+        val reader = Thread {
+            engine.open(StreamRequest("http://10.0.0.1:3399/api/phone/audio?device_id=a&session=2", 0))
+            result = readAll(engine)
+            engine.close()
+        }
+        reader.start()
+        assertTrue(blocked.await(3, TimeUnit.SECONDS))
+        host.set("http://127.0.0.1:34510")
+        guard.nudgeAll("switched to tailscale")
+        reader.join(3_000)
+
+        assertArrayEquals(part1 + part2, result)
+        assertEquals(
+            listOf(
+                "http://10.0.0.1:3399/api/phone/audio?device_id=a&session=2@0",
+                "http://127.0.0.1:34510/api/phone/audio?device_id=a&session=2@${part1.size}"
+            ),
+            seenUris
+        )
+    }
+
+    @Test
+    fun idleLiveEdgeTimeoutsDoNotExhaustRecoveryBudget() {
+        var now = 0L
+        val calls = AtomicInteger(0)
+        val engine = ResilientStreamEngine(
+            resolveRequest = { it },
+            opener = { req ->
+                when (calls.getAndIncrement()) {
+                    0 -> FakeConn(req.uri, 200, ArrayDeque(listOf("abc".toByteArray(), SocketTimeoutException("idle"))))
+                    1 -> FakeConn(req.uri, 206, ArrayDeque(listOf(SocketTimeoutException("idle again"))))
+                    else -> FakeConn(req.uri, 206, ArrayDeque(listOf("def".toByteArray())))
+                }
+            },
+            isStarving = { false },
+            clock = { now += 25_000L; now },
+            maxRecoveryWindowMs = 10_000L
+        )
+        engine.open(StreamRequest("http://10.0.0.1:3399/api/phone/audio?device_id=a&session=3", 0))
+        val got = readAll(engine)
+        engine.close()
+
+        assertEquals("abcdef", String(got))
+        assertEquals(3, calls.get())
+    }
+
+    @Test
+    fun http200OnReconnectSkipsDeliveredPrefixCleanly() {
+        val full = "hello-world-stream".toByteArray()
+        val calls = AtomicInteger(0)
+        val engine = ResilientStreamEngine(
+            resolveRequest = { it },
+            opener = { req ->
+                if (calls.getAndIncrement() == 0) {
+                    FakeConn(req.uri, 200, ArrayDeque(listOf(full.copyOfRange(0, 6), IOException("drop"))))
+                } else {
+                    FakeConn(req.uri, 200, ArrayDeque(listOf(full)))
+                }
+            },
+            clock = { System.currentTimeMillis() }
+        )
+        engine.open(StreamRequest("http://10.0.0.1:3399/api/phone/audio?device_id=a&session=4", 0))
+        val got = readAll(engine)
+        engine.close()
+
+        assertArrayEquals(full, got)
+    }
+
+    @Test
+    fun http416AtExactDeliveredSizeEndsCleanly() {
+        val part = "finished-data".toByteArray()
+        val calls = AtomicInteger(0)
+        val engine = ResilientStreamEngine(
+            resolveRequest = { it },
+            opener = { req ->
+                if (calls.getAndIncrement() == 0) {
+                    FakeConn(req.uri, 200, ArrayDeque(listOf(part, IOException("eof reset"))))
+                } else {
+                    FakeConn(
+                        req.uri, 416, ArrayDeque(),
+                        responseHeaders = mapOf("Content-Range" to listOf("bytes */${part.size}"))
+                    )
+                }
+            },
+            clock = { System.currentTimeMillis() }
+        )
+        engine.open(StreamRequest("http://10.0.0.1:3399/api/phone/audio?device_id=a&session=5", 0))
+        val got = readAll(engine)
+        engine.close()
+
+        assertArrayEquals(part, got)
+    }
+
+    @Test
+    fun http404FailsImmediatelyWithoutRetry() {
+        val calls = AtomicInteger(0)
+        val engine = ResilientStreamEngine(
+            resolveRequest = { it },
+            opener = { req ->
+                calls.incrementAndGet()
+                FakeConn(req.uri, 404, ArrayDeque())
+            },
+            clock = { System.currentTimeMillis() }
+        )
+        try {
+            engine.open(StreamRequest("http://10.0.0.1:3399/api/phone/audio?device_id=a&session=99", 0))
+            fail("expected 404 to throw immediately")
+        } catch (e: StreamHttpException) {
+            assertEquals(404, e.responseCode)
+            assertEquals(1, calls.get())
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun stallWatchdogNudgesHungReadAndResumesAtExactOffset() {
+        var now = 1_000L
+        val guard = StreamGuard(clock = { now }, log = {})
+        val blocked = CountDownLatch(1)
+        val unblocked = CountDownLatch(1)
+        val calls = AtomicInteger(0)
+        val part1 = "before-stall".toByteArray()
+        val part2 = "-after-stall".toByteArray()
+
+        val engine = ResilientStreamEngine(
+            resolveRequest = { it },
+            opener = { req ->
+                if (calls.getAndIncrement() == 0) {
+                    FakeConn(
+                        req.uri, 200,
+                        ArrayDeque(listOf(
+                            part1,
+                            Step {
+                                blocked.countDown()
+                                unblocked.await(3, TimeUnit.SECONDS)
+                                throw IOException("Socket closed")
+                            }
+                        )),
+                        onClose = { unblocked.countDown() }
+                    )
+                } else {
+                    FakeConn(req.uri, 206, ArrayDeque(listOf(part2)))
+                }
+            },
+            guard = guard,
+            clock = { now }
+        )
+
+        var result: ByteArray? = null
+        val reader = Thread {
+            engine.open(StreamRequest("http://10.0.0.1:3399/api/phone/audio?device_id=a&session=7", 0))
+            result = readAll(engine)
+            engine.close()
+        }
+        reader.start()
+        assertTrue(blocked.await(3, TimeUnit.SECONDS))
+        now = 4_000L
+        assertEquals(false, guard.nudgeStalled(6_000L, now))
+        now = 8_000L
+        assertEquals(true, guard.nudgeStalled(6_000L, now))
+        reader.join(3_000)
+
+        assertArrayEquals(part1 + part2, result)
+    }
+}

@@ -37,8 +37,10 @@ internal class ResumeBuffer {
         target = 27
     }
 
-    @Synchronized fun read(bytes: ByteArray, offset: Int, count: Int) {
-        if (session.isEmpty()) return
+    @Synchronized fun read(bytes: ByteArray, offset: Int, count: Int) = read(session, bytes, offset, count)
+
+    @Synchronized fun read(id: String, bytes: ByteArray, offset: Int, count: Int) {
+        if (session.isEmpty() || id != session) return
         var i = offset
         nextByte += count
         flac?.let {

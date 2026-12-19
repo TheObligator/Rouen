@@ -41,6 +41,24 @@ object Downloader {
     /** Rouen hasn't the album in /music (TIDAL, Qobuz): not one to keep, even as "not downloaded" (v1.9.72-t30). */
     private class NotLocal(message: String) : Refused(message)
 
+    enum class LiveReserve { BUSY, WARMING, READY }
+
+    /** Live playback reserve state, updated by PlayerService so background caching never starves live audio. */
+    @Volatile internal var liveReserve: () -> LiveReserve = { LiveReserve.READY }
+
+    private fun waitForLiveReserve(stale: () -> Boolean): Boolean {
+        while (!stale()) {
+            if (liveReserve() == LiveReserve.READY) return true
+            try {
+                Thread.sleep(250)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        return false
+    }
+
     @Volatile private var wanted: String? = null
     private var retryAfter = 0L
     private var requested: Triple<String, String, String>? = null
@@ -67,15 +85,16 @@ object Downloader {
                 val draft = DownloadStore.Album(key, song.album, song.artist, image, "opus", "downloading",
                     emptyList(), "", System.currentTimeMillis(), dir)
                 val previous = DownloadStore.read(dir)
+                if (!waitForLiveReserve { wanted != key || Prefs.server(context) != api.server }) return@run
                 val album = tracksOf(context, api, draft)
                 val order = DownloadPlan.cacheOrder(album.tracks.map { it.title }, song.title)
                 if (order.isEmpty() || wanted != key) return@run
                 if (previous?.tracks?.map { it.title } != album.tracks.map { it.title }) dir.deleteRecursively()
                 DownloadStore.save(album)
                 for (i in order) {
-                    if (wanted != key || Prefs.server(context) != api.server) return@run
+                    if (!waitForLiveReserve { wanted != key || Prefs.server(context) != api.server }) return@run
                     val t = album.tracks[i]
-                    if (File(dir, t.file).length() == 0L && !fetch(api, album, t) { wanted != key }) return@run
+                    if (File(dir, t.file).length() == 0L && !fetchAutomatic(api, album, t) { wanted != key || Prefs.server(context) != api.server }) return@run
                 }
                 runCatching { cover(api, album) }
                 DownloadStore.save(album.copy(state = "done", tracks = album.tracks.map { it.copy(done = true) }))
@@ -247,8 +266,30 @@ object Downloader {
         return a.copy(tracks = tracks)
     }
 
+    /** Automatic background cache fetch that immediately yields the connection when live playback gets low on buffer. */
+    private fun fetchAutomatic(api: Api, a: DownloadStore.Album, t: DownloadStore.Track, stale: () -> Boolean): Boolean {
+        while (!stale()) {
+            if (!waitForLiveReserve(stale)) return false
+            val result = fetch(api, a, t, stale, yieldWhenBusy = true)
+            if (result == FetchResult.DONE) return true
+            if (result == FetchResult.STOPPED) return false
+        }
+        return false
+    }
+
+    private enum class FetchResult { DONE, STOPPED, YIELDED }
+
     /** Track [t] into its file; false when the album was removed part way. */
-    private fun fetch(api: Api, a: DownloadStore.Album, t: DownloadStore.Track, stale: () -> Boolean = { false }): Boolean {
+    private fun fetch(api: Api, a: DownloadStore.Album, t: DownloadStore.Track, stale: () -> Boolean = { false }): Boolean =
+        fetch(api, a, t, stale, yieldWhenBusy = false) == FetchResult.DONE
+
+    private fun fetch(
+        api: Api,
+        a: DownloadStore.Album,
+        t: DownloadStore.Track,
+        stale: () -> Boolean,
+        yieldWhenBusy: Boolean
+    ): FetchResult {
         val file = File(a.dir, t.file)
         val part = File(a.dir, t.file + ".part")
         val range = DownloadPlan.range(part.length(), a.quality)
@@ -265,7 +306,8 @@ object Downloader {
                     FileOutputStream(part, answer == DownloadPlan.Answer.APPEND).use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
-                            if (stale() || line.cancelled(a.key)) return false
+                            if (stale() || line.cancelled(a.key)) return FetchResult.STOPPED
+                            if (yieldWhenBusy && liveReserve() == LiveReserve.BUSY) return FetchResult.YIELDED
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
@@ -277,7 +319,7 @@ object Downloader {
             conn.disconnect()
         }
         if (!part.renameTo(file)) throw IOException("track ${t.n} couldn't be kept")
-        return true
+        return FetchResult.DONE
     }
 
     private fun metered(app: Context): Boolean =

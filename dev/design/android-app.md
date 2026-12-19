@@ -486,11 +486,27 @@ What the probe taught, made into the player each phone gets.
     three-second transition window has passed without another stream, finish the encoder.
     Deliver the remaining packets and EOF. A late successor waits in a new session until
     the phone finishes the previous one.
-- **Stalled phone streams (2.1.1-t23).** Use the phone's playback and buffered positions.
-  Ten seconds of repeated buffering reports without progress on the active session allow
-  one seek on the same playing, ungrouped phone zone and track. Seek three seconds back
-  from the song position to request a fresh stream. Avoid intervening during transitions.
-  Pause on another stall before ten seconds of successful play, or if seeking is unavailable.
+- **Stalled phone streams (2.1.1-t23, hardened for uninterrupted playback).** Use the phone's
+  playback and buffered positions. Never extrapolate a stale playing clock past reported buffered
+  audio or a short freshness window, never send `STMd` or early `STMu` for a broken upstream
+  stream, failed decoder/encoder, or while buffering, and never treat a premature Android `ended`
+  report as track completion while a segment is still incomplete. Flush final packets at the end
+  of a queue only after a clean segment already triggered its transition window. Destroy active
+  HTTP audio readers on encoder or storage failure rather than sending a clean EOF, and keep
+  audio sockets alive with TCP keepalive and immediate header flushing.
+- **Seamless transitions & resilient client buffering.** Keep a 2 s initial startup media buffer
+  on Play (`minBufferMs` 90 s, `maxBufferMs` 10 min, `bufferForPlaybackMs` 2 s,
+  `bufferForPlaybackAfterRebufferMs` 3.5 s) so playback never starves right after Play while
+  same-session track changes remain gapless. Preannounce pending sessions (such as lossless rate
+  changes) via `preload` so Android queues and prebuffers the next session while the current one
+  plays, promoting it seamlessly at the boundary. Recover dropped, routed, or stalled HTTP audio
+  streams below Media3's extractor (`ResilientStreamDataSource`) from the exact delivered byte
+  offset (`Range: bytes=N-`) using a 25 s read timeout and a 6 s low-reserve stall nudge, avoiding
+  Media3's deferred reset-to-zero on unknown-length streams. Gate automatic current-album caching
+  so live playback keeps strict bandwidth priority until at least 30 s of live reserve is built
+  (yielding below 15 s or while buffering). Ten seconds of repeated buffering reports without at
+  least 1 s of reserve progress on the active session still allow one same-track seek (-3 s) on
+  the playing, ungrouped phone zone, pausing on a repeat stall or when seeking is unavailable.
   Silence from the phone alone triggers no transport commands.
 - **Roon's commands go to the device** over the commands channel (§4.3): pause, unpause, stop. Volume (audg) is
   applied by the device as a gain.
@@ -1690,8 +1706,9 @@ this." Asked, they chose:
   Opus audio and a short decoder lead-in in the player's private cache. This single temporary file expires
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
-  in Server & playback for players older than t31, which includes both offline PC resume and
-  streamed song changes. Keep installation manual because replacing the player stops playback.
+  in Server & playback for players older than t33, which includes offline PC resume,
+  streamed song changes, byte-accurate stream recovery, and the 2 s startup buffer. Keep
+  installation manual because replacing the player stops playback.
 - **Preview to playback:** Keep the preview visible through the stream opening and the first matching live
   sample. Replace artwork when it arrives, and discard it for a different track or cover key.
 - **Resume:** Android Auto can show the last track from phone storage for the configured server while reconnecting.

@@ -9,10 +9,16 @@ import java.io.IOException
 
 /** Keep the open file, not an Android provider dependency on the package being updated. */
 @UnstableApi
-internal class PlaybackSource(private val context: Context, private val normal: DataSource, private val buffer: ResumeBuffer) : DataSource {
+internal class PlaybackSource(
+    private val context: Context,
+    private val normal: DataSource,
+    private val buffer: ResumeBuffer,
+    private val liveStream: (() -> DataSource)? = null
+) : DataSource {
     private var descriptor: ParcelFileDescriptor? = null
     private var source = normal
     private var streaming = false
+    private var streamSession = ""
     private val listeners = mutableListOf<TransferListener>()
 
     override fun addTransferListener(listener: TransferListener) {
@@ -32,14 +38,19 @@ internal class PlaybackSource(private val context: Context, private val normal: 
             source = FileDescriptorDataSource(file.fileDescriptor, 0L, file.statSize)
             listeners.forEach(source::addTransferListener)
         }
-        val length = source.open(spec)
         streaming = uri.path == "/api/phone/audio" && uri.scheme in listOf("http", "https")
-        if (streaming) buffer.open(uri.getQueryParameter("session").orEmpty(), spec.position)
+        streamSession = if (streaming) uri.getQueryParameter("session").orEmpty() else ""
+        if (streaming && liveStream != null) {
+            source = liveStream.invoke()
+            listeners.forEach(source::addTransferListener)
+        }
+        val length = source.open(spec)
+        if (streaming) buffer.open(streamSession, spec.position)
         return length
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int) = source.read(buffer, offset, length).also {
-        if (streaming && it > 0) this.buffer.read(buffer, offset, it)
+        if (streaming && it > 0) this.buffer.read(streamSession, buffer, offset, it)
     }
     override fun getUri() = source.uri
     override fun getResponseHeaders() = source.responseHeaders

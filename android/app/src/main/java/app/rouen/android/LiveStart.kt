@@ -101,7 +101,9 @@ internal class LiveStart(
                 audible(cmd)
             }
             if (matched && next.playbackState == Player.STATE_READY) {
-                if ((target < 0 || at > target + 100) && next.bufferedPosition >= at + 550) {
+                val localLeft = if (local.duration > 0) local.duration - local.currentPosition else 0L
+                val wantedLead = if (localLeft > 3_500L) 2_000L else 550L
+                if ((target < 0 || at > target + 100) && next.bufferedPosition >= at + wantedLead) {
                     target = at + 150
                     next.seekTo(target)
                 } else if (target >= 0 && at >= target && at <= target + 100 &&

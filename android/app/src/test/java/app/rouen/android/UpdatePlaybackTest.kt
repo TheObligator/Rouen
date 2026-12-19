@@ -7,9 +7,10 @@ import org.junit.Test
 class UpdatePlaybackTest {
     @Test fun olderPlayersAreOfferedTheCarResumeAndTrackChangeFixes() {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001128L))
-        assertTrue(PlaybackSetup.needsResumeUpdate(201001129L))
-        assertTrue(PlaybackSetup.needsResumeUpdate(201001130L))
-        if (BuildConfig.VERSION_CODE >= 201001131) {
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001131L))
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001132L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(201001133L))
+        if (BuildConfig.VERSION_CODE >= 201001133) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
     }

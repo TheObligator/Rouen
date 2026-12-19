@@ -164,7 +164,7 @@ object PlaybackSetup {
 
     // UI and player releases have separate lifetimes. Only request a player
     // replacement for a change the installed playback service actually needs.
-    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001131L
+    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001133L
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)
@@ -181,7 +181,7 @@ object PlaybackSetup {
         }
         if (!manual) return
         AlertDialog.Builder(a).setTitle(if (updating) "Update Rouen Playback" else "Keep music playing during updates")
-            .setMessage(if (updating) "Update the player for faster resume in Android Auto. Updating the player stops any music playing now."
+            .setMessage(if (updating) "Update the player for uninterrupted streaming, byte-accurate reconnects, and smoother transitions. Updating the player stops any music playing now."
                 else "Install Rouen Playback to run your queue separately. Android may ask you to allow installs from Rouen. Playback has no launcher icon.")
             .setPositiveButton(if (updating) "Update" else "Install") { _, _ ->
                 if (!updating) select(a, true)
