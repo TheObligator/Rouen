@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t45] — 2026-12-19
+
+- Update an installed Rouen Playback companion when Rouen updates. Wait for music to stop and use the bundled APK. Android may ask for confirmation on the first upgrade or when device policy requires it.
+
 ## [2.1.1-t44] — 2026-12-19
 
 - Keep album audio flowing through an extra transition stop from Roon. Recover missed playback commands on phone check-ins and prevent repeated skips while the next song is loading.

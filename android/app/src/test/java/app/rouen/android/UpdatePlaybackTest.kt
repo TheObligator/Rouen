@@ -20,18 +20,34 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001141L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001142L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001143L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(201001144L))
-        if (BuildConfig.VERSION_CODE >= 201001144) {
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001144L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001145L, BuildConfig.VERSION_CODE.toLong())))
+        if (BuildConfig.VERSION_CODE >= 201001145) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
     }
 
+    @Test fun automaticUpdateRequiresAnOlderInstalledCompanionAndAndroidApproval() {
+        fun auto(sdk: Int = 31, installed: Long? = 44, allowed: Boolean = true,
+                 owner: Boolean = true, approval: Boolean = false) =
+            PlaybackInstaller.eligible(sdk, installed, 45, allowed, owner, approval)
+        assertTrue(auto())
+        assertTrue(auto(sdk = 35))
+        assertFalse(auto(sdk = 30))
+        assertFalse(auto(installed = null))
+        assertFalse(auto(installed = 45))
+        assertFalse(auto(installed = 46))
+        assertFalse(auto(allowed = false))
+        assertFalse(auto(owner = false))
+        assertFalse(auto(approval = true))
+    }
+
     @Test fun companionStatusPayloadReportsInstalledAndAvailability() {
-        val j = org.json.JSONObject(PlaybackSetup.statusPayload(true, "2.1.1-t19", true, "2.1.1-t44", true))
+        val j = org.json.JSONObject(PlaybackSetup.statusPayload(true, "2.1.1-t19", true, "2.1.1-t45", true))
         assertTrue(j.getBoolean("installed"))
         assertTrue(j.getBoolean("available"))
         org.junit.Assert.assertEquals("2.1.1-t19", j.getString("version"))
-        org.junit.Assert.assertEquals("2.1.1-t44", j.getString("bundled"))
+        org.junit.Assert.assertEquals("2.1.1-t45", j.getString("bundled"))
     }
 
     @Test fun restartRequiresRecentPlaybackOnThisServer() {

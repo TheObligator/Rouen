@@ -697,7 +697,9 @@ Pass the
 companion’s browser binder to the car. The car receives the real playback session, including
 after a UI update. Use the built-in service on older Android versions or a failed connection. Clear the companion server before restarting built-in playback
 so the two players do not compete for the same phone zone.
-Android confirms installation. Pin the offered APK digest across UI upgrades. Once installed,
+First installation requires explicit setup. From t45, use a PackageInstaller session so the main
+app becomes the installer of record. Older installations through the system installer may need
+one more Android confirmation. Pin the bundled APK digest only after installation succeeds. Once installed,
 the companion owns the phone session, queue, playback notification and Android Auto service.
 The UI sends settings and controls across package boundaries. Downloaded tracks remain in
 Rouen's storage and open read-only by album and track. Keep the built-in service when setup
@@ -1718,9 +1720,12 @@ this." Asked, they chose:
   The companion can use the UI app's download provider. On pause, keep the current song’s received
   Opus or FLAC audio within the bounded player window in the player's private cache. This single temporary file expires
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
-  A previously installed companion needs a separate Android package update. Offer the update
-  once per app version on opening Rouen, in Settings → Updates & Logging, and in Server & playback
-  for players older than t44 (201001144), which includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
+  On Android 12+, after the main package is replaced, schedule a background update of an older
+  installed companion from the bundled APK when Rouen is its installer and has permission.
+  Defer while music plays. Android 14+ also checks that the player is no longer interacting with the user.
+  Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
+  Keep manual recovery in Settings → Updates & Logging and Server & playback.
+  The t45 companion (201001145) includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
   between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,

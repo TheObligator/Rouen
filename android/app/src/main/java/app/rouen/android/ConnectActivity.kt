@@ -128,10 +128,11 @@ class ConnectActivity : Activity() {
             else -> "Use Rouen Playback (experimental)"
         }
         playbackUpdate.visibility = if (PlaybackSetup.needsResumeUpdate(this)) View.VISIBLE else View.GONE
-        PlaybackSetup.offer(this)
+        PlaybackSetup.offerUpdateIfNeeded(this)
     }
 
     override fun onPause() {
+        PlaybackInstaller.hidden(this)
         away.pause()
         super.onPause()
     }

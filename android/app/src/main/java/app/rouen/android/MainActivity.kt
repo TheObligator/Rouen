@@ -284,6 +284,11 @@ class MainActivity : ComponentActivity() {
         if (::web.isInitialized && pageShown) phoneChanged()
     }
 
+    override fun onPause() {
+        PlaybackInstaller.hidden(this)
+        super.onPause()
+    }
+
     override fun onStop() {
         PlaybackSetup.refresh(applicationContext, false)
         PlayerService.setAppVisible(false)

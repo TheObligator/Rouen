@@ -6,7 +6,6 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -176,9 +175,9 @@ object PlaybackSetup {
 
     fun present(c: Context) = installed(c) != null
 
-    // UI and player releases have separate lifetimes. Only request a player
-    // replacement for a change the installed playback service actually needs.
-    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001144L
+    // Keep the installed companion in step even on future UI-only releases.
+    internal fun needsResumeUpdate(installedVersion: Long) =
+        installedVersion < maxOf(201001145L, BuildConfig.VERSION_CODE.toLong())
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)
@@ -202,19 +201,25 @@ object PlaybackSetup {
         return statusPayload(installed, info?.versionName, available, BuildConfig.VERSION_NAME, enabled(c))
     }
 
-    /** Offer a bundled companion update once per app version when opening Rouen, or resume after permission grant. */
+    internal fun prompted(c: Context) {
+        prefs(c).edit().putLong("promptedCode", BuildConfig.VERSION_CODE.toLong()).apply()
+    }
+
+    /** Continue setup after a permission grant, or catch up if the replacement broadcast was missed. */
     fun offerUpdateIfNeeded(a: Activity) {
         if (a.isFinishing || a.isDestroyed) return
+        PlaybackInstaller.visible(a)
         val p = prefs(a)
         if (p.getBoolean("permission", false)) {
             offer(a)
             return
         }
-        if (!needsResumeUpdate(a)) return
+        if (!present(a) || !needsResumeUpdate(a)) return
+        if (PlaybackInstaller.schedule(a)) return
         val code = BuildConfig.VERSION_CODE.toLong()
-        if (p.getLong("promptedCode", 0L) >= code) return
-        p.edit().putLong("promptedCode", code).apply()
-        offer(a, manual = true)
+        if (p.getLong("promptedCode", 0L) >= code || PlaybackInstaller.busy(a)) return
+        prompted(a)
+        if (a.packageManager.canRequestPackageInstalls()) install(a) else offer(a, manual = true)
     }
 
     fun offer(a: Activity, manual: Boolean = false) {
@@ -242,25 +247,7 @@ object PlaybackSetup {
             }.setNegativeButton("Skip", null).show()
     }
 
-    private fun install(a: Activity) {
-        work.execute {
-            runCatching {
-                val file = File(a.cacheDir, "updates/playback.apk")
-                file.parentFile!!.mkdirs()
-                a.assets.open("playback.apk").use { input -> file.outputStream().use { input.copyTo(it) } }
-                // A cancelled replacement must leave the existing companion trusted.
-                // trusted() recognizes the new APK by its bundled digest after install.
-                if (!present(a)) check(prefs(a).edit().putString("digest", digest(file)).commit())
-                val uri = FileProvider.getUriForFile(a, a.packageName + ".files", file)
-                a.runOnUiThread {
-                    if (!a.isFinishing && !a.isDestroyed) runCatching {
-                        a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                    }.onFailure { failed(a, it) }
-                }
-            }.onFailure { failed(a, it) }
-        }
-    }
+    private fun install(a: Activity) = PlaybackInstaller.install(a)
 
     private fun failed(a: Activity, error: Throwable) {
         if (!present(a)) select(a, false)
@@ -273,6 +260,7 @@ object PlaybackSetup {
 class RestoreCarService : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        PlaybackInstaller.schedule(context)
         val pending = goAsync()
         PlaybackSetup.restoreCar(context.applicationContext) { pending.finish() }
     }
