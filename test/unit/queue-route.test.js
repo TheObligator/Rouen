@@ -100,3 +100,12 @@ test("the official way when your server's can't be had, the reason said once unt
   // Not paired and the native read not had: 503, as before.
   assert.equal((await nativeRoute(null, async () => ({ fallback: "x" })).call({ zone: "z1" })).status, 503);
 });
+
+test("phone cache reads the current recording and two successors with albums, without history", async () => {
+  const rows = [1,2,3,4].map(n => ({queue_item_id:n, three_line:{line1:"Song "+n,line2:"Artist",line3:"Album "+n}}));
+  const route = nativeRoute(null, async () => ({items:rows}));
+  const result = await route.call({zone:"phone",cache:"1"});
+  assert.deepEqual(result.body.items.map(row=>row.album), ["Album 1","Album 2","Album 3"]);
+  assert.equal(result.body.history, undefined);
+  assert.deepEqual(route.asked, [["phone",3]]);
+});

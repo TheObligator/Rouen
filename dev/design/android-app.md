@@ -1709,12 +1709,12 @@ this." Asked, they chose:
 - **Car resume (2.1.1-t25).** A Play tap reports buffering and “Starting playback…” to Media3 until
   playback starts, the request fails, the user cancels or the 20-second wait expires. Wake the existing
   command poller's retry and read the live zone and saved preview in one response. Keep the older server fallback.
-  The companion can use the UI app's download provider. On pause, keep up to 22 seconds of already received
-  Opus audio and a short decoder lead-in in the player's private cache. This single temporary file expires
+  The companion can use the UI app's download provider. On pause, keep the current song’s received
+  Opus or FLAC audio within the bounded player window in the player's private cache. This single temporary file expires
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
   once per app version on opening Rouen, in Settings → Updates & Logging, and in Server & playback
-  for players older than t40 (201001140), which includes audio alignment on resume, empty-stream recovery,
+  for players older than t41 (201001141), which includes whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
   between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,
@@ -1874,7 +1874,7 @@ support. Resolve the device to one ungrouped zone before assigning a listener. O
 continue to use the zone list. Only a definite refusal before dispatch permits a second request.
 
 The phone may checkpoint already received audio every ten seconds during playback, as well as
-on pause. Keep one private clip for up to 24 hours with up to 22 seconds ahead at the checkpoint.
+on pause. Keep one private clip for up to 24 hours covering available audio from the current song.
 Use whole Opus pages or fixed-block FLAC frames. The clip remains bound to the server, song and
 position. Retain Opus by elapsed samples and bytes so 100 ms pages work with long buffers.
 A matching cached start can keep playing while a second paused decoder prepares live audio.
@@ -1896,6 +1896,25 @@ replay can use the clip on a pending Play when the same hello confirms the posit
 Keep fractional seconds and check the stored audio bounds while Media3 measures the duration.
 Preloading the next song must leave the current clip available. Keep one active window and
 one for the next load. Capture the resume path and output timing without track or account data.
+
+### Whole-song cache and queue (2.1.1-t41)
+
+Use the current recording and two successors from the phone zone’s queue. The queue route
+accepts cache=1 for three rows with album titles and no history. Give these local-library
+files priority on the existing download line before completing the album. Discard unrelated
+automatic files, preserve manual downloads, and never fetch streaming-only releases as files.
+For streamed playback snapshot all available complete pages or frames within the current
+song, up to 12 minutes and 24 MiB for Opus or 64 MiB for FLAC. Keep one private snapshot and reuse
+unchanged audio across checkpoints. Prefer complete recordings over a partial snapshot.
+
+On an explicit offline Play, allow a matching last phone recording and recheck the selection
+on reconnect. For a live stall, check local files again and revalidate the player, session,
+request, recording and playhead before using the result. Retain the existing decoder.
+Keep verified audio playing during a temporary loss of contact. A pending Play that has
+not started still expires. Pause, Stop, loss of ownership and changes of selection override
+cached playback. Report the audible clock while a verified recording plays locally and
+prepare the live decoder for the song boundary. A partial snapshot can hand off earlier
+once aligned. Do not advance to another queued recording without Roon’s confirmation.
 
 ### Aligning a saved clip with live audio (2.1.1-t40)
 
@@ -1927,7 +1946,7 @@ in parallel with the home probe and reports readiness to the companion. Only a c
 route determines transfers. Use connection events to wake registration and browsing.
 
 Prefer local starts with a verified position inside the clip, at least three seconds remaining
-and up to four seconds of pre-roll, including FLAC. Keep the 22 second lookahead and 24 hour expiry.
+and the available preceding frames, including FLAC. Keep the bounded song window and 24 hour expiry.
 Confirm the live track independently from artwork. During saved-track recovery tell the server
 when matching cached audio is actually running so Roon can progress to its seek. A new decoder
 rejoining a long session can request a framed suffix with its own stream clock. Reports remain

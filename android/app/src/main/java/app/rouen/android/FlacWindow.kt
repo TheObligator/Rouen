@@ -87,7 +87,9 @@ internal class FlacWindow {
     /** Snapshot the selected frames under the buffer lock. Rebuild checksums on the file worker. */
     fun clip(position: Long, duration: Long, pre: Long = 0L): Clip? {
         val h = header?.copyOf() ?: return null
-        val first = maxOf(number - frames.size, ((position - pre) * rate / 1000 / block).toInt())
+        val unit = 1000L * block
+        val round = if (pre == 0L) 0L else unit - 1
+        val first = maxOf(number - frames.size, (((position - pre) * rate + round) / unit).toInt())
         val last = minOf(number, ((position+duration) * rate / 1000 / block).toInt())
         val base = number - frames.size
         if (first * block.toLong() * 1000 / rate > position || first < base || last * block.toLong() * 1000 / rate < position + 2000) return null
@@ -132,6 +134,8 @@ internal class FlacWindow {
             val id = when {
                 index < 128 -> byteArrayOf(index.toByte())
                 index < 2048 -> byteArrayOf((192 or (index shr 6)).toByte(), (128 or (index and 63)).toByte())
+                index < 65536 -> byteArrayOf((224 or (index shr 12)).toByte(),
+                    (128 or ((index shr 6) and 63)).toByte(), (128 or (index and 63)).toByte())
                 else -> error("Unexpected FLAC block size")
             }
             val result = ByteArray(frame.size - old + id.size)

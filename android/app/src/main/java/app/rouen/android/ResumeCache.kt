@@ -42,13 +42,17 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
         runCatching { DownloadStore.resumeFile(context, server, track, true) }.getOrNull()?.let {
             return Audio(Uri.fromFile(it), track.position, track.length, "album")
         }
-        runCatching { buffer.load(dir, server, track) { ResumeTrace.record("clip miss $it") } }
-            .onFailure { ResumeTrace.record("clip read failed") }
-            .getOrNull()?.let { return Audio(Uri.fromFile(it.file), it.offset, it.duration, "clip") }
         runCatching { DownloadStore.resumeFile(context, server, track, false) }.getOrNull()?.let {
             return Audio(Uri.fromFile(it), track.position, track.length, "manual")
         }
-        if (!PlaybackBridge.standalone) return null
+        if (PlaybackBridge.standalone) shared(context, track)?.let { return it }
+        runCatching { buffer.load(dir, server, track) { ResumeTrace.record("clip miss $it") } }
+            .onFailure { ResumeTrace.record("clip read failed") }
+            .getOrNull()?.let { return Audio(Uri.fromFile(it.file), it.offset, it.duration, "clip") }
+        return null
+    }
+
+    private fun shared(context: Context, track: LastTrack): Audio? {
         val key = DownloadPlan.key(track.album, track.artist)
         val album = runCatching { PlaybackBridge.albums(context, key).singleOrNull() }.getOrNull() ?: return null
         val hit = DownloadStore.resumeTrack(album, track) ?: return null

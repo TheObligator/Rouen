@@ -1,0 +1,17 @@
+package app.rouen.android
+
+/** Cache decisions never authorize a new Play. A timer limits how long an
+ * unanswered tap may start sound, independently of a song already playing. */
+internal object CachePlayback {
+    fun expire(now: Long, until: Long, audible: Boolean) = !audible && until in 1..now
+    fun stillStalled(active: Boolean, sameRequest: Boolean, sameSong: Boolean, moved: Long, drift: Long) =
+        active && sameRequest && sameSong && moved == 0L && drift in -1000L..1000L
+
+    fun keepLocal(trackLeft: Long, fileLeft: Long, matched: Boolean, liveReady: Boolean): Boolean {
+        if (fileLeft <= 0) return false
+        if (!matched || !liveReady) return true
+        // Complete files finish on the local decoder. Only a partial file
+        // needs a mid-track handoff. Allow for frame and duration rounding.
+        return trackLeft > 0 && fileLeft + 500 >= trackLeft
+    }
+}

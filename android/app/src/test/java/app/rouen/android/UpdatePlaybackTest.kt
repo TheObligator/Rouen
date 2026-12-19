@@ -16,18 +16,19 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001137L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001138L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001139L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(201001140L))
-        if (BuildConfig.VERSION_CODE >= 201001140) {
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001140L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(201001141L))
+        if (BuildConfig.VERSION_CODE >= 201001141) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
     }
 
     @Test fun companionStatusPayloadReportsInstalledAndAvailability() {
-        val j = org.json.JSONObject(PlaybackSetup.statusPayload(true, "2.1.1-t19", true, "2.1.1-t40", true))
+        val j = org.json.JSONObject(PlaybackSetup.statusPayload(true, "2.1.1-t19", true, "2.1.1-t41", true))
         assertTrue(j.getBoolean("installed"))
         assertTrue(j.getBoolean("available"))
         org.junit.Assert.assertEquals("2.1.1-t19", j.getString("version"))
-        org.junit.Assert.assertEquals("2.1.1-t40", j.getString("bundled"))
+        org.junit.Assert.assertEquals("2.1.1-t41", j.getString("bundled"))
     }
 
     @Test fun restartRequiresRecentPlaybackOnThisServer() {

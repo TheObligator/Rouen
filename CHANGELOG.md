@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t41] — 2026-12-19
+
+- Keep the current song’s received audio across car reconnects and prioritize the next two queue tracks when available from your library. Keep playing verified cached music while reconnecting, with live progress and controls. Update Rouen Playback along with the Android app.
+
 ## [2.1.1-t40] — 2026-12-18
 
 - Prevent a jump when the resumed Roon stream starts ahead of the phone’s saved Opus clip. Match the music in both buffers and play through to the overlap. Update Rouen Playback alongside the Android app.

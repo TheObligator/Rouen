@@ -23,6 +23,7 @@ internal class LiveStart(
     private val refresh: () -> Unit,
     private val audible: (JSONObject) -> Unit,
     private val buffering: (JSONObject) -> Unit,
+    private val progress: (JSONObject, Long, Long) -> Unit,
     private val fallback: (JSONObject) -> Unit
 ) {
     private var warming: ExoPlayer? = null
@@ -31,6 +32,23 @@ internal class LiveStart(
     private var matched = false
     private var origin = 0L
     private var waitingForSeek = false
+
+    private var correction = 0L
+    private var conflict = false
+    private var remaining = Long.MAX_VALUE
+
+    fun confirmed() = pending != null && matched && (warming?.bufferedPosition ?: 0L) > 0
+    fun hasReserve() = confirmed() && (warming?.totalBufferedDuration ?: 0L) >= 30000
+
+    fun owns(id: Any?) = pending?.opt("session") == id && warming != null
+
+    fun preload(id: Any, url: String) {
+        val next = warming ?: return
+        if (owns(id) || pending?.opt("queued") == id) return
+        if (next.mediaItemCount > 1) next.removeMediaItems(1, next.mediaItemCount)
+        next.addMediaItem(MediaItem.Builder().setUri(url).setMediaId("rouen-session-$id").build())
+        pending?.put("queued", id)
+    }
 
     fun cancel() {
         val old = warming
@@ -46,13 +64,31 @@ internal class LiveStart(
         val cmd = pending ?: return
         val base = cmd.optLong("position", 0L).coerceAtLeast(0L)
         val position = if (matched) base + (played + origin).coerceAtLeast(0L) else base
+        val next = warming
+        if (matched && next != null && next.playbackState == Player.STATE_READY &&
+            played + origin >= 0 && next.currentPosition <= position + 40 && next.bufferedPosition > position) {
+            next.seekTo(position)
+            handOver(next, cmd.put("play", false), played)
+            return
+        }
         cancel()
         fallback(JSONObject(cmd.toString()).put("play", false).put("position", position))
     }
 
+    private fun handOver(next: ExoPlayer, cmd: JSONObject, played: Long) {
+        warming = null
+        pending = null
+        song = null
+        promote(next, cmd, played, correction)
+    }
+
     fun confirm(track: LastTrack) {
         val expected = song ?: return
-        if (!expected.matches(track)) {
+        if (!expected.matches(track) || (track.length > 0 && expected.length > 0 &&
+            kotlin.math.abs(expected.length - track.length) > 3000)) {
+            // The worker asks Roon for the next track up to 15 seconds early.
+            // Explicit stop/open commands still replace this decoder immediately.
+            if (matched && remaining <= 20000L) return
             val cmd = pending ?: return
             cancel()
             fallback(cmd)
@@ -61,36 +97,44 @@ internal class LiveStart(
         // A restore can first open at zero, then seek the saved track.
         // Do not advance the transient stream using the local clip's clock.
         waitingForSeek = expected.position > 2000 && track.position < 2000 && !matched
+        conflict = !matched && !waitingForSeek && kotlin.math.abs(expected.position - track.position) > 2000
         if (!matched && kotlin.math.abs(expected.position - track.position) <= 2000) {
             matched = true
             origin = expected.position - track.position
         }
     }
 
-    fun begin(local: ExoPlayer, start: Long, track: LastTrack, cmd: JSONObject, url: String) {
+    fun begin(local: ExoPlayer, start: Long, duration: Long, track: LastTrack, cmd: JSONObject, url: String, retained: ExoPlayer? = null) {
         cancel()
-        val next = build()
+        val next = retained ?: build()
         warming = next
         pending = cmd
+        remaining = track.length - track.position
         song = track
-        matched = false
+        matched = retained != null
+        conflict = false
         waitingForSeek = false
         origin = 0
         val began = SystemClock.elapsedRealtime()
         val base = cmd.optLong("position", 0L).coerceAtLeast(0L)
-        val item = MediaItem.Builder().setMediaId("rouen-session-${cmd.opt("session")}").setUri(url).build()
-        setStream(next, item, base)
-        next.prepare()
+        if (retained == null) {
+            val item = MediaItem.Builder().setMediaId("rouen-session-${cmd.opt("session")}").setUri(url).build()
+            setStream(next, item, base)
+            next.prepare()
+        }
         val uri = local.currentMediaItem?.localConfiguration?.uri
         val clip = if (uri?.scheme == "file" && uri.lastPathSegment == "start.ogg" &&
             !cmd.optBoolean("replay") && base == 0L && cmd.optLong("origin") == 0L) uri.path?.let(::File) else null
         var comparing = false
         var compared = clip == null
         var compareUntil = 0L
-        var correction = 0L
+        correction = 0L
         var deadline = 12000L
         var nextRefresh = 300L
         var nextReport = 500L
+        var nextProgress = 0L
+        var retryAt = 0L
+        var retryDelay = 2000L
         var emptySince: Long? = null
         var reported = false
         var target = -1L
@@ -105,12 +149,27 @@ internal class LiveStart(
             val empty = next.playerError?.cause is java.io.FileNotFoundException
             if (empty && emptySince == null) emptySince = elapsed
             val failed = next.playerError != null && (!empty || elapsed - (emptySince ?: elapsed) >= 2000L)
-            if (!local.playWhenReady || failed || elapsed >= deadline ||
-                (!matched && elapsed > 3500) || local.playbackState == Player.STATE_ENDED) {
+            val fileLeft = (if (local.duration > 0) local.duration else duration) - local.currentPosition
+            remaining = track.length - track.position - played
+            if (matched && local.playWhenReady && local.playbackState == Player.STATE_ENDED &&
+                next.playbackState == Player.STATE_READY && offset != null && next.bufferedPosition + 250 >= at) {
+                if (kotlin.math.abs(next.currentPosition - at) > 40) next.seekTo(at)
+                handOver(next, cmd, played)
+                return
+            }
+            val ready = next.playbackState == Player.STATE_READY && next.bufferedPosition >= at + 550
+            val keep = !conflict && CachePlayback.keepLocal(remaining, fileLeft, matched, ready)
+            if (!local.playWhenReady || local.playerError != null || local.playbackState == Player.STATE_ENDED ||
+                (!keep && (failed || (!ready && elapsed >= deadline) || (!matched && elapsed > 3500)))) {
                 val play = local.playWhenReady
                 cancel()
                 fallback(JSONObject(cmd.toString()).put("play",play).put("position",if (matched) at else base))
                 return
+            }
+            if (failed && !empty && elapsed >= retryAt) {
+                next.prepare()
+                retryAt = elapsed + retryDelay
+                retryDelay = minOf(15000L, retryDelay * 2)
             }
             if (elapsed >= nextReport && next.playbackState == Player.STATE_BUFFERING &&
                 ResumeStart.waitingForAudio(matched, local.isPlaying, base + cmd.optLong("origin"), next.bufferedPosition)) {
@@ -119,7 +178,7 @@ internal class LiveStart(
             }
             if (!matched && elapsed >= nextRefresh) {
                 refresh()
-                nextRefresh = elapsed + 300L
+                nextRefresh = elapsed + if (elapsed < 3500) 300L else 2500L
             }
             // Roon waits for actual playback before seeking the restored track.
             if (!reported && waitingForSeek && !matched && local.isPlaying) {
@@ -160,19 +219,35 @@ internal class LiveStart(
                     main.postDelayed({ check() }, 40)
                     return
                 }
-                val localLeft = if (local.duration > 0) local.duration - local.currentPosition else 0L
-                val wantedLead = if (localLeft > 3_500L) 2_000L else 550L
+                val wantedLead = if (fileLeft > 3_500L) 2_000L else 150L
+                // A paused decoder stops loading at its high-water mark. Advance
+                // its cursor periodically so it can reach even a long song's end.
+                if (keep && fileLeft in 1..1200 && next.bufferedPosition > at + fileLeft + 150 &&
+                    next.currentPosition + 40 < at + fileLeft) {
+                    next.seekTo(at + fileLeft)
+                } else if (keep && at - next.currentPosition > 15000L && next.bufferedPosition > at + 2000L) {
+                    next.seekTo(at)
+                }
+                if (keep) {
+                    if (elapsed >= nextProgress && local.isPlaying && (retained != null || next.bufferedPosition > base)) {
+                        progress(cmd, at, fileLeft)
+                        nextProgress = elapsed + 1000L
+                    }
+                    main.postDelayed({ check() }, if (fileLeft > 1500L) 150L else 20L)
+                    return
+                }
                 if ((target < 0 || at > target + 100) && next.bufferedPosition >= at + wantedLead) {
                     target = at + 150
                     next.seekTo(target)
                 } else if (target >= 0 && at >= target && at <= target + 100 &&
                     kotlin.math.abs(next.currentPosition - target) < 100) {
-                    warming = null
-                    pending = null
-                    song = null
-                    promote(next, cmd, played, correction)
+                    handOver(next, cmd, played)
                     return
                 }
+            }
+            if (matched && compared && elapsed >= nextProgress && local.isPlaying && (retained != null || next.bufferedPosition > base)) {
+                progress(cmd, at, fileLeft)
+                nextProgress = elapsed + 1000L
             }
             main.postDelayed({ check() }, if (target < 0) 40 else 10)
         }

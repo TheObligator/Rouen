@@ -49,7 +49,7 @@ class PhoneLink(
         /** Rouen did not answer at [Api.base] (nothing there, or no network). Called on the link's thread. */
         fun onUnreachable()
         /** One of the phone's own buttons ([op]) could not be sent: Rouen did not answer. Called on the link's thread. */
-        fun onControlLost(source: PhoneLink, op: String)
+        fun onControlLost(source: PhoneLink, op: String, disconnected: Boolean = false)
     }
 
     private val linkId = java.util.UUID.randomUUID().toString().replace("-", "")
@@ -199,7 +199,7 @@ class PhoneLink(
                 }
             } catch (e: IOException) {
                 AppLog.line("LINK", "$op not sent: Rouen didn't answer (${e.javaClass.simpleName})", anomaly = true)
-                if (running) { host.onControlLost(this, op); host.onUnreachable() }
+                if (running) { host.onControlLost(this, op, disconnected = true); host.onUnreachable() }
             }
         }
     }

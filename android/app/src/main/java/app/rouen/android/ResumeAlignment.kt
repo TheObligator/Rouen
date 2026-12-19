@@ -12,14 +12,42 @@ internal object ResumeAlignment {
 
     @UnstableApi
     fun compare(file: File, window: ResumeWindow, start: Long): Long? {
-        if (!OpusLibrary.isAvailable() || file.length() !in 1..2_000_000L) return null
+        if (!OpusLibrary.isAvailable() || file.length() !in 1..24L * 1024 * 1024 + 131072) return null
         val live = decode(window.opusPackets(50) ?: return null) ?: return null
+        val (packets, base) = slice(file, start) ?: return null
+        val clip = decode(packets) ?: return null
+        return origin(clip, live, start - base)
+    }
+
+    // Decode only the neighbourhood of the resume point, even on long tracks.
+    fun slice(file: File, start: Long): Pair<Array<ByteArray>, Long>? {
         val saved = ResumeWindow()
         saved.open("clip", 0)
-        val bytes = file.readBytes()
-        saved.read("clip", bytes, 0, bytes.size)
-        val clip = decode(saved.opusPackets(1500) ?: return null) ?: return null
-        return origin(clip, live, start)
+        var base = 0L
+        val page = ByteArray(65536)
+        java.io.DataInputStream(file.inputStream().buffered()).use { input ->
+            var number = 0
+            var previous = 0L
+            while (previous < start + 22000 && input.available() > 0) {
+                input.readFully(page, 0, 27)
+                if (page.decodeToString(0, 4) != "OggS") return null
+                val segments = page[26].toInt() and 255
+                input.readFully(page, 27, segments)
+                var bytes = 0
+                for (i in 27 until 27 + segments) bytes += page[i].toInt() and 255
+                input.readFully(page, 27 + segments, bytes)
+                val fields = java.nio.ByteBuffer.wrap(page).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                val end = fields.getLong(6)
+                if (number++ >= 2) {
+                    if (end <= previous * 48 || end > 720000L * 48) return null
+                    previous = end / 48
+                    if (previous <= start - 4000) { base = previous; continue }
+                    fields.putLong(6, end - base * 48)
+                }
+                saved.read("clip", page, 0, 27 + segments + bytes)
+            }
+        }
+        return (saved.opusPackets(1500) ?: return null) to base
     }
 
     // The first 200 ms may differ as the new Opus encoder warms up. Require

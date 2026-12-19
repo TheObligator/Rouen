@@ -59,54 +59,94 @@ object Downloader {
         return false
     }
 
-    @Volatile private var wanted: String? = null
+    @Volatile private var generation = 0L
     private var retryAfter = 0L
-    @Volatile private var priorityTitle = ""
-    private var requested: Triple<String, String, String>? = null
+    private var requested: LastTrack? = null
+    private var route: Api? = null
+    private var requestedZone = ""
 
-    /** One disposable album. Automatic transfers may use cellular independently of manual downloads. */
-    @Synchronized internal fun cacheCurrent(c: Context, api: Api, song: LastTrack, image: String) {
+    /** Reuse the existing transfer line and give the queue priority over filling the album. */
+    @Synchronized internal fun cacheCurrent(c: Context, api: Api, song: LastTrack, zone: String) {
         if (song.album.isBlank() || song.artist.isBlank() || song.title.isBlank()) return
-        val identity = Triple(api.server, song.album, song.artist)
-        priorityTitle = song.title
-        if (requested == identity && android.os.SystemClock.elapsedRealtime() < retryAfter) return
-        requested = identity
-        val key = DownloadPlan.cacheKey(api.server, song.album, song.artist)
-        wanted = key
+        if (route === api && song.matches(requested) && (zone.isBlank() || zone == requestedZone) &&
+            android.os.SystemClock.elapsedRealtime() < retryAfter) return
+        route = api
+        requested = song
+        requestedZone = zone
         retryAfter = Long.MAX_VALUE
+        val token = ++generation
         val context = c.applicationContext
         app = context
+        val key = DownloadPlan.cacheKey(api.server, song.album, song.artist)
         line.run(key) {
-            if (wanted != key || Prefs.server(context) != api.server) return@run
-            try {
-                val root = DownloadStore.cacheRoot(context)
-                val dir = File(root, key)
-                root.listFiles()?.filter { it != dir }?.forEach { it.deleteRecursively() }
-                if (DownloadStore.find(context, DownloadPlan.key(song.album, song.artist))?.state == "done" ||
-                    DownloadStore.cached(context) != null) return@run
-                val draft = DownloadStore.Album(key, song.album, song.artist, image, "opus", "downloading",
+            fun stale() = token != generation || Prefs.server(context) != api.server
+            val root = DownloadStore.cacheRoot(context)
+            val albums = mutableMapOf<String, DownloadStore.Album?>()
+            fun albumFor(t: LastTrack): DownloadStore.Album? {
+                val id = DownloadPlan.cacheKey(api.server, t.album, t.artist)
+                if (id in albums) return albums[id]
+                albums[id] = null
+                if (DownloadStore.find(context, DownloadPlan.key(t.album, t.artist))?.state == "done") return null
+                val dir = File(root, id)
+                val prior = DownloadStore.read(dir)
+                if (prior != null && prior.key == id && prior.state == "done" &&
+                    prior.tracks.all { File(dir, it.file).length() > 0 } && DownloadStore.resumeTrack(prior, t) != null)
+                    return prior.also { albums[id] = it }
+                val draft = DownloadStore.Album(id, t.album, t.artist, t.image, "opus", "downloading",
                     emptyList(), "", System.currentTimeMillis(), dir)
-                val previous = DownloadStore.read(dir)
-                if (!waitForLiveReserve { wanted != key || Prefs.server(context) != api.server }) return@run
                 val album = tracksOf(context, api, draft)
-                val titles = album.tracks.map { it.title }
-                val order = DownloadPlan.cacheOrder(titles, priorityTitle).toMutableList()
-                if (order.isEmpty() || wanted != key) return@run
-                if (previous?.tracks?.map { it.title } != album.tracks.map { it.title }) dir.deleteRecursively()
+                if (stale()) return null
+                if (prior == null || prior.key != id || prior.tracks.map { it.title to it.length } !=
+                    album.tracks.map { it.title to it.length } || prior.imageKey != t.image) dir.deleteRecursively()
                 DownloadStore.save(album)
-                while (order.isNotEmpty()) {
-                    if (!waitForLiveReserve { wanted != key || Prefs.server(context) != api.server }) return@run
-                    // Finish the current transfer, then prefer the track now playing on this album.
-                    val t = album.tracks[DownloadPlan.takeNext(titles, order, priorityTitle)]
-                    if (File(dir, t.file).length() == 0L && !fetchAutomatic(api, album, t) { wanted != key || Prefs.server(context) != api.server }) return@run
+                albums[id] = album
+                return album
+            }
+            fun ensure(a: DownloadStore.Album, track: DownloadStore.Track): Boolean =
+                File(a.dir, track.file).length() > 0 || fetchAutomatic(api, a, track, ::stale)
+            fun prioritize(t: LastTrack) {
+                if (!waitForLiveReserve(::stale)) return
+                try {
+                    val album = albumFor(t) ?: return
+                    val track = DownloadStore.resumeTrack(album, t) ?: return
+                    ensure(album, track)
+                } catch (_: NotLocal) {
+                    // Only recordings found in the owner's library have a file route.
+                } catch (e: Exception) {
+                    AppLog.line("DOWNLOAD", "Queue track unavailable: ${e.javaClass.simpleName}")
+                }
+            }
+            try {
+                prioritize(song)
+                if (!waitForLiveReserve(::stale)) return@run
+                val next = if (zone.isBlank()) null else runCatching {
+                    val path = "/api/queue?cache=1&zone=" + java.net.URLEncoder.encode(zone, "UTF-8")
+                    SongCache.upcoming(song, api.get(path, 7000).json())
+                }.getOrNull()
+                if (stale()) return@run
+                if (next != null) {
+                    SongCache.prune(root, api.server, song, next)
+                    next.forEach(::prioritize)
+                } else {
+                    // A missing queue should not evict both upcoming tracks on reconnect.
+                    root.listFiles()?.filter { it.name != key }?.sortedByDescending { it.lastModified() }
+                        ?.drop(2)?.forEach { it.deleteRecursively() }
+                }
+                val album = albums[key] ?: return@run
+                if (album.state == "done" || stale()) return@run
+                val order = DownloadPlan.cacheOrder(album.tracks.map { it.title }, song.title)
+                if (order.isEmpty()) return@run
+                for (index in order) {
+                    if (stale() || !ensure(album, album.tracks[index])) return@run
                 }
                 runCatching { cover(api, album) }
                 DownloadStore.save(album.copy(state = "done", tracks = album.tracks.map { it.copy(done = true) }))
-            } catch (_: NotLocal) {
-                // Streaming-only releases have no downloadable files.
             } catch (e: Exception) {
                 AppLog.line("DOWNLOAD", "Current album unavailable: ${e.javaClass.simpleName}")
-                synchronized(this) { if (wanted == key) retryAfter = android.os.SystemClock.elapsedRealtime() + 60_000 }
+            } finally {
+                synchronized(this) {
+                    if (generation == token) retryAfter = android.os.SystemClock.elapsedRealtime() + 60_000
+                }
             }
         }
     }

@@ -8,7 +8,7 @@ import org.json.JSONObject
 /**
  * Reuse audio already in flight while a paused phone rejoins Roon. Rouen's Opus
  * encoder sends independent Ogg pages. Lossless uses fixed FLAC frames. Keep at most
- * the playing and preloaded streams in memory and one short, expiring start in private cache.
+ * the playing and preloaded streams in memory and one expiring song in private cache.
  * Never request more music, or treat a stream as a downloadable album.
  */
 internal class ResumeBuffer {
@@ -50,7 +50,6 @@ internal class ResumeBuffer {
         val raw = meta.readText()
         val saved = LastTrack.decode(raw, server) ?: return unavailable("invalid metadata")
         if (!song.matches(saved) || kotlin.math.abs(song.length - saved.length) > 3000) return unavailable("recording changed")
-        if (song.position - saved.position < -4000) return unavailable("before clip")
         val details = JSONObject(raw)
         val audio = File(dir, if (details.optString("type") == "flac") "start.flac" else "start.ogg")
         val offset = details.getLong("offset") + song.position - saved.position
@@ -73,8 +72,16 @@ internal class ResumeWindow {
     private var used = 0
     private var target = 27
 
+    // Only the serial file worker accesses the last published snapshot. A
+    // reopen invalidates it even if the server reused the same session id.
+    @Volatile private var generation = 0L
+    private data class Saved(val generation: Long, val server: String, val song: LastTrack,
+                             val start: Long, val end: Long, val bytes: Long, val modified: Long)
+    private var saved: Saved? = null
+
     @Synchronized fun open(id: String, offset: Long) {
         if (id == session && offset > 0 && nextByte == offset) return
+        generation++
         session = if (offset == 0L) id else ""
         flac = null
         pages.clear()
@@ -168,28 +175,29 @@ internal class ResumeWindow {
         return packets.toTypedArray()
     }
 
-    // Only complete pages, with a short decoder pre-roll. Rebase the stream
+    // Retain complete pages inside this song, including the section already heard. Rebase the stream
     // clock and page numbers. The original session and its bytes stay untouched.
     fun save(dir: File, server: String, id: String, song: LastTrack, position: Long) {
         val remaining = song.length - song.position
         if (remaining < 3000 || position < 0) return
+        val revision = generation
         val lossless = synchronized(this) {
             if (session != id) return
-            flac?.clip(position, minOf(22000L, remaining - 500), minOf(position, song.position, 4000L))
+            flac?.clip(position, remaining, minOf(position, song.position))
         }
         if (lossless != null) {
-            store(dir, server, song, lossless.offset, lossless.duration, "flac", lossless.write)
+            store(dir, server, song, revision, position, lossless.offset, lossless.duration, "flac", lossless.write)
             return
         }
         val (head, body) = synchronized(this) {
             if (session != id || headers.size != 2) return
             headers.toList() to pages.filter {
-                it.end > (position - 4000) * 48 && it.end <= (position + minOf(22000L, remaining - 500)) * 48
+                it.start >= (position - song.position) * 48 && it.end <= (position + remaining) * 48
             }
         }
         val start = body.firstOrNull()?.start ?: return
         if (start > position * 48 || body.last().end < (position + 2000) * 48) return
-        store(dir, server, song, position - start / 48, (body.last().end-start)/48, "ogg") { out ->
+        store(dir, server, song, revision, position, position - start / 48, (body.last().end-start)/48, "ogg") { out ->
             head.forEach { out.write(it) }
             body.forEachIndexed { i, p ->
                 val copy = p.bytes.copyOf()
@@ -206,10 +214,20 @@ internal class ResumeWindow {
         }
     }
 
-    private fun store(dir: File, server: String, song: LastTrack, offset: Long, duration: Long, type: String, write: (java.io.OutputStream) -> Unit) {
+    private fun store(dir: File, server: String, song: LastTrack, revision: Long, position: Long, offset: Long, duration: Long, type: String, write: (java.io.OutputStream) -> Unit) {
         if (duration - offset < 3000) return
         val data = File(dir, "start.$type")
         val meta = File(dir, "start.json")
+        val start = position - offset
+        val end = start + duration
+        val old = saved
+        // Do not rewrite tens of MB every ten seconds when only the playhead moved.
+        if (old != null && old.generation == revision && old.server == server && old.song.matches(song) &&
+            old.song.length == song.length && old.start <= start && old.end >= end &&
+            old.bytes == data.length() && meta.isFile && old.modified == data.lastModified() &&
+            kotlin.math.abs(old.song.position + position - old.start - song.position) <= 1000L) {
+            return
+        }
         val temp = File(dir, "start.part")
         dir.mkdirs()
         temp.outputStream().buffered().use(write)
@@ -218,6 +236,7 @@ internal class ResumeWindow {
         File(dir, if (type == "ogg") "start.flac" else "start.ogg").delete()
         meta.writeText(JSONObject(song.encode(server)).put("type",type).put("duration",duration).put("offset", offset)
             .put("bytes", data.length()).toString())
+        saved = Saved(revision, server, song.copy(position = song.position - offset), start, end, data.length(), data.lastModified())
     }
 
     companion object {
