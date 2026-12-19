@@ -594,6 +594,11 @@ A phone that plays a few seconds and moves on is diagnosed from the trail, not g
   that holds the queue and the state.
 
 **`GET /api/phone/now?device_id=`**
+- With `watch=1` and the active `link_id`, the app server advertises `watch: true` and accepts
+  `after` with the last controls.track identifier or `-` for an empty zone. A different song returns
+  immediately. Otherwise a zone change wakes the request as soon as the song differs, with a five-second
+  timeout for a fresh position. A new stream or control can interrupt the wait. Older servers use
+  the timed poll, shortened at the predicted end. The playback worker needs no new protocol.
 - What Roon shows for the device's zone, from the official API's zones: `{title, artist, album, image_key, length,
   seek, state, zone_id, controls}`. Both length and seek are in seconds. Android converts them to milliseconds for the media
   session shared by Android Auto, the notification and the lock screen. Between samples the track position
@@ -1645,8 +1650,8 @@ this." Asked, they chose:
 
 - **The session.** The player service is a Media3 `MediaLibraryService`, and its session is a `MediaLibrarySession`
   whose callback is `CarLibrary.kt`. The tree, as data, is `CarTree.kt` (JVM-tested).
-- **Streamed song changes (2.1.1-t31).** Check the phone zone at the expected track end when it falls
-  before the next five-second poll. A confirmed song change within one stream updates the media ID,
+- **Streamed song changes (2.1.1-t34).** Watch the phone zone for a confirmed track change even when
+  Roon resets the clock before changing the title. A change within one stream updates the media ID,
   timeline, metadata and position together. Keep the same decoder and buffer. A progress sample or
   a cover download alone must keep the same song ID.
 - **Playback controls (2.1.1-t7).** Media3 advertises timeline seeking on seekable songs. `CarControls.kt` also
@@ -1706,8 +1711,8 @@ this." Asked, they chose:
   Opus audio and a short decoder lead-in in the player's private cache. This single temporary file expires
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
-  in Server & playback for players older than t33, which includes offline PC resume,
-  streamed song changes, byte-accurate stream recovery, and the 2 s startup buffer. Keep
+  in Server & playback for players older than t34, which includes offline PC resume,
+  event-driven song changes, byte-accurate stream recovery, and the 2 s startup buffer. Keep
   installation manual because replacing the player stops playback.
 - **Preview to playback:** Keep the preview visible through the stream opening and the first matching live
   sample. Replace artwork when it arrives, and discard it for a different track or cover key.

@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t34] — 2026-12-18
+
+- Android Auto now receives song changes as soon as Roon reports them, including tracks that share album artwork. Update the server, Android app and Rouen Playback if installed.
+
 ## [2.1.1-t33] — 2026-12-18
 
 - Eliminate mid-song buffering and premature track skips on phone playback: raise the initial Play startup buffer to 2 s (leaving same-session track transitions gapless), reconnect dropped or stalled HTTP audio streams at their exact byte offset below Media3's extractor, gate automatic album caching behind a 30 s live buffer reserve, preload pending lossless format-change sessions, and stop broken or incomplete streams from sending `STMu` to Roon. Update both the server (including `rouen-playback` when idle) and the Android app + Rouen Playback companion.

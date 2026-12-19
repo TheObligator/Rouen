@@ -40,12 +40,13 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
 
     /**
      * The app's log (§4.13): each request with its status and how long it took; an error, a 4xx/5xx and a slow answer
-     * (2 s or more) marked — but never the commands' long poll, which Rouen holds on purpose.
+     * (2 s or more) marked — excluding deliberate waits for commands and song changes.
      */
     private fun logged(method: String, path: String, ask: () -> Reply): Reply {
         if (!AppLog.on) return ask()
         val t0 = android.os.SystemClock.elapsedRealtime()
-        val held = path.startsWith("/api/phone/commands")
+        val held = path.startsWith("/api/phone/commands") ||
+            (path.startsWith("/api/phone/now?") && path.contains("&after="))
         try {
             val r = ask()
             val ms = android.os.SystemClock.elapsedRealtime() - t0

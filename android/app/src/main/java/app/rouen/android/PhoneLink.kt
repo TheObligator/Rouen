@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
  *    [Host.onCommand] in order;
  *  - `POST /api/phone/state`, only the newest report ever sent ([report]);
  *  - `POST /api/phone/control` for the phone's own buttons ([control]);
- *  - `GET /api/phone/now` every 5 s or at the next song boundary while a session is open, with its cover, to [Host.onNow].
+ *  - `GET /api/phone/now` on a track change or five-second heartbeat, with its cover, to [Host.onNow].
  *
  * A 401 means the WebView has not logged in yet: the link waits and tries again, and never
  * fails because of it. Rouen not answering at all goes to [Host.onUnreachable], so the way to it
@@ -87,7 +87,7 @@ class PhoneLink(
             done(reply?.code in 200..299, reply?.code == 409 && reply.json()?.optBoolean("refresh") == true)
         }
     }
-    private val refreshNow = Semaphore(0)
+    private val watch = NowWatch(::readNow)
     private val retry = Semaphore(0)
 
     /** A car can connect before the network. Wake a retry without starting another poller. */
@@ -103,6 +103,7 @@ class PhoneLink(
         running = false
         commandThread.interrupt()
         nowThread.interrupt()
+        watch.close()
         covers.shutdownNow()
         reports.shutdownNow()
         controls.shutdownNow()
@@ -139,7 +140,7 @@ class PhoneLink(
                 val r = api.post("/api/phone/media", identify(action), REQUEST_MS)
                 if (r.code != 200) Log.w(TAG, "media command: HTTP ${r.code}")
             } finally {
-                refreshNow.release()
+                watch.refresh()
             }
         }
     }
@@ -273,45 +274,50 @@ class PhoneLink(
         after = if (j.has("seq")) maxOf(last, j.optLong("seq", last)) else last
     }
 
-    fun streamOpened() = refreshNow.release()
+    fun streamOpened() = watch.refresh()
+
+    private fun readNow(after: String? = null): JSONObject? {
+        if (!running) return null
+        val path = "/api/phone/now?device_id=$deviceId&link_id=$linkId&watch=1" + (after?.let { "&after=$it" } ?: "")
+        return try {
+            val r = api.get(path, REQUEST_MS)
+            if (r.code == 200) r.json() else null
+        } catch (e: IOException) {
+            Log.w(TAG, "now: ${e.message}")
+            null
+        }
+    }
 
     private fun nowLoop() {
-        while (running) {
-            if (!host.sessionOpen()) {
-                try { refreshNow.tryAcquire(1000, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return }
-                continue
-            }
-            var delayMs = TrackProgress.POLL_MS
-            try {
-                val r = api.get("/api/phone/now?device_id=$deviceId", REQUEST_MS)
-                val j = if (r.code == 200) r.json() else null
-                if (j != null) {
-                    delayMs = TrackProgress.fromRoon(j).nextPollMs(j.optString("state") == "playing")
-                    val key = if (j.isNull("image_key")) "" else j.optString("image_key", "")
-                    if (!running) return
-                    val lastArt = cover?.takeIf { it.first == key }?.second
-                    val updateCover = host.onNow(this, j, lastArt)
-                    if (key.isNotEmpty() && lastArt == null && loading.getAndSet(key) != key) submit(covers) {
-                        try {
-                            if (!running || loading.get() != key) return@submit
-                            PageImages.cover(api, key, 512, IMAGE_MS)?.let {
-                                cover = key to it
-                                if (running) updateCover(it)
-                            }
-                        } finally { loading.compareAndSet(key, null) }
-                    }
+        var answer: JSONObject? = null
+        try {
+            while (running) {
+                if (!host.sessionOpen()) {
+                    answer = watch.next(null, idle = true)
+                    continue
                 }
-            } catch (e: IOException) {
-                Log.w(TAG, "now: ${e.message}")
+                val sample = answer ?: readNow()
+                if (!running) return
+                if (sample != null && host.sessionOpen()) showNow(sample)
+                answer = watch.next(sample)
             }
+        } catch (_: InterruptedException) {
+            // stop() interrupts the wait and shuts down the watch worker.
+        }
+    }
+
+    private fun showNow(j: JSONObject) {
+        val key = if (j.isNull("image_key")) "" else j.optString("image_key", "")
+        val lastArt = cover?.takeIf { it.first == key }?.second
+        val updateCover = host.onNow(this, j, lastArt)
+        if (key.isNotEmpty() && lastArt == null && loading.getAndSet(key) != key) submit(covers) {
             try {
-                if (refreshNow.tryAcquire(delayMs, TimeUnit.MILLISECONDS)) {
-                    // The next sample can update timing again if the zone is still opening.
-                    refreshNow.drainPermits()
+                if (!running || loading.get() != key) return@submit
+                PageImages.cover(api, key, 512, IMAGE_MS)?.let {
+                    cover = key to it
+                    if (running) updateCover(it)
                 }
-            } catch (_: InterruptedException) {
-                return
-            }
+            } finally { loading.compareAndSet(key, null) }
         }
     }
 
