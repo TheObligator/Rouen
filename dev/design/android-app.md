@@ -1712,10 +1712,11 @@ this." Asked, they chose:
   Opus audio and a short decoder lead-in in the player's private cache. This single temporary file expires
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
-  in Server & playback for players older than t36, which includes instant local Pause/Stop, separated
-  control/housekeeping queues, non-blocking Android Auto covers and parallel library paging, adaptive
-  LAN startup buffering, faster paused-song resumes, offline PC resume, event-driven song changes,
-  and byte-accurate stream recovery. Keep installation manual because replacing the player stops playback.
+  once per app version on opening Rouen, in Settings → Updates & Logging, and in Server & playback
+  for players older than t37, which includes instant local Pause/Stop, separated control/housekeeping
+  queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,
+  faster paused-song resumes, offline PC resume, event-driven song changes, and byte-accurate stream
+  recovery. Keep installation manual because replacing the player stops playback.
 - **Preview to playback:** Keep the preview visible through the stream opening and the first matching live
   sample. Replace artwork when it arrives, and discard it for a different track or cover key.
 - **Resume:** Android Auto can show the last track from phone storage for the configured server while reconnecting.

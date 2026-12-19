@@ -6,6 +6,12 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t37] — 2026-12-18
+
+- Surface **Rouen Playback** companion updates where users actually see them:
+  - Added a **Rouen Playback** row right inside **Settings → Updates & Logging** (when installed) showing its installed version and an **Update to v…** button that launches the bundled companion installer.
+  - Opening Rouen now prompts once per app version when the installed **Rouen Playback** companion is outdated (with manual Update / Skip choices so active listening is never interrupted unasked), and resumes installation automatically after returning from Android's unknown-sources permission screen.
+
 ## [2.1.1-t36] — 2026-12-18
 
 - Improve playback immediacy, network-handoff reliability, and UI responsiveness across server, web, and Android (Phases 1–4):

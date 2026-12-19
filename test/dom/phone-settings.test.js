@@ -152,6 +152,38 @@ test("in the app: Settings → Updates has the app's own update — looked for o
   assert.deepEqual(r.failed, ["Update to v1.9.72-t9", false, "Couldn't download the update: no answer"]);
 });
 
+test("in the app: Settings → Updates & Logging shows Rouen Playback when installed and offers companion updates", () => {
+  const PB = `
+window.__pb = { installed: true, version: "2.1.1-t19", available: true, bundled: "2.1.1-t37", enabled: true };
+window.__pbAsked = 0;
+window.RouenPhone.playbackUpdate = function () { return JSON.stringify(window.__pb); };
+window.RouenPhone.playbackUpdateInstall = function () { window.__pbAsked++; return JSON.stringify(window.__pb); };
+`;
+  const r = harness.renderPage({
+    stub: FETCH + BRIDGE + UPDATES + PB,
+    name: "phone-settings-playback-update",
+    driver: `
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('.settings-nav-item[data-pane="system"]').click();
+      await sleep(20);
+      const block = document.getElementById("playback-update-block");
+      const name = document.getElementById("playback-update-name");
+      const btn = document.getElementById("playback-update-btn");
+      const note = document.getElementById("playback-update-status");
+      T("before", [!block.classList.contains("hidden"), name.textContent, btn.textContent, btn.disabled, btn.classList.contains("is-update-ready"), !note.classList.contains("hidden")]);
+      btn.click();
+      T("asked", window.__pbAsked);
+      window.__pb = { installed: true, version: "2.1.1-t37", available: false, bundled: "2.1.1-t37", enabled: true };
+      window.__rouenPhoneChanged();
+      T("after", [name.textContent, btn.textContent, btn.disabled, btn.classList.contains("is-update-ready"), note.classList.contains("hidden")]);
+    `,
+  });
+  harness.assertNoPageError(assert, r);
+  assert.deepEqual(r.before, [true, "Rouen Playback v2.1.1-t19", "Update to v2.1.1-t37", false, true, true]);
+  assert.equal(r.asked, 1);
+  assert.deepEqual(r.after, ["Rouen Playback v2.1.1-t37", "Up to date", true, false, true]);
+});
+
 // v1.9.72-t34: the download folder of the owner's choosing (§4.19). The owner, 2026-10-30: "Unable to choose the folder
 // on my phone where downloads are stored". Decided: Mandarin's way, any folder, Android's All files access asked once.
 const FOLDER = `

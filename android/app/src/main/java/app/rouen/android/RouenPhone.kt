@@ -261,6 +261,17 @@ class RouenPhone(context: Context) {
     }
 
     @JavascriptInterface
+    fun playbackUpdate(): String = if (!allowed()) refused() else PlaybackSetup.statusJson(c)
+
+    @JavascriptInterface
+    fun playbackUpdateInstall(): String {
+        if (!allowed()) return refused()
+        val a = activity?.get() ?: return JSONObject().put("error", "the app is not on screen").toString()
+        main.post { PlaybackSetup.offer(a, true) }
+        return PlaybackSetup.statusJson(c)
+    }
+
+    @JavascriptInterface
     fun cardCopy(png: String?, name: String?): String = card(png, name) { bytes, file -> CardShare.copy(c, bytes, file) }
 
     @JavascriptInterface

@@ -1,33 +1,9 @@
 // @ts-check
 /*
- * phone-settings.js — the phone's streaming quality, at the bottom of the phone's own device page (Settings → Audio
- * Devices → "Rouen <phone>"), and Settings → Setup → Downloads & Offline, in the Rouen app only (v1.9.72-t9; split into
- * two Setup pages for the owner's settings groups, v1.9.72-t47; Streaming out of Setup, v1.9.72-t67; on the phone's own
- * page, at its bottom, not behind a row, v1.9.72-t78 — the owner, 2026-11-02: "I don't want the streaming settings
- * hidden in another menu from the audio devices page. Show it at the bottom");
- * dev/design/android-app.md §4.11; the owner, 2026-10-29: "add to Rouen settings for downloads and streaming quality
- * like Mandarin"). Mandarin's Settings → Setup → Downloads (its public/app/android-downloads.js), for Rouen:
- *
- *  - The settings are the phone's own, kept by the app; the page shows them and changes them through the app's bridge,
- *    window.RouenPhone (settings() and set(key, value), each answering JSON; §4.11). A browser has no bridge, so it
- *    never gets the page or its entry.
- *  - Streaming: the quality Rouen makes for this phone at home and away, Opus 256 (the default) or lossless FLAC. The
- *    app says it to Rouen when it says hello, and Rouen uses it from the next time Roon starts playing to the phone.
- *  - Downloading: the quality, where to (and a folder of the owner's own, v1.9.72-t34), a size limit and Wi-Fi only;
- *    and the albums on the phone (§4.19, v1.9.72-t28),
- *    each with how far it has got and Remove. An album is downloaded from its ⋯ menu (album-actions.js asks
- *    window.RouenPhoneDownloads, below, for the item).
- *
- * And in Settings → Updates, a row for the app's own update (§4.12): the version, a newer one when there is one, Check
- * and Update, through the same bridge (appUpdate, appUpdateCheck, appUpdateInstall).
- *
- * And Logging (§4.13, v1.9.72-t11; the owner: "Build logging into the Android app like mandarin … Make logging an on/off
- * item. Save logs to phone"), on the Updates page since 2.0.9-t22, which the app calls Updates & Logging: the app's log
- * switched on and off, how much is logged, Save log (to Downloads/Rouen) and Clear, through the bridge's logging,
- * loggingUse, loggingSave and loggingClear.
- *
- * Loaded before app.js: app.js collects the Settings pages and names the ⓘ buttons when it starts, so the page and
- * its entry must already be in place. The app calls window.__rouenPhoneChanged() when something changed on its side.
+ * phone-settings.js — Android app settings via window.RouenPhone (dev/design/android-app.md §4.11–§4.13, §4.19):
+ *  - Streaming quality on the phone's own Audio Devices page; Downloads & Offline under Setup.
+ *  - Settings → Updates & Logging: Android app update, Rouen Playback companion update (when installed), and Logging.
+ * Loaded before app.js so Settings panes and ⓘ buttons exist at boot; refreshed by window.__rouenPhoneChanged().
  */
 (function phoneSettings() {
   "use strict";
@@ -204,22 +180,14 @@
   if (quality) quality.addEventListener("change", onChange);
   pane.addEventListener("change", onChange);
 
-  // ---- Settings → Updates: the app's own update (§4.12), as Mandarin's row (v2.0.0-beta2; the owner, 2026-11-03: "I
-  // want Rouen's update screen to be like Mandarin") -------------------------------------------------------------------
-  // "Android app v…" and one button, under the server's row: Check for update, then "Update to v…" once a newer one is
-  // found, which installs it; "Up to date" for a few seconds after a look that found nothing; an error, under it.
+  // ---- Settings → Updates: Android app + Rouen Playback companion (§4.12) ----
   const updates = document.getElementById("check-update-btn");
   const updatesBlock = updates && updates.closest(".settings-block");
   /** @type {HTMLButtonElement | null} */
-  let appBtn = null;
+  let appBtn = null, pbBtn = null;
   /** @type {HTMLElement | null} */
-  let appLine = null;
-  /** @type {HTMLElement | null} */
-  let appName = null;
-  /** A look the tap asked for, still to be answered ("Up to date" is said only for it). */
-  let asked = false;
-  /** Until when "Up to date" stays on the button. */
-  let upToDateUntil = 0;
+  let appLine = null, appName = null, pbBlock = null, pbName = null, pbNote = null;
+  let asked = false, upToDateUntil = 0;
   if (updatesBlock && typeof bridge.appUpdate === "function") {
     updatesBlock.insertAdjacentHTML("afterend", `
         <div class="settings-block" id="app-update-block">
@@ -239,9 +207,40 @@
       paintApp();
     });
   }
+  const appBlock = document.getElementById("app-update-block") || updatesBlock;
+  if (appBlock && typeof bridge.playbackUpdate === "function") {
+    appBlock.insertAdjacentHTML("afterend", `
+        <div class="settings-block hidden" id="playback-update-block">
+          <div class="settings-row">
+            <span class="settings-label" id="playback-update-name">Rouen Playback</span>
+            <button id="playback-update-btn" class="settings-update-btn" type="button">Up to date</button>
+          </div>
+          <div class="settings-note hidden" id="playback-update-status"></div>
+        </div>`);
+    pbBlock = document.getElementById("playback-update-block");
+    pbName = document.getElementById("playback-update-name");
+    pbBtn = /** @type {HTMLButtonElement} */ (document.getElementById("playback-update-btn"));
+    pbNote = document.getElementById("playback-update-status");
+    pbBtn.addEventListener("click", () => { ask(() => bridge.playbackUpdateInstall()); paintPlayback(); });
+  }
+
+  function paintPlayback() {
+    if (!pbBlock || !pbName || !pbBtn || !pbNote) return;
+    const p = ask(() => bridge.playbackUpdate());
+    const shown = !!p.installed;
+    pbBlock.classList.toggle("hidden", !shown);
+    if (!shown) return;
+    pbName.textContent = "Rouen Playback" + (p.version ? " v" + p.version : "");
+    pbBtn.disabled = !p.available;
+    pbBtn.classList.toggle("is-update-ready", !!p.available);
+    pbBtn.textContent = p.available ? ("Update" + (p.bundled ? " to v" + p.bundled : "")) : "Up to date";
+    pbNote.textContent = p.available ? "Update the separate player for the latest streaming and Android Auto fixes. Updating stops playback." : "";
+    pbNote.classList.toggle("hidden", !p.available);
+  }
 
   /** The app's update as the app says it is. */
   function paintApp() {
+    paintPlayback();
     if (!appBtn || !appLine || !appName) return;
     const u = ask(() => bridge.appUpdate());
     appName.textContent = "Android app" + (u.current ? " v" + u.current : "");
@@ -272,7 +271,7 @@
   // On the Updates page since 2.0.9-t22 (the owner, 2026-12-12: "Move logging to the Updates settings page and rename it
   // Updates & Logging"), under the update rows; renamed only where there is logging to show (the app).
   const systemPane = document.querySelector('.settings-pane[data-pane="system"]');
-  const lastUpdate = document.getElementById("app-update-block") || updatesBlock;
+  const lastUpdate = document.getElementById("playback-update-block") || document.getElementById("app-update-block") || updatesBlock;
   if (typeof bridge.logging === "function" && systemPane && lastUpdate) {
     const systemTitle = document.querySelector('.settings-nav-item[data-pane="system"] .settings-nav-title');
     const systemHead = systemPane.querySelector(".settings-pane-head h2");
@@ -358,7 +357,7 @@
     const updatesOpened = !!(t && t.closest && t.closest('.settings-nav-item[data-pane="system"]'));
     if (logPane && updatesOpened) paintLog();
     // Updates opened: the app looks again, and says when it is done (window.__rouenPhoneChanged).
-    if (appBtn && updatesOpened) { ask(() => bridge.appUpdateCheck()); paintApp(); }
+    if ((appBtn || pbBtn) && updatesOpened) { if (appBtn) ask(() => bridge.appUpdateCheck()); paintApp(); }
   });
 })();
 

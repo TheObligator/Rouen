@@ -178,11 +178,44 @@ object PlaybackSetup {
 
     // UI and player releases have separate lifetimes. Only request a player
     // replacement for a change the installed playback service actually needs.
-    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001136L
+    internal fun needsResumeUpdate(installedVersion: Long) = installedVersion < 201001137L
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)
     }.getOrDefault(false)
+
+    internal fun statusPayload(installed: Boolean, version: String?, available: Boolean, bundled: String, enabled: Boolean): String =
+        org.json.JSONObject()
+            .put("installed", installed)
+            .put("version", version ?: org.json.JSONObject.NULL)
+            .put("available", available)
+            .put("bundled", bundled)
+            .put("enabled", enabled)
+            .toString()
+
+    fun statusJson(c: Context): String {
+        val info = if (android.os.Build.VERSION.SDK_INT >= 29) runCatching {
+            c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0)
+        }.getOrNull() else null
+        val installed = info != null
+        val available = installed && needsResumeUpdate(info!!.longVersionCode)
+        return statusPayload(installed, info?.versionName, available, BuildConfig.VERSION_NAME, enabled(c))
+    }
+
+    /** Offer a bundled companion update once per app version when opening Rouen, or resume after permission grant. */
+    fun offerUpdateIfNeeded(a: Activity) {
+        if (a.isFinishing || a.isDestroyed) return
+        val p = prefs(a)
+        if (p.getBoolean("permission", false)) {
+            offer(a)
+            return
+        }
+        if (!needsResumeUpdate(a)) return
+        val code = BuildConfig.VERSION_CODE.toLong()
+        if (p.getLong("promptedCode", 0L) >= code) return
+        p.edit().putLong("promptedCode", code).apply()
+        offer(a, manual = true)
+    }
 
     fun offer(a: Activity, manual: Boolean = false) {
         val updating = needsResumeUpdate(a)
