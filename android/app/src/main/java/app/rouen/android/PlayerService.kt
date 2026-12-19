@@ -20,7 +20,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -66,15 +65,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         private const val READ_TIMEOUT_MS = 25_000
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val STREAM_STALL_NUDGE_MS = 6_000L
-        private const val LOW_RESERVE_MS = 12_000L
         private const val CACHE_PAUSE_RESERVE_MS = 15_000L
         private const val CACHE_RESUME_RESERVE_MS = 30_000L
-        // Build an adaptive initial buffer: 750 ms on home LAN for snappy starts, 2 s away/cellular for rock-solid resilience.
-        private const val BUFFER_MIN_MS = 90_000
-        private const val BUFFER_MAX_MS = 10 * 60_000
-        private const val BUFFER_START_HOME_MS = 750
-        private const val BUFFER_START_MS = 2_000
-        private const val BUFFER_REBUFFER_MS = 3_500
         private const val LOAD_RETRIES = 40
 
         @Volatile private var appVisible = false
@@ -270,7 +262,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         val buffering = p.playbackState == Player.STATE_BUFFERING
         val startingNow = roon?.isStarting == true || staging
         livePaused = !p.playWhenReady
-        liveStarving = p.playWhenReady && (buffering || reserve < LOW_RESERVE_MS)
+        liveStarving = PlaybackBuffer.starving(p.playWhenReady, buffering, p.totalBufferedDuration)
         liveReserve = when {
             !p.playWhenReady && !startingNow -> Downloader.LiveReserve.READY
             startingNow || buffering || reserve < CACHE_PAUSE_RESERVE_MS -> Downloader.LiveReserve.BUSY
@@ -858,14 +850,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableAudioFloatOutput(true)
-        // The device's own buffer is the cache (§4.5): up to ten minutes ahead, 64 MB at most,
-        // with a snappy 750 ms start cushion on home LAN and 2 s on cellular/away.
-        val startMs = if (baseKind == Way.Kind.HOME && baseOnLan != false) BUFFER_START_HOME_MS else BUFFER_START_MS
-        val ahead = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(BUFFER_MIN_MS, BUFFER_MAX_MS, startMs, BUFFER_REBUFFER_MS)
-            .setTargetBufferBytes(64 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
+        val ahead = PlaybackBuffer { Way.homeNetwork(baseKind, baseOnLan) }.loadControl()
         return ExoPlayer.Builder(this, renderers)
             .setSeekBackIncrementMs(TrackControls.JUMP_MS)
             .setSeekForwardIncrementMs(TrackControls.JUMP_MS)
@@ -1282,7 +1267,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             updateLiveHealth(p)
             val playing = p != null && p.playWhenReady &&
                 (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)
-            if (liveStarving && session != null && !local.on) {
+            if (playing && liveStarving) {
                 if (streamGuard.nudgeStalled(STREAM_STALL_NUDGE_MS, now)) {
                     AppLog.line("NET", "audio read stalled while low on buffer: reconnecting at exact byte offset", anomaly = true)
                 }

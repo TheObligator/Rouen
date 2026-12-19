@@ -107,7 +107,7 @@ test("stale playing reports never extrapolate past buffered audio to trigger STM
   assert.equal(p.canRecover(1), true);
 });
 
-test("a buffering phone near the end of a segment does not trigger early STMu", async (t) => {
+test("buffering with more than two seconds left does not trigger early STMu", async (t) => {
   let clock = 100000;
   const { core, p } = await setup(t, { "/song": flac(44100, 16, 20000) }, "opus", { now: () => clock });
   p.start();
@@ -124,6 +124,95 @@ test("a buffering phone near the end of a segment does not trigger early STMu", 
 
   assert.equal(count(core, "STMu"), 0, "buffering must not trigger early STMu");
   assert.equal(p.canRecover(1), true);
+});
+
+test("only a fresh buffering report at a played, clean tail requests a successor, once", async (t) => {
+  let clock = 100000;
+  const { core, p } = await setup(t, { "/song": flac(44100, 16, 20000) }, "opus", { now: () => clock });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/song", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.ok);
+  const stall = position => p.report({ session: 1, state: "buffering", position, buffered: position });
+  stall(18100);
+  assert.ok(p.canRecover(1), "startup buffering is not playback");
+  p.report({ session: 1, state: "playing", position: 1000 });
+  stall(17999);
+  assert.ok(p.canRecover(1));
+  stall(18000);
+  stall(18050);
+  assert.equal(p.canRecover(1), false, "do not rewind during the transition");
+  await core.waitFor(() => count(core, "STMu") === 1);
+  clock += 7000;
+  await sleep(300);
+  assert.equal(p.session(1).ending, false, "a stale report cannot close the session");
+  stall(18100);
+  assert.ok(p.session(1).ending, "a final stalled tail can flush without a successor");
+  assert.equal(count(core, "STMu"), 1);
+});
+
+test("15 seconds of lead accommodates delayed Core stops, then the new stream accepts a real stop", async (t) => {
+  let clock = 100000;
+  const { core, p, sent } = await setup(t, {
+    "/a": flac(44100, 16, 20000), "/b": flac(44100, 16, 20000)
+  }, "opus", { now: () => clock });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.ok);
+  const play = position => p.report({ session: 1, state: "playing", position, buffered: 20000 });
+  play(4999);
+  assert.ok(p.canRecover(1));
+  play(5000);
+  assert.equal(p.canRecover(1), false);
+  await core.waitFor(() => count(core, "STMu") === 1);
+  clock += 4500;
+  core.send("strm", strm({ cmd: "q" }));
+  core.send("strm", req("/b", core.streamPort));
+  await core.waitFor(() => p.info().timeline[1]?.ok);
+  assert.equal(sent.filter(c => c.op === "open").length, 1);
+  core.send("strm", strm({ cmd: "q" }));
+  await core.waitFor(() => count(core, "STMf") === 2);
+  assert.equal(sent.at(-1).op, "stop");
+});
+
+test("transition stops are limited to the Core's pair and expire after six seconds", async (t) => {
+  let clock = 100000;
+  const { core, p, sent } = await setup(t, { "/a": flac(44100, 16, 20000) }, "opus", { now: () => clock });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  for (const session of [1, 2]) {
+    core.send("strm", req("/a", core.streamPort));
+    await core.waitFor(() => p.info().session === session && p.info().timeline[0]?.ok);
+    p.report({ session, state: "playing", position: 6000 });
+    await core.waitFor(() => count(core, "STMu") === session);
+    if (session === 1) {
+      core.send("strm", strm({ cmd: "q" }));
+      core.send("strm", strm({ cmd: "q" }));
+      await core.waitFor(() => count(core, "STMf") === 2);
+      assert.equal(p.info().session, session);
+    } else clock += 6000;
+    core.send("strm", strm({ cmd: "q" }));
+    await core.waitFor(() => count(core, "STMf") === session + 2);
+    assert.equal(sent.at(-1).op, "stop");
+    assert.equal(p.info().session, null);
+  }
+});
+
+test("the encoder stays open for a late same-format successor with a second still to play", async (t) => {
+  let clock = 100000;
+  const { core, p } = await setup(t, { "/a": flac(44100, 16, 20000) }, "opus", { now: () => clock });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.ok);
+  p.report({ session: 1, state: "playing", position: 10000 });
+  clock += 9000;
+  p.report({ session: 1, state: "playing", position: 19000 });
+  assert.equal(p.session(1).ending, false);
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().timeline[1]?.ok);
+  assert.equal(p.info().pending, null);
 });
 
 test("premature ended report while segment is still decoding never sends STMu", async (t) => {

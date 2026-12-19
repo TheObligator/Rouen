@@ -479,31 +479,32 @@ What the probe taught, made into the player each phone gets.
   - Rouen maps that onto Roon's streams, whose lengths are measured as they arrive, and reports it to Roon:
     - STMt's elapsed is the position in the current Roon stream;
     - STMs when the device crosses into the next stream;
-    - STMd and the early STMu as in the probe (30 s and 10 s before the stream's audio runs out);
+    - STMd at 30 s and early STMu at 15 s remaining during playback (2.1.1-t38). Roon may
+      show the next track loading that early.
     - the real STMu when the device has played everything. Send at most one STMu per segment.
       Only an early transition may suppress the following Roon stop.
   - Between the early STMu and the next STMs, elapsed is reported as 0 (the probe's one cost, §4.1).
-  - From 2.1.1-t23, if a fully decoded final segment has 1.5 seconds or less left and the
-    three-second transition window has passed without another stream, finish the encoder.
-    Deliver the remaining packets and EOF. A late successor waits in a new session until
-    the phone finishes the previous one.
-- **Stalled phone streams (2.1.1-t23, hardened for uninterrupted playback).** Use the phone's
-  playback and buffered positions. Never extrapolate a stale playing clock past reported buffered
-  audio or a short freshness window, never send `STMd` or early `STMu` for a broken upstream
-  stream, failed decoder/encoder, or while buffering, and never treat a premature Android `ended`
-  report as track completion while a segment is still incomplete. Flush final packets at the end
-  of a queue only after a clean segment already triggered its transition window. Destroy active
-  HTTP audio readers on encoder or storage failure rather than sending a clean EOF, and keep
-  audio sockets alive with TCP keepalive and immediate header flushing.
-- **Seamless transitions & resilient client buffering.** Keep a 2 s initial startup media buffer
-  on Play (`minBufferMs` 90 s, `maxBufferMs` 10 min, `bufferForPlaybackMs` 2 s,
-  `bufferForPlaybackAfterRebufferMs` 3.5 s) so playback never starves right after Play while
-  same-session track changes remain gapless. Preannounce pending sessions (such as lossless rate
-  changes) via `preload` so Android queues and prebuffers the next session while the current one
-  plays, promoting it seamlessly at the boundary. Recover dropped, routed, or stalled HTTP audio
+  - After an early STMu, allow the Core's two transition stops for up to 6 s, ending the allowance
+    when the next stream starts. Flush completed Opus pages and FLAC packets promptly. Keep the
+    encoder open until 500 ms remain or the phone stalls in the final 2 s, allowing at least 1.5 s
+    for the next stream to start. A later successor preloads separately.
+- **Stalled phone streams.** Bound the playing clock by report freshness and buffered audio.
+  Require a fully decoded, clean segment and healthy encoder for early STMu. A fresh buffering
+  report can also trigger it after playback started if at most 2 s remain. This lets the next
+  stream arrive when the phone has exhausted the available packets. Never advance from an
+  incomplete stream or treat an encoder or storage failure as clean EOF. Destroy active HTTP
+  audio readers on failure. Keep TCP keepalive and immediate header flushing for audio sockets.
+- **Seamless transitions & resilient client buffering.** Keep 90 s to 10 min of media ahead,
+  subject to the 64 MB target. Choose the startup and rebuffer thresholds at playback time,
+  including after route changes. Use 750 ms and 1.5 s at home, 2 s and 3 s away.
+  Preannounce pending sessions (such as lossless rate changes) via `preload` so Android queues
+  and prebuffers the next session while the current one plays, promoting it at the boundary.
+  Recover dropped, routed, or stalled HTTP audio
   streams below Media3's extractor (`ResilientStreamDataSource`) from the exact delivered byte
-  offset (`Range: bytes=N-`) using a 25 s read timeout and a 6 s low-reserve stall nudge, avoiding
-  Media3's deferred reset-to-zero on unknown-length streams. Gate automatic current-album caching
+  offset (`Range: bytes=N-`) using a 25 s read timeout. Reconnect after 6 s without data only
+  while buffering or playing with under 3 s of total audio in reserve. Count preloaded audio
+  across track boundaries. This avoids Media3's deferred reset to zero on unknown-length streams.
+  Gate automatic current-album caching
   so live playback keeps strict bandwidth priority until at least 30 s of live reserve is built
   (yielding below 15 s or while buffering). Ten seconds of repeated buffering reports without at
   least 1 s of reserve progress on the active session still allow one same-track seek (-3 s) on
@@ -1713,7 +1714,8 @@ this." Asked, they chose:
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
   once per app version on opening Rouen, in Settings → Updates & Logging, and in Server & playback
-  for players older than t37, which includes instant local Pause/Stop, separated control/housekeeping
+  for players older than t38 (201001138), which includes route-aware rebuffering, fewer reconnects
+  between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,
   faster paused-song resumes, offline PC resume, event-driven song changes, and byte-accurate stream
   recovery. Keep installation manual because replacing the player stops playback.

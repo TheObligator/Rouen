@@ -26,7 +26,7 @@ test("Opus: two of Roon's streams become one, in order, the second held until th
   const seen = [];
   const s = createSession({ ffmpeg: "ffmpeg", spawn: fakeSpawn(seen) }, { n: 1, quality: "opus", file: path.join(dir, "s1.ogg") });
   const enc = seen[0].args.join(" ");
-  assert.match(enc, /-f f32le -ar 48000 -ac 2 -i pipe:0 -c:a libopus -b:a 256k -vbr on -f ogg -page_duration 100000 pipe:1/);
+  assert.match(enc, /-f f32le -ar 48000 -ac 2 -i pipe:0 -c:a libopus -b:a 256k -vbr on -f ogg -page_duration 100000 -flush_packets 1 pipe:1/);
   const a = s.add(() => {}), b = s.add(() => {});
   assert.match(seen[1].args.join(" "), /-f flac -i pipe:0 -af aresample=resampler=soxr:precision=28:osr=48000 -ac 2 -f f32le pipe:1/);
   // The second arrives first and all at once; it must wait for the first.
@@ -51,12 +51,12 @@ test("Opus: two of Roon's streams become one, in order, the second held until th
 test("lossless keeps the source's rate: 16-bit sources stay 16-bit, 24-bit ones go as 24 in 32", () => {
   const seen = [];
   const s16 = createSession({ ffmpeg: "ffmpeg", spawn: fakeSpawn(seen) }, { n: 1, quality: "lossless", file: path.join(os.tmpdir(), "x16.flac"), rate: 44100, bits: 16 });
-  assert.match(seen[0].args.join(" "), /-f s16le -ar 44100 -ac 2 -i pipe:0 -c:a flac -sample_fmt s16 -f flac pipe:1/);
+  assert.match(seen[0].args.join(" "), /-f s16le -ar 44100 -ac 2 -i pipe:0 -c:a flac -sample_fmt s16 -f flac -flush_packets 1 pipe:1/);
   assert.equal(s16.bits, 16);
   s16.add(() => {});
   assert.match(seen[1].args.join(" "), /-f flac -i pipe:0 -ac 2 -f s16le pipe:1/);
   const s24 = createSession({ ffmpeg: "ffmpeg", spawn: fakeSpawn(seen) }, { n: 2, quality: "lossless", file: path.join(os.tmpdir(), "x24.flac"), rate: 96000, bits: 24 });
-  assert.match(seen[2].args.join(" "), /-f s32le -ar 96000 -ac 2 -i pipe:0 -c:a flac -sample_fmt s32 -bits_per_raw_sample 24 -f flac pipe:1/);
+  assert.match(seen[2].args.join(" "), /-f s32le -ar 96000 -ac 2 -i pipe:0 -c:a flac -sample_fmt s32 -bits_per_raw_sample 24 -f flac -flush_packets 1 pipe:1/);
   assert.equal(s24.rate, 96000);
   s16.close(); s24.close();
 });
