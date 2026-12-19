@@ -12,6 +12,21 @@ class ResumeBufferTest {
         page.putLong(end).putInt(12).putInt(n).putInt(0).put(1).put(payload.length.toByte()).put(payload.toByteArray())
         return page.array()
     }
+    @Test fun overlapReadsCompleteOpusPacketsIncludingMultipleLacingValues() {
+        val window = ResumeWindow()
+        window.open("25", 0)
+        val headers = page(0, 0, "OpusHead") + page(1, 0, "OpusTags")
+        val packet = ByteArray(280) { it.toByte() }
+        val data = headers + page(2, 1920, "").copyOf(26) + byteArrayOf(3, -1, 25, 2) + packet + byteArrayOf(3, 4)
+        window.read("25", data, 0, data.size - 1)
+        assertNull(window.opusPackets(50))
+        window.read("25", data, data.size - 1, 1)
+        assertArrayEquals(packet, window.opusPackets(1)!!.single())
+        assertArrayEquals(byteArrayOf(3, 4), window.opusPackets(2)!!.last())
+        window.open("25", data.size + 10L)
+        assertNull(window.opusPackets(50))
+    }
+
     @Test fun pauseKeepsAShortWindowFromTheRightSession() {
         val b = ResumeBuffer()
         val song = LastTrack("Song", "Artist", "Album", 120000, 24000, "art")

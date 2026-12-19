@@ -781,7 +781,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     @Volatile private var staging = false
     private val live by lazy {
-        LiveStart(main, ::buildPlayer, ::setStream, ::promoteLive, { link?.streamOpened() }, { cmd ->
+        LiveStart(main, buffer, fileWork, ::buildPlayer, ::setStream, ::promoteLive, { link?.streamOpened() }, { cmd ->
             val position = cmd.optLong("origin") + cmd.optLong("position")
             link?.report(JSONObject().put("session", cmd.opt("session")).put("position", position).put("state", "playing"))
         }, { cmd ->
@@ -792,12 +792,12 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }
     }
 
-    private fun promoteLive(player: ExoPlayer, cmd: JSONObject, played: Long) {
+    private fun promoteLive(player: ExoPlayer, cmd: JSONObject, played: Long, correction: Long) {
         staging = false
         val old = exo
         val prior = roon?.snapshot()
         val wrapper = RoonPlayer(player, { link?.media(it) }) { ask(it) }
-        if (prior != null) wrapper.setNow(prior.copy(progress = TrackProgress(prior.progress.durationMs, prior.progress.positionMs + played)))
+        if (prior != null) wrapper.setNow(prior.copy(progress = TrackProgress(prior.progress.durationMs, (prior.progress.positionMs + played + correction).coerceAtLeast(0L))))
         exo = player
         roon = wrapper
         session = cmd.opt("session")

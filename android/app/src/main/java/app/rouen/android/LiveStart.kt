@@ -6,6 +6,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import java.io.File
+import java.util.concurrent.ExecutorService
 import org.json.JSONObject
 
 /** A paused decoder has no session, commands or audio focus. Only promote
@@ -13,9 +15,11 @@ import org.json.JSONObject
 @UnstableApi
 internal class LiveStart(
     private val main: Handler,
+    private val buffer: ResumeBuffer,
+    private val work: ExecutorService,
     private val build: () -> ExoPlayer,
     private val setStream: (ExoPlayer, MediaItem, Long) -> Unit,
-    private val promote: (ExoPlayer, JSONObject, Long) -> Unit,
+    private val promote: (ExoPlayer, JSONObject, Long, Long) -> Unit,
     private val refresh: () -> Unit,
     private val audible: (JSONObject) -> Unit,
     private val buffering: (JSONObject) -> Unit,
@@ -77,6 +81,14 @@ internal class LiveStart(
         val item = MediaItem.Builder().setMediaId("rouen-session-${cmd.opt("session")}").setUri(url).build()
         setStream(next, item, base)
         next.prepare()
+        val uri = local.currentMediaItem?.localConfiguration?.uri
+        val clip = if (uri?.scheme == "file" && uri.lastPathSegment == "start.ogg" &&
+            !cmd.optBoolean("replay") && base == 0L && cmd.optLong("origin") == 0L) uri.path?.let(::File) else null
+        var comparing = false
+        var compared = clip == null
+        var compareUntil = 0L
+        var correction = 0L
+        var deadline = 12000L
         var nextRefresh = 300L
         var nextReport = 500L
         var emptySince: Long? = null
@@ -86,13 +98,14 @@ internal class LiveStart(
             if (warming !== next) return
             val elapsed = SystemClock.elapsedRealtime() - began
             val played = (local.currentPosition - start).coerceAtLeast(0L)
-            val at = base + (played + origin).coerceAtLeast(0L)
+            val offset = ResumeAlignment.target(played, origin)
+            val at = base + (offset ?: 0L)
             // An early recovery seek closes the empty stream just before opening
             // its replacement. Keep the clip audible across that command pair.
             val empty = next.playerError?.cause is java.io.FileNotFoundException
             if (empty && emptySince == null) emptySince = elapsed
             val failed = next.playerError != null && (!empty || elapsed - (emptySince ?: elapsed) >= 2000L)
-            if (!local.playWhenReady || failed || elapsed >= 12000 ||
+            if (!local.playWhenReady || failed || elapsed >= deadline ||
                 (!matched && elapsed > 3500) || local.playbackState == Player.STATE_ENDED) {
                 val play = local.playWhenReady
                 cancel()
@@ -115,6 +128,38 @@ internal class LiveStart(
                 audible(cmd)
             }
             if (matched && next.playbackState == Player.STATE_READY) {
+                if (!compared && clip != null) {
+                    if (compareUntil == 0L) compareUntil = elapsed + 1500L
+                    if (elapsed >= compareUntil) {
+                        compared = true
+                    } else {
+                        if (!comparing && next.bufferedPosition >= 1000L) {
+                            comparing = true
+                            val id = cmd.optString("session")
+                            work.execute {
+                                val measured = runCatching {
+                                    buffer.window(id)?.let { ResumeAlignment.compare(clip, it, start) }
+                                }.getOrNull()
+                                main.post {
+                                    if (warming !== next || compared) return@post
+                                    compared = true
+                                    if (measured != null) {
+                                        correction = measured - origin
+                                        origin = measured
+                                        deadline = ResumeAlignment.timeout(measured)
+                                        ResumeTrace.record("clip alignment correction ${correction} ms")
+                                    } else ResumeTrace.record("no unique clip overlap")
+                                }
+                            }
+                        }
+                        main.postDelayed({ check() }, 20)
+                        return
+                    }
+                }
+                if (offset == null) {
+                    main.postDelayed({ check() }, 40)
+                    return
+                }
                 val localLeft = if (local.duration > 0) local.duration - local.currentPosition else 0L
                 val wantedLead = if (localLeft > 3_500L) 2_000L else 550L
                 if ((target < 0 || at > target + 100) && next.bufferedPosition >= at + wantedLead) {
@@ -125,7 +170,7 @@ internal class LiveStart(
                     warming = null
                     pending = null
                     song = null
-                    promote(next,cmd,played)
+                    promote(next, cmd, played, correction)
                     return
                 }
             }

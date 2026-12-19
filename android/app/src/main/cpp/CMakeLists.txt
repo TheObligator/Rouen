@@ -20,7 +20,7 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(opus)
 
 find_library(android_log_lib log)
-add_library(opusV2JNI SHARED opus_jni.cc)
+add_library(opusV2JNI SHARED opus_jni.cc resume_audio.cc)
 target_link_libraries(opusV2JNI PRIVATE android PRIVATE opus PRIVATE ${android_log_lib})
 # 16 KB ELF alignment, as Android 15 asks of every native library.
 target_link_options(opusV2JNI PRIVATE "-Wl,-z,max-page-size=16384")

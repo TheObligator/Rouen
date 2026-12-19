@@ -1714,7 +1714,8 @@ this." Asked, they chose:
   after 24 hours. Require the same server, recording and position. Never use it as a queue or a download.
   A previously installed companion needs a separate Android package update. Offer the update
   once per app version on opening Rouen, in Settings → Updates & Logging, and in Server & playback
-  for players older than t39 (201001139), which includes empty-stream recovery, route-aware rebuffering, fewer reconnects
+  for players older than t40 (201001140), which includes audio alignment on resume, empty-stream recovery,
+  route-aware rebuffering, fewer reconnects
   between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,
   faster paused-song resumes, offline PC resume, event-driven song changes, and byte-accurate stream
@@ -1895,6 +1896,17 @@ replay can use the clip on a pending Play when the same hello confirms the posit
 Keep fractional seconds and check the stored audio bounds while Media3 measures the duration.
 Preloading the next song must leave the current clip available. Keep one active window and
 one for the next load. Capture the resume path and output timing without track or account data.
+
+### Aligning a saved clip with live audio (2.1.1-t40)
+
+A phone session can cover several songs. Roon's saved position and the music actually heard
+at pause can disagree even when the recording and reported seek match. For a fresh stream
+and a private Opus clip, compare the first second of the new audio with the clip on the
+file worker. Use a unique, strong match to map the two decoder clocks. Let the clip play
+up to the overlap even when that takes longer than the ordinary 12-second startup limit.
+Keep the recording check, cancellation and reserve requirements. Use the existing timing
+for ambiguous or unavailable comparisons, downloaded files, lossless and session replays.
+Do not request extra audio or persist the comparison.
 
 ### Empty stream on car resume (2.1.1-t39)
 

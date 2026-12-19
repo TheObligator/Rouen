@@ -142,6 +142,32 @@ internal class ResumeWindow {
         }
     }
 
+    // Snapshot immutable pages briefly. Packet extraction and decoding stay off the audio loader.
+    fun opusPackets(limit: Int): Array<ByteArray>? {
+        val snapshot = synchronized(this) {
+            if (headers.size != 2 || pages.firstOrNull()?.start != 0L) return null
+            pages.take(limit)
+        }
+        val packets = ArrayList<ByteArray>()
+        for (page in snapshot) {
+            val b = page.bytes
+            val end = 27 + (b[26].toInt() and 255)
+            var start = end
+            var at = start
+            for (i in 27 until end) {
+                val length = b[i].toInt() and 255
+                at += length
+                if (length < 255) {
+                    if (at - start !in 1..1500) return null
+                    packets.add(b.copyOfRange(start, at))
+                    if (packets.size == limit) return packets.toTypedArray()
+                    start = at
+                }
+            }
+        }
+        return packets.toTypedArray()
+    }
+
     // Only complete pages, with a short decoder pre-roll. Rebase the stream
     // clock and page numbers. The original session and its bytes stay untouched.
     fun save(dir: File, server: String, id: String, song: LastTrack, position: Long) {
