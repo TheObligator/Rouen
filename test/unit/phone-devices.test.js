@@ -83,6 +83,34 @@ function api(deps) {
   });
 }
 
+test("phone diagnostics reflect the APK on the accepted link, never an older connection or a synthetic rejoin", async t => {
+  const devices = createDevices({ host: () => "h", makePlayer: fakePlayers().makePlayer, now: () => 1700000000000 });
+  t.after(() => devices.stopAll());
+  const call = api({ devices, zones: () => ({}) });
+  const hello = (android, link = "1", verify = false) => call("POST", "/api/phone/hello", { body: {
+    device_id: ID, link_id: link.repeat(32), name: "Pixel", quality: "opus", android, verify,
+  } });
+  const report = async () => (await call("GET", "/api/debug/phones")).body.phones[0].android;
+  const companion = { package_name: "app.rouen.android.player", version: "2.1.1-t48", version_code: 201001148 };
+  assert.equal((await hello({ ...companion, extra: "ignore", reported_at: 123 })).code, 200);
+  assert.deepEqual(await report(), { ...companion, kind: "companion", reported_at: 1700000000000 });
+  const mirror = createDevices({ host: () => "h", makePlayer: fakePlayers().makePlayer });
+  mirror.mirror(devices.registry());
+  assert.deepEqual(mirror.list()[0].android, await report());
+  const builtin = { ...companion, package_name: "app.rouen.android", version: "2.1.1-t49", version_code: 201001149 };
+  await hello(builtin, "2");
+  assert.equal((await hello(companion, "1", true)).code, 410);
+  assert.deepEqual(await report(), { ...builtin, kind: "built-in", reported_at: 1700000000000 });
+  devices.hello(devices.list()[0]);
+  assert.equal(await report(), null);
+  for (const invalid of [undefined, null, { ...companion, package_name: "unknown" }, { ...companion, version_code: -9 },
+    { ...companion, version: "2\nforged" }, { ...companion, version: "0".repeat(1000) }]) {
+    await hello(companion);
+    assert.equal((await hello(invalid, "3")).code, 200);
+    assert.equal(await report(), null);
+  }
+});
+
 test("a replacement phone connection takes over the open queue and retires the old poll and pause", async (t) => {
   const P = fakePlayers(), asked = [];
   const devices = createDevices({ host: () => "h", makePlayer: P.makePlayer });

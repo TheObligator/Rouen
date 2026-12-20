@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t48] — 2026-12-19
+
+- Report the running Android player’s package, version and build number on connection. Server phone diagnostics distinguish Rouen Playback from the built-in player and show when each phone last reported its version.
+
 ## [2.1.1-t47] — 2026-12-19
 
 - Keep the Save Album icon visible and greyed out in Android Auto when the album is already in your Roon library or a save is pending. Prevent repeat saves.

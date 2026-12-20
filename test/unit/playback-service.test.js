@@ -135,7 +135,12 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
   });
   assert.equal((await fetch(base + "/idle")).status, 401);
   assert.deepEqual(await maintenance(), { ready: true, idle: true });
-  const hello = await (await call("phone/hello", { name: "Test", quality: "opus", startup:true })).json();
+  const android = { package_name: "app.rouen.android.player", version: "2.1.1-t48", version_code: 201001148 };
+  const hello = await (await call("phone/hello", { name: "Test", quality: "opus", startup:true, android })).json();
+  const report = async () => (await (await call("debug/phones")).json()).phones[0].android;
+  const connected = await report();
+  assert.ok(connected.reported_at > 0);
+  assert.deepEqual(connected, { ...android, kind: "companion", reported_at: connected.reported_at });
   assert.deepEqual(await maintenance(), { ready: true, idle: false });
   assert.equal(hello.away_address, tailscale.address());
   assert.equal(hello.resume_play,true);
@@ -176,6 +181,7 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
   fs.writeFileSync(store, "{}");
   assert.equal((await call(commands, null, valid)).status, 503);
   close = await launch();
+  assert.deepEqual(await report(), connected);
   const poll = await call("phone/commands?device_id=" + id + "&after=1&link_id=" + link);
   assert.deepEqual((await poll.json()).commands, [{ seq: 2, op: "volume", gain: 0.5 }]);
   assert.equal((await call("phone/state", { session: 1, position: 321, state: "playing" })).status, 200);

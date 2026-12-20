@@ -290,8 +290,7 @@ class PhoneLink(
     private fun hello(verify: Boolean = false): Boolean {
         if (!running) return false
         val q = quality()
-        val body = identify().put("name", name).put("quality", q).put("startup", true)
-        if (verify) body.put("verify", true)
+        val body = helloBody(identify(), name, q, verify)
         val r = api.post("/api/phone/hello", body, REQUEST_MS)
         if (r.code == 410 && running) { stop(); host.onReplaced(this); return false }
         if (r.code != 200) {
@@ -443,6 +442,13 @@ class PhoneLink(
     }
 
     companion object {
+        // Both APKs share this source. Report the package actually running the player.
+        internal fun helloBody(body: JSONObject, name: String, quality: String, verify: Boolean): JSONObject =
+            body.put("name", name).put("quality", quality).put("startup", true)
+                .put("android", JSONObject().put("package_name", BuildConfig.APPLICATION_ID)
+                    .put("version", BuildConfig.VERSION_NAME).put("version_code", BuildConfig.VERSION_CODE))
+                .apply { if (verify) put("verify", true) }
+
         private const val TAG = "RouenLink"
         private const val WAIT_MS = 25_000
         private const val REQUEST_MS = 10_000

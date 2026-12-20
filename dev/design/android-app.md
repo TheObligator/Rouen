@@ -1726,7 +1726,7 @@ this." Asked, they chose:
   Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t47 companion (201001147) keeps the album add icon dimmed for albums in the Roon library.
+  The t48 companion (201001148) reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -1910,6 +1910,15 @@ replay can use the clip on a pending Play when the same hello confirms the posit
 Keep fractional seconds and check the stored audio bounds while Media3 measures the duration.
 Preloading the next song must leave the current clip available. Keep one active window and
 one for the next load. Capture the resume path and output timing without track or account data.
+
+### Android player version (2.1.1-t48)
+
+Both APKs include their own package name, version and numeric version code in the optional
+`android` object on every `POST /api/phone/hello`. Inspect `phones[].android` in authenticated
+`GET /api/debug/phones` for `kind` (companion or built-in), `package_name`, `version`, `version_code`
+and `reported_at` (server Unix milliseconds). The installation method stays on the phone.
+The worker keeps the last report while the phone is offline, until another hello replaces it or the
+worker restarts. Older clients and server-initiated transfers without a phone link report null.
 
 ### Playback timing and reconnection (2.1.1-t46)
 
