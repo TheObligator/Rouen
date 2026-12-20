@@ -83,3 +83,58 @@ test("a slow start, progress, a pause, another song or a seek cannot fast-retry"
     assert.deepEqual(f.actions, []);
   }
 });
+
+function unpause(patch = {}) {
+  const f = setup();
+  f.zone.outputs = [{ output_id: "speaker" }];
+  f.song.seek_position = 78;
+  const paused = { ...f.zone, state: "paused", now_playing: { ...f.song }, ...patch };
+  require("../../lib/zone-resume").changed(paused, f.zone, 0);
+  f.song.seek_position = 0;
+  return f;
+}
+
+const zero = { position: 0, buffered: 0 };
+
+test("an empty decoder and a terminal error use the confirmed unpause only once", () => {
+  for (const terminal of [true, false]) {
+    const f = unpause();
+    f.report(100, zero, !terminal);
+    const failed = terminal ? { ...zero, state: "stopped", error: "audio" } : zero;
+    f.report(650, failed, !terminal);
+    f.report(1300, failed, !terminal);
+    assert.deepEqual(f.actions, [["phone", "absolute", 77]]);
+    f.report(1500, { ...failed, session: 2 }, !terminal);
+    if (!terminal) f.report(2100, { ...failed, session: 2 }, true);
+    assert.deepEqual(f.actions, [["phone", "absolute", 77], ["phone", "pause"]]);
+  }
+});
+
+test("a seek to zero, a different session or any audio invalidates the saved point", () => {
+  for (const event of ["seek", "session", "buffered", "playing", "expired", "moved"]) {
+    const f = unpause();
+    f.report(0, zero);
+    if (event === "seek") {
+      const { controlMedia, controlsFor } = require("../../lib/phone/media");
+      const media = { settings: () => ({}), transport: { seek: (id, how, to) => assert.equal(to, 0) } };
+      controlMedia(f.zone, media, { track: controlsFor(f.zone, media).track, op: "seek", value: 0 }, {});
+    }
+    if (event === "session") f.report(1000, { ...zero, session: 2 });
+    if (event === "buffered") f.report(1000, { ...zero, buffered: 100 });
+    if (event === "playing") f.report(1000, { ...zero, state: "playing" });
+    if (event === "moved") f.song.seek_position = 35;
+    f.report(event === "expired" ? 21000 : 10500, zero);
+    assert.deepEqual(f.actions, [], event);
+  }
+});
+
+test("a new play or a different queue item or output cannot borrow an earlier position", () => {
+  for (const patch of [{ state: "playing" }, { outputs: [{ output_id: "other" }] },
+    { now_playing: { ...setup().song, seek_position: 78, queue_item_id: 6 } },
+    { now_playing: { ...setup().song, seek_position: 10 } }]) {
+    const f = unpause(patch);
+    f.report(0, zero);
+    f.report(10000, zero);
+    assert.deepEqual(f.actions, [["phone", "absolute", 0]]);
+  }
+});

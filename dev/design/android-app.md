@@ -1989,6 +1989,16 @@ Keep the recording check, cancellation and reserve requirements. Use the existin
 for ambiguous or unavailable comparisons, downloaded files, lossless and session replays.
 Do not request extra audio or persist the comparison.
 
+### Failed resume with a reset clock (2.1.1-t50)
+
+When the official pause and unpause agree on the song, output and track position, retain that
+position separately from the moving zone clock for up to twenty seconds. Only the first
+unstarted phone session can use it. A fresh stream with zero progress can show zero on the
+live clock even after a successful unpause partway through a song. Retry one second before
+the confirmed position for both a completed empty stream and the ordinary ten-second stall.
+Keep the normal retry budget. Discard the position on playback, buffer progress, a user seek,
+a conflicting position, a different song or a different session. Leave normal zone clocks alone.
+
 ### Empty stream on car resume (2.1.1-t39)
 
 While confirmed cached audio plays, report a live decoder stuck at zero before the clip expires.

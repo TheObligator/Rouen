@@ -412,3 +412,30 @@ test("the Transport found once is kept, and found again when the server's is ano
   assert.deepEqual([...zonesOf(g).zones.keys()], []);
   assert.equal(scans, 1);
 });
+
+test("a phone stalled after unpause recovers at the confirmed track position even when the merged clock reads zero", () => {
+  const { createStallRecovery } = require("../../lib/phone/stall");
+  const g = server({ zone: { SeekPosition: 0 } });
+  const live = createZoneLive({});
+  const np = { ...zonesOf(g).zones.get(ZID).zone.now_playing, seek_position: 121 };
+  live.official("Subscribed", { zones: [officialZone({ state: "paused", now_playing: { ...np } })] });
+  live.attach(g);
+  live.official("Changed", { zones_changed: [officialZone({ now_playing: np })] });
+  const actions = [];
+  let now = Date.now();
+  const observe = createStallRecovery({
+    zone: () => live.map[ZID],
+    media: { settings: () => ({}), transport: { seek: (...args) => actions.push(args.slice(0, 3)) } },
+    control: (id, op) => actions.push([id, op]),
+  }, () => now, () => {});
+  const report = { session: 3, position: 0, buffered: 0, state: "buffering" };
+  // The SDK can also mutate the zone's live clock in place before the first phone report.
+  np.seek_position = 0;
+  live.official("Changed", { zones_seek_changed: [{ zone_id: ZID, seek_position: 0 }] });
+  assert.equal(live.map[ZID].now_playing.seek_position, 0);
+  observe(report);
+  now += 10000;
+  observe(report);
+  live.detach();
+  assert.deepEqual(actions, [[ZID, "absolute", 120]]);
+});

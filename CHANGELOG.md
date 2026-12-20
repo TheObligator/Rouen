@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t50] — 2026-12-19
+
+- Keep the confirmed song position when a phone resume produces no audio and the live clock drops to zero. Retry one second before the resume point so the companion can align with cached playback.
+
 ## [2.1.1-t49] — 2026-12-19
 
 - Keep the current phone song, artwork and clock on screen while Roon prepares its successor. Use the decoded boundary even when progress reports arrive late.
