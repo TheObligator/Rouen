@@ -71,6 +71,9 @@ test("a stream opens a session on the phone; the phone's place is Roon's: STMs, 
   p.report({ session: 1, position: 1500, state: "playing" });
   await core.waitFor(() => count(core, "STMd") === 1 && count(core, "STMu") === 1, 2000, "STMd and the early STMu");
   assert.equal(p.playout(1).end, 2000);
+  assert.equal(p.playout(1).bytes, p.session(1).bytes);
+  assert.equal(p.playout(1).failed, false);
+  assert.equal(p.playout(1).segment, 0);
   assert.equal(p.playout(1).early, true);
   assert.equal(p.playout(42), null);
   core.send("strm", strm({ cmd: "t", gain: 7 }));

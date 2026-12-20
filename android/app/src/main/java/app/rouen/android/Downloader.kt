@@ -42,6 +42,9 @@ object Downloader {
     /** Rouen hasn't the album in /music (TIDAL, Qobuz): not one to keep, even as "not downloaded" (v1.9.72-t30). */
     private class NotLocal(message: String) : Refused(message)
 
+    private val optional = TransferScope()
+    internal fun preempt() = optional.invalidate()
+
     enum class LiveReserve { BUSY, WARMING, READY }
 
     /** Live playback reserve state, updated by PlayerService so background caching never starves live audio. */
@@ -80,6 +83,7 @@ object Downloader {
         requested = song
         requestedZone = zone
         retryAfter = Long.MAX_VALUE
+        preempt()
         val token = ++generation
         val context = c.applicationContext
         app = context
@@ -369,8 +373,10 @@ object Downloader {
             val estimate = DownloadPlan.estimate(listOf(t.bytes), listOf(t.length), a.quality)
             if (a.dir.usableSpace < estimate + 128L * 1024 * 1024) return FetchResult.STOPPED
         }
-        val conn = api.download("/api/phone/album/file?" + DownloadPlan.query(a.title, a.artist) + "&n=${t.n}&quality=${a.quality}", range, 120_000)
+        val conn = api.download("/api/phone/album/file?" + DownloadPlan.query(a.title, a.artist) + "&n=${t.n}&quality=${a.quality}", range, if (yieldWhenBusy) 12_000 else 120_000)
+        val ticket = if (yieldWhenBusy) optional.begin { conn.disconnect() } else null
         try {
+            if (ticket != null && (ticket.stale || liveReserve() == LiveReserve.BUSY)) return FetchResult.YIELDED
             val answer = DownloadPlan.answer(conn.responseCode, range)
             if (answer == DownloadPlan.Answer.FAIL) {
                 val why = conn.errorStream?.bufferedReader()?.use { it.readText() }
@@ -383,7 +389,7 @@ object Downloader {
                         val buf = ByteArray(64 * 1024)
                         while (true) {
                             if (stale() || line.cancelled(a.key)) return FetchResult.STOPPED
-                            if (yieldWhenBusy && liveReserve() == LiveReserve.BUSY) return FetchResult.YIELDED
+                            if (ticket != null && (ticket.stale || liveReserve() == LiveReserve.BUSY)) return FetchResult.YIELDED
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
@@ -391,9 +397,15 @@ object Downloader {
                     }
                 }
             }
+        } catch (e: IOException) {
+            if (ticket?.stale == true) return FetchResult.YIELDED
+            throw e
         } finally {
+            ticket?.finish()
             conn.disconnect()
         }
+        // A disconnected stream may return EOF instead of throwing.
+        if (ticket?.stale == true) return FetchResult.YIELDED
         if (stale() || line.cancelled(a.key)) return FetchResult.STOPPED
         if (part.length() <= 0) throw IOException("Empty track response")
         if (!part.renameTo(file)) throw IOException("track ${t.n} couldn't be kept")

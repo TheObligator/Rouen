@@ -98,6 +98,10 @@ internal class StreamGuard(
 ) {
     private val active = CopyOnWriteArraySet<ResilientStreamEngine>()
 
+    fun update(session: String, committed: Long, terminal: Boolean) {
+        for (stream in active) stream.update(session, committed, terminal)
+    }
+
     fun attach(stream: ResilientStreamEngine) { active.add(stream) }
     fun detach(stream: ResilientStreamEngine) { active.remove(stream) }
 
@@ -155,14 +159,30 @@ internal class ResilientStreamEngine(
     @Volatile private var lastNudgedAt = 0L
 
     private var initialRequest: StreamRequest? = null
-    private var sessionId: String? = null
-    private var bytesDelivered = 0L
+    @Volatile private var sessionId: String? = null
+    @Volatile private var bytesDelivered = 0L
     var lastUri: String? = null
         private set
     var lastHeaders: Map<String, List<String>> = emptyMap()
         private set
 
+    @Volatile private var edge: Edge? = null
+    private data class Edge(val committed: Long, val at: Long)
+    fun update(session: String, committed: Long, terminal: Boolean) {
+        if (sessionId != session) return
+        edge = if (terminal || committed < 0 || initialRequest?.uri?.contains("from=") == true) null
+            else Edge(committed, clock())
+        wake()
+    }
+
+    private fun caughtUp(): Boolean {
+        val sample = edge ?: return false
+        return bytesDelivered > 0 && sample.committed == bytesDelivered &&
+            clock() - sample.at in 0..5000 && !isStarving()
+    }
+
     fun nudge() {
+        edge = null
         nudgeCount.incrementAndGet()
         lastNudgedAt = clock()
         interruptOpening()
@@ -178,7 +198,7 @@ internal class ResilientStreamEngine(
     fun nudgeIfStalled(stallMs: Long, nowMs: Long, session: String?, readOnly: Boolean): Boolean {
         val started = readStartedAt
         // Early recovery must not repeatedly cancel a slow connection attempt or a separate preload.
-        if (readOnly && active == null) return false
+        if (readOnly && (active == null || caughtUp())) return false
         if (session != null && sessionId != session) return false
         if (closed || started <= 0L || nowMs - started < stallMs) return false
         if (lastNudgedAt > 0L && nowMs - lastNudgedAt < stallMs) return false
@@ -187,6 +207,7 @@ internal class ResilientStreamEngine(
     }
 
     fun open(req: StreamRequest): Long {
+        edge = null
         initialRequest = req
         sessionId = req.uri.substringAfter('?', "").split('&').firstOrNull { it.startsWith("session=") }?.substringAfter('=')
         bytesDelivered = req.position
@@ -230,6 +251,7 @@ internal class ResilientStreamEngine(
                 if (e is SocketTimeoutException && !isStarving()) {
                     // Caught up at the live edge: quietly wait while paused, or refresh the connection.
                     if (isPaused()) sleepWakeable(PAUSED_RECHECK_MS, whilePaused = true)
+                    else if (caughtUp()) sleepWakeable(15000L, atEdge = true)
                     continue
                 }
                 val now = clock()
@@ -350,13 +372,14 @@ internal class ResilientStreamEngine(
         conn?.closeQuietly()
     }
 
-    private fun sleepWakeable(ms: Long, whilePaused: Boolean = false) {
+    private fun sleepWakeable(ms: Long, whilePaused: Boolean = false, atEdge: Boolean = false) {
         if (ms <= 0L || closed) return
         val token = nudgeCount.get()
         val end = clock() + ms
         synchronized(wakeLock) {
             while (!closed && nudgeCount.get() == token) {
                 if (whilePaused && !isPaused()) break
+                if (atEdge && !caughtUp()) break
                 val left = end - clock()
                 if (left <= 0L) break
                 try {

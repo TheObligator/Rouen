@@ -13,6 +13,13 @@ import org.json.JSONObject
  */
 internal class ResumeBuffer {
     private var active = ""
+    private var worker = ""
+    @Synchronized fun reset(epoch: String) {
+        worker = epoch
+        windows.values.forEach { it.open("", 0) }
+        windows.clear()
+        active = ""
+    }
     private val windows = mutableMapOf<String, ResumeWindow>()
 
     // Media3 may read the next item before the current one is paused.
@@ -24,7 +31,7 @@ internal class ResumeBuffer {
     @Synchronized fun open(id: String, offset: Long) {
         if (active.isEmpty()) active = id
         if (id != active) windows.keys.retainAll(setOf(active, id))
-        windows.getOrPut(id) { ResumeWindow() }.open(id, offset)
+        windows.getOrPut(id) { ResumeWindow(worker) }.open(id, offset)
     }
 
     @Synchronized fun window(id: String) = windows[id]
@@ -50,7 +57,13 @@ internal class ResumeBuffer {
         val raw = meta.readText()
         val saved = LastTrack.decode(raw, server) ?: return unavailable("invalid metadata")
         if (!song.matches(saved) || kotlin.math.abs(song.length - saved.length) > 3000) return unavailable("recording changed")
+        if (song.occurrence.isNotBlank() && saved.occurrence.isNotBlank() &&
+            song.occurrence != saved.occurrence) return unavailable("queue changed")
         val details = JSONObject(raw)
+        if (details.optString("type") !in setOf("ogg", "flac")) return unavailable("codec")
+        if (details.has("rangeStart") && (details.getLong("rangeStart") != saved.position - details.getLong("offset") ||
+            details.getLong("rangeEnd") != details.getLong("rangeStart") + details.getLong("duration") ||
+            details.getLong("rangeEnd") > saved.length + 1)) return unavailable("invalid range")
         val audio = File(dir, if (details.optString("type") == "flac") "start.flac" else "start.ogg")
         val offset = details.getLong("offset") + song.position - saved.position
         if (offset < 0 || offset + 3000 > details.optLong("duration", 0L)) return unavailable("outside playable window")
@@ -59,7 +72,7 @@ internal class ResumeBuffer {
     }
 }
 
-internal class ResumeWindow {
+internal class ResumeWindow(private val worker: String = "") {
     private data class Page(val bytes: ByteArray, val start: Long, val end: Long)
     private val pages = ArrayDeque<Page>()
     private val headers = mutableListOf<ByteArray>()
@@ -226,19 +239,29 @@ internal class ResumeWindow {
         val old = snapshots[dir]
         // Do not rewrite tens of MB every ten seconds when only the playhead moved.
         if (old != null && old.generation == revision && old.server == server && old.song.matches(song) &&
-            old.song.length == song.length && old.start <= start && old.end >= end &&
+            old.song.occurrence == song.occurrence && old.song.length == song.length && old.start <= start && old.end >= end &&
             old.bytes == data.length() && meta.isFile && old.modified == data.lastModified() &&
             kotlin.math.abs(old.song.position + position - old.start - song.position) <= 1000L) {
             return
         }
         val temp = File(dir, "start.part")
         dir.mkdirs()
-        temp.outputStream().buffered().use(write)
-        if (meta.exists() && !meta.delete()) return
-        if (!temp.renameTo(data)) return
-        File(dir, if (type == "ogg") "start.flac" else "start.ogg").delete()
-        meta.writeText(JSONObject(song.encode(server)).put("type",type).put("duration",duration).put("offset", offset)
-            .put("bytes", data.length()).toString())
+        val pending = File(dir, "index.part")
+        try {
+            temp.outputStream().buffered().use(write)
+            val first = song.position - offset
+            pending.writeText(JSONObject(song.encode(server)).put("type", type).put("duration", duration)
+                .put("offset", offset).put("bytes", temp.length()).put("source", "stream")
+                .put("worker", worker).put("session", session).put("generation", revision)
+                .put("rangeStart", first).put("rangeEnd", first + duration).toString())
+            // Only publish a completed pair. A crash between renames leaves a miss.
+            if (generation != revision || (meta.exists() && !meta.delete())) return
+            if (!temp.renameTo(data) || !pending.renameTo(meta)) return
+            File(dir, if (type == "ogg") "start.flac" else "start.ogg").delete()
+        } finally {
+            temp.delete()
+            pending.delete()
+        }
         snapshots[dir] = Saved(revision, server, song.copy(position = song.position - offset), start, end, data.length(), data.lastModified())
     }
 

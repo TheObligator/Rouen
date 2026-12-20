@@ -47,6 +47,10 @@ class ResumeBufferTest {
             assertNull(b.load(dir, "home", song))
             b.save(dir, "home", "5", song, 32400)
             val clip = b.load(dir, "home", song)!!
+            val occurrence = song.copy(occurrence = "queue-a")
+            b.save(dir, "home", "5", occurrence, 32400)
+            assertNull(b.load(dir, "home", occurrence.copy(occurrence = "queue-b")))
+            assertEquals(occurrence, LastTrack.decode(occurrence.encode("home"), "home"))
             val raw = clip.file.readBytes().decodeToString()
             assertTrue(raw.contains("sample-33."))
             assertTrue(raw.contains("sample-28."))

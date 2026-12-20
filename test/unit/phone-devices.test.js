@@ -437,6 +437,15 @@ test("a stranded poll can recover stop and open on a linked heartbeat, once per 
   P.made[0].send({ op: "stop" });
   P.made[0].send({ op: "open", session: 2, play: true });
   const missed = (await report(0)).body;
+  const frame = (await call("POST", "/api/phone/state", { body: {
+    device_id: ID, link_id, session: 1, position: 1234, state: "playing", after: 0, events: true
+  } })).body;
+  assert.equal(frame.ack, 2);
+  assert.ok(frame.epoch);
+  assert.deepEqual(frame.commands, missed.commands);
+  assert.equal((await call("POST", "/api/phone/state", { body: {
+    device_id: ID, link_id, session: 1, position: 1234, state: "playing", after: 2, events: true, epoch: "obsolete"
+  } })).code, 409);
   assert.deepEqual(missed.commands.map(c => c.op), ["stop", "open"]);
   assert.equal(missed.seq, 2);
   assert.deepEqual((await report(2)).body, { ok: true });

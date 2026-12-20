@@ -189,3 +189,9 @@ Each is a build of its own, tried on the owner's phone before the next.
 - The cover cache's default is 500 MB, with 250 MB, 1 GB and 2 GB offered, under Downloads & Offline.
 - A new page version is used from the next load, never swapped under a page on show.
 - The data is not kept on the phone in these builds (3.4).
+
+### Incremental page batches and covers (2.1.1-t55)
+
+A listing advertising `pack: 1` can supply a batch at `/api/page/files` with its exact version and a comma-separated list of increasing manifest indices in `pack`. The server accepts up to 32 files and 2 MiB. The phone checks already staged files, the previous version and APK before requesting missing files. Each returned slice must match the original hash. A missing or invalid slice falls back to the individual URL. The complete folder still passes verification before an atomic swap.
+
+The most recent covers share a 4 MiB, 256-entry memory limit per process, keyed by the same hashed server, login and address as disk. Both layers respect image expiry and clearing. Disk trimming runs on a dedicated thread. A library wall refresh starts with the visible range plus a margin, and keeps the loaded order consistent across offsets. Faraway tiles can defer cover creation until near the viewport or focused.

@@ -48,10 +48,35 @@ class PlaybackBridge : ContentProvider() {
             if (standalone) send(c, LIBRARY, "wake", Bundle())
         }
 
+        // Only the active signed companion registers. No service start or
+        // persistent binding is needed when the UI's loopback becomes ready.
+        @Volatile private var waiting: Pair<String, IBinder>? = null
+        private val ready = object : Binder() {
+            override fun onTransact(code: Int, request: Parcel, reply: Parcel?, flags: Int): Boolean {
+                if (code != FIRST_CALL_TRANSACTION) return super.onTransact(code, request, reply, flags)
+                val server = request.readString() ?: return false
+                Away.forwardAvailable(server)
+                return true
+            }
+        }
+
+        fun forwardAvailable(server: String) {
+            val request = waiting?.takeIf { it.first == server } ?: return
+            waiting = null
+            val data = Parcel.obtain()
+            try {
+                data.writeString(server)
+                request.second.transact(IBinder.FIRST_CALL_TRANSACTION, data, null, IBinder.FLAG_ONEWAY)
+            } catch (_: RemoteException) {
+                // A disconnected companion checks again when it starts.
+            } finally { data.recycle() }
+        }
+
         fun forwardReady(c: Context, server: String, car: Boolean): String? =
             if (!standalone) null else send(c, LIBRARY, "forward", Bundle().apply {
                 putString("server", server)
                 putBoolean("car", car)
+                if (car) putBinder("ready", ready)
             })
 
         private fun send(c: Context, authority: String, method: String, data: Bundle): String? = runCatching {
@@ -173,13 +198,15 @@ class PlaybackBridge : ContentProvider() {
                         if (!Away.following()) Away.start(c)
                         if (car) Away.carReady(c)
                     }
+                    if (car && ready) data.getBinder("ready")?.let { waiting = data.getString("server").orEmpty() to it }
                     val state = when {
                         !ready -> "false"
                         TailscaleEngine.reached(target) -> "true"
                         car && !TailscaleEngine.needsLogin -> "connecting"
                         else -> "false"
                     }
-                    return Bundle().apply { putString("result", state) }
+                    if (state != "connecting") waiting = null
+                    return Bundle().apply { putString("result", if (state == "connecting" && waiting != null) "watching" else state) }
                 }
                 require(method == "albums")
                 val key = data.getString("key")

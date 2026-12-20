@@ -29,8 +29,10 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001150L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001151L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001152L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001153L, BuildConfig.VERSION_CODE.toLong())))
-        if (BuildConfig.VERSION_CODE >= 201001153) {
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001153L))
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001154L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001155L, BuildConfig.VERSION_CODE.toLong())))
+        if (BuildConfig.VERSION_CODE >= 201001155) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
     }

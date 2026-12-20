@@ -168,6 +168,10 @@ object PageFiles {
         val out = s.sync(l,
             apk = { name -> try { a.assets.open("page/$name").use { it.readBytes() } } catch (e: IOException) { null } },
             fetch = { name -> if (!valid()) null else try { api.bytes("/$name", FILE_MS, "a page file") } catch (e: IOException) { null } },
+            pack = if (org.json.JSONObject(l.json).optInt("pack") != 1) null else { ids ->
+                val path = "/api/page/files?version=" + android.net.Uri.encode(l.version) + "&pack=" + ids.joinToString(",")
+                if (!valid()) null else try { api.bytes(path, FILE_MS, "page changes") } catch (e: IOException) { null }
+            },
             currentSource = ::valid)
         AppLog.line("PAGE", when (out) {
             PageStore.Outcome.READY -> "Rouen ${l.version}'s page is whole on the phone: used from the next load"

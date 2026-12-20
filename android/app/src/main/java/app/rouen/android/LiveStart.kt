@@ -113,7 +113,7 @@ internal class LiveStart(
 
     fun confirm(track: LastTrack) {
         val expected = song ?: return
-        if (!expected.matches(track) || (track.length > 0 && expected.length > 0 &&
+        if (!expected.sameOccurrence(track) || (track.length > 0 && expected.length > 0 &&
             kotlin.math.abs(expected.length - track.length) > 3000)) {
             // The worker asks Roon for the next track up to 15 seconds early.
             // Explicit stop/open commands still replace this decoder immediately.

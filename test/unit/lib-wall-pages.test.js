@@ -83,7 +83,7 @@ function setup({ store = storage(), page = 3, lib = albums(5), total } = {}) {
   const kept = () => { const v = store.map.get(KEPT); return v === undefined ? null : JSON.parse(v); };
   // An array of this realm: a re-read's tiles are mapped from the page script's own arrays.
   const titles = () => Array.from(grid.kids, (k) => (k.skeleton ? "…" : k.title));
-  return { window, pages, wall, grid, ui, net, store, open, kept, titles, html };
+  return { window, document, pages, wall, grid, ui, net, store, open, kept, titles, html };
 }
 
 test("THE one: the first page kept, and drawn at once the next time the wall opens", async () => {
@@ -288,4 +288,29 @@ test("the kept key is the one a profile switch drops (profiles.js)", () => {
   assert.equal(w.window.RouenLibWallPages.KEPT, KEPT);
   const profiles = fs.readFileSync(path.join(__dirname, "../../public/profiles.js"), "utf8");
   assert.match(profiles, new RegExp('KEPT_KEYS = \\[[^\\]]*"' + KEPT + '"'), "profiles.js no longer drops this page on a switch");
+});
+
+test("deep refresh asks for visible albums first, once each, and restores focus by identity", async () => {
+  const w = setup({ lib: albums(600), page: 60 });
+  await (await w.open()).read;
+  for (let i = 1; i < 10; i++) await w.pages.fetchPage(w.wall.seq, false);
+  const main = { clientHeight: 600, scrollTop: 3000, getBoundingClientRect: () => ({ top: 0 }) };
+  w.document.querySelector = () => main;
+  Object.defineProperty(w.grid, "children", { get() { return w.grid.kids; } });
+  w.grid.contains = node => w.grid.kids.includes(node);
+  for (const [i, item] of w.grid.kids.entries()) {
+    item.getBoundingClientRect = () => ({ bottom: i - 300 });
+    item.focus = () => { w.document.activeElement = item; };
+  }
+  w.document.activeElement = w.grid.kids[302];
+  const focused = w.document.activeElement;
+  w.net.lib.reverse();
+  w.net.calls = [];
+  await w.pages.refresh();
+  assert.match(w.net.calls[0], /offset=240&count=200/);
+  const count = w.net.calls.map(url => Number(new URLSearchParams(url.split("?")[1]).get("count")));
+  assert.equal(count.reduce((a, b) => a + b), 600);
+  assert.equal(w.grid.kids[297], focused);
+  assert.equal(w.document.activeElement, focused);
+  assert.equal(main.scrollTop, 3000);
 });

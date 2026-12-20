@@ -41,11 +41,90 @@
   /** @param {Deps} d */
   function create(d) {
     const w = d.wall;
+    const REFRESH_CHUNK = 200;   // the server's per-request ceiling
     /** The read (its seq) whose first page is the kept one on screen, until the live one comes. */
     let keptUp = -1;
 
+    const identity = (/** @type {any} */ a) => a.album_id ?? a.id ?? JSON.stringify([a.title, a.subtitle, a.image_key]);
+    function tile(/** @type {any} */ a) {
+      const node = /** @type {any} */ (d.tile(a));
+      node.__albumId = identity(a);
+      return node;
+    }
     /** @param {any[]} albums */
-    const entries = (albums) => albums.map((a) => ({ key: d.key(a), build: () => d.tile(a) }));
+    const entries = (albums) => albums.map((a) => ({ key: d.key(a), build: () => tile(a) }));
+
+    // Find the first visible row without forcing layout on every cover. The
+    // grid can switch between list, phone and tablet widths while open.
+    function viewport(/** @type {number} */ count) {
+      if (count <= REFRESH_CHUNK) return 0;
+      const main = document.querySelector("main"), kids = d.grid.children;
+      if (!main || !kids?.length || !main.clientHeight) return 0;
+      const top = main.getBoundingClientRect().top;
+      let low = 0, high = Math.min(count, kids.length);
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (kids[mid].getBoundingClientRect().bottom < top) low = mid + 1;
+        else high = mid;
+      }
+      return Math.max(0, Math.min(count - REFRESH_CHUNK, low - d.page));
+    }
+
+    // Keep the same keyboard order, label and layout off screen, but defer
+    // cover requests, quality badges and listeners until near the viewport.
+    const deferred = new WeakMap();
+    const observer = typeof W.IntersectionObserver === "function" ? new W.IntersectionObserver(
+      (/** @type {IntersectionObserverEntry[]} */ list) => {
+        for (const entry of list) if (entry.isIntersecting) deferred.get(entry.target)?.();
+      }, { root: document.querySelector("main"), rootMargin: "100% 0px" }) : null;
+    function shell(/** @type {any} */ album) {
+      const node = document.createElement("button");
+      node.className = "album";
+      node.type = "button";
+      node.setAttribute("aria-label", [album.title || "Untitled", album.subtitle].filter(Boolean).join(" by "));
+      node.innerHTML = '<div class="album-art-wrap"></div><div class="album-meta"><div class="album-title"></div><div class="album-artist"></div></div>';
+      node.querySelector(".album-title").textContent = album.title || "Untitled";
+      node.querySelector(".album-artist").textContent = album.subtitle || "";
+      /** @type {any} */ (node).__albumId = identity(album);
+      function draw() {
+        if (!node.parentNode) return null;
+        const real = tile(album);
+        node.replaceWith(real);
+        observer.unobserve(node);
+        return real;
+      }
+      deferred.set(node, draw);
+      node.onfocus = () => draw()?.focus({ preventScroll: true });
+      node.onclick = () => draw()?.click();
+      return node;
+    }
+
+    /** @param {any[]} albums */
+    function paint(albums) {
+      const m = document.querySelector("main");
+      const top = m?.scrollTop;
+      const active = /** @type {any} */ (document.activeElement);
+      const id = active && d.grid.contains?.(active) ? active.__albumId : null;
+      const start = viewport(albums.length);
+      const rows = entries(albums);
+      if (observer && albums.length > REFRESH_CHUNK) {
+        for (let i = 0; i < albums.length; i++) {
+          if ((i < start || i >= start + REFRESH_CHUNK) && identity(albums[i]) !== id)
+            rows[i].build = () => shell(albums[i]);
+        }
+      }
+      d.paintRow(d.grid, rows);
+      // Shells retained by paintRow must follow the new viewport too.
+      if (observer) {
+        observer.disconnect();
+        for (const node of Array.from(d.grid.children)) if (deferred.has(node)) observer.observe(node);
+      }
+      if (id != null && document.activeElement !== active) {
+        const target = Array.from(d.grid.children).find(el => /** @type {any} */ (el).__albumId === id);
+        if (target) /** @type {HTMLElement} */ (target).focus({ preventScroll: true });
+      }
+      if (m && top != null && m.scrollTop !== top) m.scrollTop = top;
+    }
 
     /** The kept first page of a view, or null. @param {string} view */
     function readKept(view) {
@@ -72,6 +151,7 @@
 
     /** The wall opens (or its view changes): its kept first page at once, when it has one for this view. */
     function drawKept() {
+      observer?.disconnect();
       const kept = readKept(d.query());
       if (!kept) return false;
       d.paintRow(d.grid, entries(kept.albums));
@@ -115,7 +195,7 @@
         } else {
           if (firstPage) { d.grid.innerHTML = ""; d.setBanner(null); }
           const frag = document.createDocumentFragment();
-          for (const a of albums) frag.appendChild(d.tile(a));
+          for (const a of albums) frag.appendChild(tile(a));
           d.grid.appendChild(frag);
         }
         w.offset += albums.length;
@@ -145,7 +225,6 @@
     // kept. It has to be the WHOLE loaded range: pages are read by offset, and a
     // wall assembled from pages of two different orders repeats albums at one
     // join and skips them at another.
-    const REFRESH_CHUNK = 200;   // the server's per-request ceiling
     async function refresh() {
       if (!d.active() || d.labels()) return;
       const stamp = d.stamp();
@@ -155,24 +234,33 @@
       w.loading = true;
       const view = d.query();
       try {
+        const start = viewport(want);
         const got = [];
         let total = null;
-        while (got.length < want) {
-          const count = Math.min(REFRESH_CHUNK, want - got.length);
-          const r = await fetch(`/api/library/albums?offset=${got.length}&count=${count}&${view}`);
-          if (!d.active() || mySeq !== w.seq) return;
-          if (!r.ok) return;         // keep what is on screen; the next change tries again
-          const j = await r.json();
-          if (!d.active() || mySeq !== w.seq) return;
-          const page = (j && j.albums) || [];
-          if (j && typeof j.total === "number") total = j.total;
-          for (const a of page) got.push(a);
-          if (page.length < count) break;
+        // Request the screen and a margin first. Refresh the other ranges
+        // in bounded batches. Only commit a complete, single-order snapshot.
+        const ranges = [];
+        if (start) ranges.push([start, Math.min(want, start + REFRESH_CHUNK)]);
+        for (const [lo, hi] of [[0, start || want], [start ? start + REFRESH_CHUNK : want, want]]) {
+          for (let i = lo; i < hi; i += REFRESH_CHUNK) ranges.push([i, Math.min(i + REFRESH_CHUNK, hi)]);
         }
-        const m = document.querySelector("main");
-        const top = m ? m.scrollTop : 0;
-        d.paintRow(d.grid, entries(got));
-        if (m && m.scrollTop !== top) m.scrollTop = top;
+        for (const [offset, end] of ranges) {
+          if (total != null && offset >= total) continue;
+          const count = end - offset;
+          const r = await fetch(`/api/library/albums?offset=${offset}&count=${count}&${view}`);
+          if (!d.active() || mySeq !== w.seq || !r.ok) return;
+          const j = await r.json();
+          if (!d.active() || mySeq !== w.seq || d.query() !== view) return;
+          const page = j?.albums || [];
+          if (typeof j?.total === "number") {
+            if (total != null && j.total !== total) return;
+            total = j.total;
+          }
+          for (let i = 0; i < page.length; i++) got[offset + i] = page[i];
+          if (page.length < count && (!start || offset < start)) break;
+        }
+        if (got.includes(undefined)) return;
+        paint(got);
         w.offset = got.length;
         w.done = got.length < want;
         w.total = total !== null ? total : got.length;

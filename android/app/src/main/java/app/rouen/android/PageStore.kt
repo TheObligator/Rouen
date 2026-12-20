@@ -108,10 +108,12 @@ class PageStore(private val root: File) {
      * The fetching is done holding only [building] (one sync at a time); the store's own lock (this object's, which
      * [prune] and [pin] take) is held only for the swap, so a page load never waits on Rouen.
      */
-    fun sync(l: Listing, apk: (String) -> ByteArray?, fetch: (String) -> ByteArray?, currentSource: () -> Boolean = { true }): Outcome =
-        synchronized(building) { build(l, apk, fetch, currentSource) }
+    fun sync(l: Listing, apk: (String) -> ByteArray?, fetch: (String) -> ByteArray?,
+             pack: ((List<Int>) -> ByteArray?)? = null, currentSource: () -> Boolean = { true }): Outcome =
+        synchronized(building) { build(l, apk, fetch, pack, currentSource) }
 
-    private fun build(l: Listing, apk: (String) -> ByteArray?, fetch: (String) -> ByteArray?, currentSource: () -> Boolean): Outcome {
+    private fun build(l: Listing, apk: (String) -> ByteArray?, fetch: (String) -> ByteArray?,
+                      pack: ((List<Int>) -> ByteArray?)?, currentSource: () -> Boolean): Outcome {
         val cur = current()
         if (cur == l.version) return Outcome.SAME
         val old = cur?.let { listing(it) }
@@ -123,17 +125,31 @@ class PageStore(private val root: File) {
             if (dest.exists()) dest.deleteRecursively()   // made once but never noted in use: made again
             root.listFiles()?.filter { it.name.endsWith(PART) && it != part }?.forEach { it.deleteRecursively() }   // another version's, given up
             part.mkdirs()
-            for (e in l.files) {
+            val missing = mutableListOf<Int>()
+            for ((index, e) in l.files.withIndex()) {
                 val out = File(part, e.path)
                 if (!inside(part, out)) return Outcome.FAILED
                 if (out.isFile && sha(out.readBytes()) == e.sha256) continue
                 val sources = sequenceOf(
                     { if (old?.hashes?.get(e.path) == e.sha256) File(File(root, cur), e.path).readBytesOrNull() else null },
-                    { apk(e.path) },
-                    { fetch(e.path) })
-                val bytes = sources.map { it() }.firstOrNull { it != null && sha(it) == e.sha256 } ?: return Outcome.FAILED
+                    { apk(e.path) })
+                val bytes = sources.map { it() }.firstOrNull { it != null && sha(it) == e.sha256 }
                 out.parentFile?.mkdirs()
-                out.writeBytes(bytes)
+                if (bytes == null) missing.add(index) else out.writeBytes(bytes)
+            }
+            for (ids in missing.chunked(32)) {
+                val size = ids.sumOf { l.files[it].bytes }
+                val batch = if (size in 1..2097152L && ids.all { l.files[it].bytes in 0..2097152L })
+                    pack?.invoke(ids)?.takeIf { it.size.toLong() == size } else null
+                var offset = 0
+                for (i in ids) {
+                    val e = l.files[i]
+                    val slice = batch?.copyOfRange(offset, offset + e.bytes.toInt())
+                    offset += slice?.size ?: 0
+                    val bytes = slice?.takeIf { sha(it) == e.sha256 }
+                        ?: fetch(e.path)?.takeIf { sha(it) == e.sha256 } ?: return Outcome.FAILED
+                    File(part, e.path).writeBytes(bytes)
+                }
             }
             if (l.files.any { e -> File(part, e.path).readBytesOrNull()?.let(::sha) != e.sha256 }) return Outcome.FAILED
             if (!currentSource()) return Outcome.FAILED

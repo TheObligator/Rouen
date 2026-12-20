@@ -133,3 +133,15 @@ test("behind Rouen's login, as every /api route, and wired after the login's gua
   assert.ok(at > 0, "index.js mounts it on public/ with package.json's version");
   assert.ok(src.indexOf("app.use(choices.guard);") < at, "after the guard, so the login applies");
 });
+
+test("Android gets only the requested hashed files from one listing", async () => {
+  const { pub } = fixture();
+  let read;
+  const { version } = mountPageFiles({ get(_route, fn) { read = fn; } }, { publicDir: pub, version: "1" });
+  const ask = (pack, v = version) => read({ query: { pack, version: v } }, {
+    set() {}, type() { return this; }, send(bytes) { return bytes; }, status(n) { return { end: () => n }; }
+  });
+  assert.deepEqual(await ask("0,3"), Buffer.concat(["app.js", "index.html"].map(file => fs.readFileSync(path.join(pub, file)))));
+  assert.equal(await ask("0", "old"), 409);
+  for (const invalid of ["1,0", "0,0", "99", "../secret.json", "0,".repeat(32) + "1"]) assert.equal(await ask(invalid), 400);
+});

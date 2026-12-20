@@ -21,6 +21,42 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class CoverCache(private val dir: File, private val limit: () -> Long, private val now: () -> Long = System::currentTimeMillis) {
     class Hit(val type: String, val body: ByteArray)
+    private data class Hot(val hit: Hit, val until: Long)
+    private val hot = LinkedHashMap<String, Hot>(32, 0.75f, true)
+    private var hotBytes = 0L
+    private var budget = 0L
+    private var maintenance: java.util.concurrent.Executor? = null
+    private val scheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val generation = AtomicLong()
+
+    internal fun accelerate(bytes: Long, worker: java.util.concurrent.Executor) {
+        budget = bytes
+        maintenance = worker
+    }
+
+    private fun remember(key: String, entry: Hot, token: Long) = synchronized(hot) {
+        if (budget <= 0 || token != generation.get()) return@synchronized
+        hotBytes -= hot.remove(key)?.hit?.body?.size ?: 0
+        if (entry.hit.body.size > budget) return@synchronized
+        hot[key] = entry
+        hotBytes += entry.hit.body.size
+        while (hotBytes > budget || hot.size > 256) hotBytes -= hot.remove(hot.keys.first())!!.hit.body.size
+    }
+
+    private fun checkRoom() {
+        val worker = maintenance
+        if (worker == null) {
+            if (held() > limit()) trim()
+            return
+        }
+        if (scheduled.compareAndSet(false, true)) worker.execute {
+            try {
+                if (held() > limit()) trim()
+            } finally {
+                scheduled.set(false)
+            }
+        }
+    }
 
     /** What the files in [dir] hold, as last counted ([count]) and kept up since; -1 until first counted. */
     private val held = AtomicLong(-1)
@@ -29,7 +65,14 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
 
     /** The image kept for [address], or null: never kept, its time out (then dropped), or unreadable (dropped). */
     fun get(address: String): Hit? {
-        val f = File(dir, name(address))
+        val key = name(address)
+        val token = generation.get()
+        synchronized(hot) {
+            val item = hot[key]
+            if (item != null && (item.until == 0L || item.until > now())) return item.hit
+            if (item != null) hotBytes -= hot.remove(key)!!.hit.body.size
+        }
+        val f = File(dir, key)
         val bytes = try { f.readBytes() } catch (e: IOException) { return null }   // not kept, or gone under us
         val nl = bytes.indexOf('\n'.code.toByte())
         val head = if (nl > 0) String(bytes, 0, nl, Charsets.UTF_8).split(' ') else emptyList()
@@ -41,7 +84,7 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
             return null
         }
         if (t - f.lastModified() > TOUCH_MS) f.setLastModified(t)
-        return Hit(type, bytes.copyOfRange(nl + 1, bytes.size))
+        return Hit(type, bytes.copyOfRange(nl + 1, bytes.size)).also { remember(key, Hot(it, until), token) }
     }
 
     /**
@@ -49,6 +92,7 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
      * [keepFor] says, and no bigger than a tenth of the room. True when kept.
      */
     fun put(address: String, type: String?, cacheControl: String?, body: ByteArray): Boolean {
+        val token = generation.get()
         val keep = keepFor(cacheControl) ?: return false
         val kind = type?.substringBefore(';')?.trim()?.lowercase() ?: return false
         if (!kind.startsWith("image/") || kind.contains(' ') || body.isEmpty() || body.size > limit() / 10) return false
@@ -67,7 +111,8 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
             part.delete()
             return false   // the phone's storage full or the folder gone: shown from Rouen as before
         }
-        if (held() > limit()) trim()
+        remember(f.name, Hot(Hit(kind, body), if (keep == 0L) 0L else t + keep), token)
+        checkRoom()
         return true
     }
 
@@ -88,7 +133,10 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
                 for (f in files.sortedBy { it.lastModified() }) {
                     if (total <= to) break
                     val n = f.length()
-                    if (f.delete()) total -= n
+                    if (f.delete()) {
+                        total -= n
+                        synchronized(hot) { hotBytes -= hot.remove(f.name)?.hit?.body?.size ?: 0 }
+                    }
                 }
             }
             held.set(total)
@@ -97,6 +145,11 @@ class CoverCache(private val dir: File, private val limit: () -> Long, private v
 
     /** Everything dropped (Settings → Downloads & Offline → Cover cache → Clear). */
     fun clear() {
+        synchronized(hot) {
+            generation.incrementAndGet()
+            hot.clear()
+            hotBytes = 0L
+        }
         synchronized(trimming) {
             dir.listFiles()?.forEach { it.delete() }
             held.set(0)

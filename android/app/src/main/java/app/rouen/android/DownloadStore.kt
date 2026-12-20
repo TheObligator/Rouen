@@ -16,6 +16,21 @@ import java.io.IOException
  * pointed at the same folder finds them. Albums are read from every place, so changing where new ones go hides none.
  */
 object DownloadStore {
+    private val revision = java.util.concurrent.atomic.AtomicLong()
+    private data class View(val revision: Long, val server: String?, val at: Long, val albums: String)
+    @Volatile private var view: View? = null
+
+    // The bridge runs on a WebView thread. Reuse the serialized library until
+    // a download changes or storage needs rechecking (e.g. a removable card).
+    internal fun snapshot(c: Context): String {
+        val token = revision.get()
+        val now = android.os.SystemClock.elapsedRealtime()
+        val server = Prefs.server(c)
+        view?.takeIf { it.revision == token && it.server == server && now - it.at < 5000 }?.let { return it.albums }
+        val list = JSONArray()
+        for (a in all(c)) list.put(json(a))
+        return list.toString().also { view = View(token, server, now, it) }
+    }
     data class Track(val n: Int, val title: String, val disc: Int, val track: Int, val length: Int, val bytes: Long,
                      val ext: String, val file: String, val done: Boolean)
 
@@ -136,10 +151,11 @@ object DownloadStore {
         val tmp = File(a.dir, "$FILE.tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(File(a.dir, FILE))) throw IOException("the album's record couldn't be kept")
+        revision.incrementAndGet()
     }
 
     /** The album and its files gone from the phone. */
-    fun remove(c: Context, key: String): Boolean = find(c, key)?.dir?.deleteRecursively() ?: false
+    fun remove(c: Context, key: String): Boolean = (find(c, key)?.dir?.deleteRecursively() ?: false).also { revision.incrementAndGet() }
 
     /** The album for the page (RouenPhone.albums, albumState); with [tracks], each track's place, title and length. */
     fun json(a: Album, tracks: Boolean = false): JSONObject {

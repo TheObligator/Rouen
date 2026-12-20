@@ -15,6 +15,7 @@ import java.net.URL
  */
 class Api(val base: String, private val cookies: CookieManager, private val loginAt: String = base, val server: String = base) {
 
+    internal val requests = TransferScope()
     @Volatile internal var phonePlay = false
     @Volatile internal var registered = false
 
@@ -119,6 +120,7 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
 
     private fun call(method: String, path: String, body: JSONObject?, timeoutMs: Int, headers: Map<String, String> = emptyMap()): Reply {
         val conn = open(method, path, timeoutMs)
+        val ticket = if (path.startsWith("/api/phone/")) requests.begin { conn.disconnect() } else null
         var ok = false
         try {
             conn.setRequestProperty("Accept", "application/json")
@@ -134,8 +136,10 @@ class Api(val base: String, private val cookies: CookieManager, private val logi
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
             ok = true
+            if (ticket?.stale == true) throw IOException("Network changed")
             return Reply(code, text, conn.getHeaderField("ETag"))
         } finally {
+            ticket?.finish()
             if (!ok) conn.disconnect()
         }
     }

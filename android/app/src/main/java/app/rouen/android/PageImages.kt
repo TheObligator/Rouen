@@ -34,6 +34,9 @@ object PageImages {
     fun start(c: Context) {
         val a = c.applicationContext
         cache = CoverCache(File(a.cacheDir, "covers"), { (Prefs.choice(a, PhoneChoices.COVER_CACHE_MB) as Int) * MB })
+        cache.accelerate(4 * MB, java.util.concurrent.Executors.newSingleThreadExecutor {
+            Thread(it, "rouen-cover-trim").apply { isDaemon = true }
+        })
         shared = SharedCovers(cache)
     }
 

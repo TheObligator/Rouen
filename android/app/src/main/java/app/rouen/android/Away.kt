@@ -174,6 +174,11 @@ object Away {
 
     @Volatile private var carUntil = 0L
     @Volatile private var bridgeUntil = 0L
+    fun forwardAvailable(server: String) {
+        val c = app ?: return
+        if (watching && PlaybackBridge.standalone && Prefs.server(c) == server) look(c, soon = true, immediate = true)
+    }
+
     fun carReady(c: Context) {
         val now = SystemClock.elapsedRealtime()
         if (now + 90000 < carUntil) return
@@ -198,7 +203,12 @@ object Away {
     private fun register(c: Context) {
         val cm = c.getSystemService(ConnectivityManager::class.java) ?: return
         val onChange = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = recheck(c)
+            private var previous: Network? = null
+            override fun onAvailable(network: Network) {
+                if (previous != null && previous != network) main.post { PlayerService.current?.networkReplaced() }
+                previous = network
+                recheck(c)
+            }
             // The Wi-Fi gone (walking out of the door): looked at now, not after the usual pause.
             override fun onLost(network: Network) { seen.remove(network); recheck(c, soon = true) }
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -277,14 +287,14 @@ object Away {
         val direct = !waitingForUi && !homeOk && awayAt != null && awayAt != home && vpn && Finder.isRouen(awayAt, 3000, 3000)
         if (!homeOk && !direct) {
             val state = PlaybackBridge.forwardReady(c, home, car)
-            if (state == "true" || state == "connecting") {
+            if (state == "true" || state == "connecting" || state == "watching") {
                 val reach = when {
                     state == "true" -> Way.Reach.YES
                     SystemClock.elapsedRealtime() < bridgeUntil -> Way.Reach.CONNECTING
                     else -> Way.Reach.NO
                 }
                 settle(Active(home, Way.Kind.ENGINE, Prefs.base(TailscaleEngine.FORWARD), reach, onLan = onLan))
-                later(if (reach == Way.Reach.CONNECTING) 300L else 20000L)
+                later(if (reach != Way.Reach.CONNECTING) 20000L else if (state == "watching") 1200L else 300L)
                 return
             }
         }
@@ -332,6 +342,8 @@ object Away {
      */
     private fun settle(a: Active) {
         val before = current
+        if (a.kind == Way.Kind.ENGINE && a.reach == Way.Reach.YES && !PlaybackBridge.standalone)
+            PlaybackBridge.forwardAvailable(a.server)
         current = a
         settledAt = looking
         val first = !looked

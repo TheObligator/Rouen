@@ -56,6 +56,7 @@ class RoonPlayer(
     ) {
         fun sameSong(previous: Now?): Boolean =
             previous != null && title == previous.title && artist == previous.artist && album == previous.album &&
+                (occurrence.isBlank() || previous.occurrence.isBlank() || occurrence == previous.occurrence) &&
                 (controls == null || previous.controls == null || controls.track == previous.controls.track)
 
         /** The first stream sample often arrives before its cover. Never borrow from a different song. */
@@ -121,7 +122,7 @@ class RoonPlayer(
         }
 
     /** Show [n] (main thread). */
-    fun setNow(n: Now) {
+    fun setNow(n: Now, artworkOwner: Now = n) {
         val before = currentPosition
         val previous = controls
         val oldItem = currentMediaItem
@@ -134,7 +135,7 @@ class RoonPlayer(
                 .setMediaMetadata(info).build()
         }
         sampleStreamMs = inner.currentPosition
-        latestSample = n
+        latestSample = artworkOwner
         val display = n.withArtworkFrom(now)
         now = display
         val changed = publish(display, transition)
@@ -153,7 +154,8 @@ class RoonPlayer(
     /** Loading the cover can take seconds. Never let it reset progress or overwrite a newer song. */
     fun setCover(sample: Now, art: ByteArray) {
         if (latestSample !== sample) return
-        val updated = sample.copy(art = art)
+        // The request can predate the decoder's corrected position.
+        val updated = now?.copy(art = art) ?: return
         now = updated
         publish(updated)
     }

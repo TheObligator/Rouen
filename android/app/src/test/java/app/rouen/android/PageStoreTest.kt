@@ -32,6 +32,17 @@ class PageStoreTest {
         fun fetch(p: String): ByteArray? { asked += p; return files[p]?.toByteArray() }
     }
 
+    @Test fun packedChangesVerifyEachFileAndRetryOnlyBadSlices() {
+        val store = PageStore(tmp.root)
+        val remote = Rouen(v2)
+        val result = store.sync(listing("2", v2), { v1[it]?.toByteArray() }, remote::fetch, pack = { ids ->
+            assertEquals(listOf(0, 3), ids)
+            (v2.getValue("index.html") + "oops").toByteArray()
+        })
+        assertEquals(PageStore.Outcome.READY, result)
+        assertEquals(listOf("new.css"), remote.asked)
+    }
+
     private val none: (String) -> ByteArray? = { null }
 
     @Test fun THE_ONE_aNewVersionIsFetchedBesideTheOldAndUsedOnlyWhenWhole() {

@@ -367,7 +367,7 @@ class RouenPhone(context: Context) {
         if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localState")
         val zone = Prefs.roonZone(c) ?: JSONObject.NULL
         val p = PlayerService.current ?: return JSONObject().put("state", "stopped").put("roon_zone", zone).toString()
-        val s = onMain { p.local.state() } ?: JSONObject().put("state", "stopped")
+        val s = JSONObject(p.localView.read().state)
         return s.put("roon_zone", zone).toString()
     }
 
@@ -376,7 +376,7 @@ class RouenPhone(context: Context) {
         if (!allowed()) return refused()
         if (PlaybackBridge.remote) return PlaybackBridge.call(c, "localQueue")
         val p = PlayerService.current ?: return "[]"
-        return (onMain { p.local.queue() } ?: org.json.JSONArray()).toString()
+        return p.localView.read().queue
     }
 
     @JavascriptInterface
@@ -419,7 +419,10 @@ class RouenPhone(context: Context) {
         val out = java.util.concurrent.atomic.AtomicReference<T?>(null)
         main.post {
             try {
-                if (!expired.get()) out.set(f())
+                if (!expired.get()) {
+                    out.set(f())
+                    PlayerService.current?.publishLocal(queueChanged = true)
+                }
             } finally {
                 latch.countDown()
             }
@@ -450,9 +453,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun albums(): String {
         if (!allowed()) return refused()
-        val list = org.json.JSONArray()
-        for (a in DownloadStore.all(c)) list.put(DownloadStore.json(a))
-        return list.toString()
+        return DownloadStore.snapshot(c)
     }
 
     @JavascriptInterface

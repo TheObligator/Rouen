@@ -25,6 +25,41 @@ import java.util.concurrent.TimeUnit
 
 /** Drive the same platform media session that car hosts see, without a Roon server or real audio. */
 class ControlsSessionTest {
+    @Test fun repeatedRecordingChangesOccurrenceOnlyAtTheAudibleBoundary() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        runner.runOnMainSync {
+            val inner = ExoPlayer.Builder(context).build()
+            val player = RoonPlayer(inner) { error("Unexpected control: $it") }
+            val session = MediaSession.Builder(context, player).build()
+            try {
+                val car = MediaController(context, session.platformToken)
+                val source = SilenceMediaSource(600000000L)
+                source.updateMediaItem(source.mediaItem.buildUpon().setMediaId("rouen-session-8").build())
+                inner.setMediaSource(source, 167000)
+                val one = LastTrack("Repeat", "Artist", "Album", 180000, 167000, occurrence = "1")
+                val two = one.copy(position = 13000, occurrence = "2")
+                val clock = AudibleSession()
+                clock.open(8, 0)
+                fun publish(song: LastTrack) {
+                    player.setNow(RoonPlayer.Now(song.title, song.artist, song.album,
+                        TrackProgress(song.length, song.position), null, occurrence = song.occurrence))
+                }
+                publish(clock.label(one, 167000, 0))
+                val before = car.metadata!!.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+                assertTrue(clock.next.defer(8, one, two, 0, 180000))
+                fun report(ms: Long) = clock.next.report(JSONObject().put("session", 8)
+                    .put("position", ms).put("state", "playing"), ms - 167000)
+                assertFalse(report(179999))
+                assertEquals(before, car.metadata!!.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
+                assertTrue(report(180000))
+                publish(clock.label(two.copy(position = clock.next.elapsed(180000)), 180000, 13000, true))
+                assertNotEquals(before, car.metadata!!.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
+                assertEquals(0L, car.playbackState!!.position)
+            } finally { session.release(); inner.release() }
+        }
+    }
+
     @Test fun consecutiveSongsInOneStreamReachTheCarAsDistinctItems() {
         val runner = InstrumentationRegistry.getInstrumentation()
         val context = runner.targetContext
@@ -62,9 +97,10 @@ class ControlsSessionTest {
                 assertEquals(0L, car.playbackState!!.position)
                 val second = player.currentMediaItem
                 val tick = next.copy(progress = TrackProgress(180000, 1000))
-                player.setNow(tick)
+                player.setNow(tick.copy(progress = TrackProgress(180000, 850)), artworkOwner = tick)
                 assertEquals(1, updates)
                 player.setCover(tick, byteArrayOf(3, 4))
+                assertEquals(850L, player.currentPosition)
                 assertEquals(second, player.currentMediaItem)
                 assertEquals(2, updates)
                 assertEquals(listOf(id), transitions)

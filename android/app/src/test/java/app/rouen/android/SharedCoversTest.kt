@@ -15,6 +15,22 @@ class SharedCoversTest {
     private val jpeg = Api.Image("image/jpeg", "public, immutable, max-age=3600", byteArrayOf(1,2,3))
     private fun cache() = SharedCovers(CoverCache(tmp.root, { 1_000_000L }))
 
+    @Test fun hotCoversRespectByteLimitLoginAndExpiry() {
+        var now = 10L
+        val disk = CoverCache(tmp.root, { 100000L }, { now })
+        disk.accelerate(4L) { it.run() }
+        val covers = SharedCovers(disk)
+        fun get(key: String) = covers.image("home", key, address, 2000, null)
+        for (login in listOf("a", "b")) covers.image("home", login, address, 2000) {
+            Api.Image("image/jpeg", "max-age=1", jpeg.body)
+        }
+        tmp.root.listFiles()!!.forEach { it.delete() }
+        assertNull(get("a"))
+        assertNotNull(get("b"))
+        now += 1000
+        assertNull(get("b"))
+    }
+
     @Test fun sharedByServerLoginAndSizeOnly() {
         val c = cache()
         var reads = 0

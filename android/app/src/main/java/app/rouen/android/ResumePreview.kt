@@ -6,11 +6,11 @@ import kotlin.math.roundToLong
 /** Metadata for an idle phone. The server validates the original selection again on Play. */
 internal class ResumePreview private constructor(
     val request: JSONObject, val title: String, val artist: String, val album: String,
-    val positionMs: Long, val durationMs: Long, val cover: String?
+    val positionMs: Long, val durationMs: Long, val cover: String?, val occurrence: String = ""
 ) {
     val live get() = request.optBoolean("live")
     val fromHome get() = !live && request.optBoolean("from_home")
-    fun track() = LastTrack(title, artist, album, durationMs, positionMs, cover.orEmpty())
+    fun track() = LastTrack(title, artist, album, durationMs, positionMs, cover.orEmpty(), occurrence)
 
     // The phone's cached title may predate listening on the PC. Only an
     // explicit, still pending Play may follow the server's home selection.
@@ -45,7 +45,7 @@ internal class ResumePreview private constructor(
             val position = zone.millis("seek")
             return ResumePreview(JSONObject().put("live", true), zone.getString("title"),
                 zone.optString("artist", ""), zone.optString("album", ""), position, length,
-                if (zone.isNull("image_key")) null else zone.optString("image_key"))
+                if (zone.isNull("image_key")) null else zone.optString("image_key"), zone.optString("queue_item_id", ""))
         }
 
         fun read(reply: JSONObject?): ResumePreview? {
@@ -70,15 +70,18 @@ internal data class LastTrack(val title: String, val artist: String, val album: 
     fun matches(other: LastTrack?) = other != null && title == other.title && album == other.album &&
         artist == other.artist && (image.isBlank() || other.image.isBlank() || image == other.image)
 
+    fun sameOccurrence(other: LastTrack?) = matches(other) && other != null &&
+        (occurrence.isBlank() || other.occurrence.isBlank() || occurrence == other.occurrence)
+
     fun encode(server: String) = JSONObject().put("server", server).put("title", title)
-        .put("artist", artist).put("album", album).put("length", length).put("position", position).put("image", image).toString()
+        .put("artist", artist).put("album", album).put("length", length).put("position", position).put("image", image).put("occurrence", occurrence).toString()
 
     companion object {
         fun decode(raw: String?, server: String): LastTrack? = runCatching {
             val j = JSONObject(raw ?: return null)
             if (j.getString("server") != server || j.getString("title").isBlank()) return null
             LastTrack(j.getString("title"), j.getString("artist"), j.getString("album"),
-                j.getLong("length"), j.getLong("position"), j.optString("image", ""))
+                j.getLong("length"), j.getLong("position"), j.optString("image", ""), j.optString("occurrence", ""))
         }.getOrNull()
     }
 }

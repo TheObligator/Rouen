@@ -1726,7 +1726,7 @@ this." Asked, they chose:
   Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t53 companion (201001153) keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t55 companion (201001155) coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -2039,3 +2039,17 @@ Confirm the live track independently from artwork. During saved-track recovery t
 when matching cached audio is actually running so Roon can progress to its seek. A new decoder
 rejoining a long session can request a framed suffix with its own stream clock. Reports remain
 absolute. Existing decoders retain their buffer. Preserve quality and rebuffer settings.
+
+### Android playback coordination (2.1.1-t55)
+
+The player owns the decoder clock. Each open binds the worker epoch, session number and file origin. An audio boundary or a new recording establishes song time. Between boundaries, an advancing decoder moves the timer and a stopped decoder holds it. A waveform match changes the target sample in the new stream. It does not add time to the played clip. Roon still selects the queue and controls. A local file transition, a worker replacement or a late reply cannot by itself authorize another Play or Next.
+
+The phone opts into ordered state replies with `events`, `epoch` and the command cursor. The reply acknowledges a cursor, carries missed commands, and can carry the current song and an audio boundary. Apply commands first. An obsolete generation or an advanced cursor invalidates the associated metadata. The command poll remains live through app replacement. A missing combined sample restores the independent metadata watch. Android uses its existing HTTP connection pool and separate transport executor. Route changes cancel outstanding calls. A lost skip uses the original operation ID for outcome lookup and is never automatically sent again.
+
+The worker reports the committed byte cursor, segment start, available audio and terminal status. A quiet read can wait up to 15 seconds when the phone has every committed byte and a safe reserve. Growth, stale evidence, low reserve, cancellation and a route change end that wait. A framed rejoin has a different byte origin and is excluded. An encoder failure before any output qualifies for the short empty-stream recovery path. A quiet decoder alone does not. The standard retry limits and the early end signal are unchanged. Automatic transfers yield on low reserve, with partial files resumed only for formats that support ranges.
+
+Each of the two private clips records its owner server, stream generation, codec, recording, occurrence and covered time range. Only a completed audio file with its matching index is reusable. A complete successor can take the current slot without copying its bytes. Expiry, download restrictions and queue authority still apply. The player publishes immutable local state and queue snapshots. A signed companion can request a one-shot callback when the loopback route is ready. Polling remains available if the callback is missed or unsupported.
+
+For independent rollback, set `ROUEN_PHONE_EVENTS=0` to restore separate metadata watches, `ROUEN_PHONE_EDGE=0` to omit the byte cursor, or `ROUEN_PAGE_PACK=0` to advertise individual page files. The app can disable the first two even with a pinned worker.
+
+Opt-in playback logging records output timing, minimum playing reserve, handoff offset and rebuffer time. The worker diagnostic snapshot includes encoded bytes, file read timings, write backlog and active reader count. These counters measure different stages. A quiet HTTP request alone does not count as an audible stall.

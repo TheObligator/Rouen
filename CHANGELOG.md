@@ -6,6 +6,13 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t55] — 2026-12-20
+
+- Keep the Android Auto song clock aligned with playback across cached handoffs and repeated tracks. Keep the next recording in its own verified cache slot and reuse it when the queue advances.
+- Wake audio reads when the worker has new bytes, distinguish an empty encoder failure from a quiet stream, and interrupt automatic transfers when playback needs the connection. Reconnect phone controls on network changes.
+- Send missed commands and the current song together during playback. Keep the existing polls for older players and interrupted updates.
+- Reuse cover images in memory, batch changed page files, and prioritize visible albums while preserving keyboard focus. Read local playback and queue snapshots without waiting on Android’s main thread.
+
 ## [2.1.1-t54] — 2026-12-19
 
 - Track phone playback from the confirmed song start plus elapsed stream time. Keep the final phone pause position for Now Playing and Continue listening, and reconcile a small clock mismatch on the next explicit Play.

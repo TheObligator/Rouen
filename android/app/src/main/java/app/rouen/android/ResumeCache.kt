@@ -8,10 +8,26 @@ import java.io.File
 import java.util.concurrent.ExecutorService
 
 @UnstableApi
-internal class ResumeCache(private val context: Context, private val buffer: ResumeBuffer, private val work: ExecutorService) {
-    private val dir = File(context.cacheDir, "resume")
+internal class ResumeCache(private val context: Context, private val buffer: ResumeBuffer, private val work: ExecutorService,
+                           private val playback: AudibleSession) {
+    private var dir = File(context.cacheDir, "resume")
 
-    private val queued = File(context.cacheDir, "resume-next")
+    private var queued = File(context.cacheDir, "resume-next")
+    // File worker only. Both paths are searched after process death. Exchange
+    // their roles without moving an open file or reading the whole clip.
+    private fun read(slot: File, server: String, song: LastTrack) =
+        runCatching { buffer.load(slot, server, song) }.getOrNull()
+
+    private fun promote(server: String, song: LastTrack): Boolean {
+        val clip = read(queued, server, song) ?: return false
+        if (clip.duration - clip.offset < song.length - song.position - 1000) return false
+        val previous = dir
+        dir = queued
+        queued = previous
+        ResumeTrace.record("Promoted cached successor")
+        return true
+    }
+
     private var nextSave = 0L
 
     fun saveNext(server: String, entry: NextSong.Entry) {
@@ -21,6 +37,8 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
             runCatching {
                 if (server != Prefs.server(context) ||
                     DownloadStore.resumeFile(context, server, entry.track, true) != null) return@execute
+                val current = Prefs.lastTrack(context)
+                if (current != null && !entry.track.sameOccurrence(current)) promote(server, current)
                 window.save(queued, server, entry.session, entry.track, entry.position)
             }.onFailure { ResumeTrace.record("next recording unavailable") }
         }
@@ -37,12 +55,19 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
         val server = Prefs.server(context) ?: return
         val prior = Prefs.lastTrack(context) ?: return
         if (!roon.matches(prior) || prior.length <= 0) return
-        val track = prior.copy(position = roon.currentPosition)
         val position = player.currentPosition
+        val sample = playback.rendered(position, android.os.SystemClock.elapsedRealtime())
+        val confirmed = sample?.takeIf { it.matches(prior) && it.occurrence == prior.occurrence && playback.id == session }
+        val track = prior.copy(position = confirmed?.position ?: roon.currentPosition)
         Prefs.remember(context, server, track)
         val window = buffer.window(session.toString()) ?: return
         work.execute {
-            runCatching { window.save(dir, server, session.toString(), track, position) }
+            runCatching {
+                if (server != Prefs.server(context)) return@execute
+                val existing = read(dir, server, track)
+                if (existing != null && existing.duration - existing.offset >= track.length - track.position - 1000) return@execute
+                if (!promote(server, track)) window.save(dir, server, session.toString(), track, position)
+            }
                 .onFailure { AppLog.line("PLAYER", "Resume buffer unavailable: ${it.javaClass.simpleName}") }
         }
     }

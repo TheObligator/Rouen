@@ -43,12 +43,12 @@ class PhoneLink(
         /** Is a session open (the now-playing poll runs only then)? */
         fun sessionOpen(): Boolean
         /** Publish timing immediately. The returned callback adds the cover if it is still loading. */
-        fun onNow(owner: PhoneLink, now: JSONObject, art: ByteArray?): (ByteArray) -> Unit
+        fun onNow(owner: PhoneLink, generation: Long, now: JSONObject, art: ByteArray?): (ByteArray) -> Unit
         /** Hello's answer (`away_address`, `away` among it). Called on the link's thread. */
         fun onHello(source: PhoneLink, answer: JSONObject)
         /** Rouen did not answer at [Api.base] (nothing there, or no network). Called on the link's thread. */
         fun onUnreachable()
-        fun onPlayout(source: PhoneLink, session: String, available: Long)
+        fun onPlayout(source: PhoneLink, session: String, info: JSONObject)
         /** Confirmed segment boundary in response to a recent playback report. */
         fun onNextAudio(source: PhoneLink, request: Long, info: JSONObject)
         /** One of the phone's own buttons ([op]) could not be sent: Rouen did not answer. Called on the link's thread. */
@@ -61,9 +61,21 @@ class PhoneLink(
     @Volatile private var running = true
     @Volatile private var needHello = true
     @Volatile private var after = 0L
+    @Volatile private var epoch = ""
+    private val frames = PhoneFrames()
+    private val registration = java.util.concurrent.atomic.AtomicLong()
+    private fun epochQuery() = if (epoch.isBlank()) "" else "&epoch=" + epoch
+    fun sampleToken() = sampleGeneration.get()
+
+    fun routeChanged() {
+        api.requests.invalidate()
+        streamOpened()
+        retryNow()
+        qualityChanged()
+    }
     /** The quality the last hello asked for (null: none yet). */
     @Volatile private var sentQuality: String? = null
-    private val pending = AtomicReference<JSONObject?>(null)
+    private val pending = AtomicReference<PhoneFrames.Report?>(null)
     private val pendingSeek = AtomicReference<JSONObject?>(null)
     private val reports: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-state").apply { isDaemon = true } }
     // Keep transport serialized. A library setting or seek must not occupy its queue.
@@ -110,6 +122,7 @@ class PhoneLink(
 
     fun stop() {
         running = false
+        api.requests.invalidate()
         commandThread.interrupt()
         nowThread.interrupt()
         watch.close()
@@ -134,22 +147,27 @@ class PhoneLink(
                 "buffered to ${state.optLong("buffered")} ms" + (state.optString("error").takeIf { it.isNotEmpty() }?.let { " — $it" } ?: ""),
                 anomaly = state.has("error"))
         }
-        pending.set(state)
+        pending.set(PhoneFrames.Report(state, registration.get(), sampleToken(), epoch))
         submit(reports) {
-            val body = pending.getAndSet(null) ?: return@submit
-            identify(body)
+            val (body, token, sample, worker) = pending.getAndSet(null) ?: return@submit
+            if (token != registration.get() || worker != epoch) return@submit
             val cursor = after
-            body.put("after", cursor)
+            identify(body).put("after", cursor).put("events", body.optString("state") == "playing")
+            if (worker.isNotBlank()) body.put("epoch", worker)
             val r = api.post("/api/phone/state", body, REQUEST_MS)
+            if (token != registration.get() || !running) return@submit
             if (r.code == 200) {
                 contact = SystemClock.elapsedRealtime()
                 val reply = r.json()
-                if (running) reply?.optJSONObject("playout")?.let {
-                    host.onPlayout(this, body.optString("session"), it.optLong("available"))
-                }
-                if (running && reply?.has("commands") == true) take(reply)
-                if (reply?.optBoolean("recovering") == true) catchUp(cursor)
-                if (running && body.has("cache_request")) reply?.optJSONObject("next_audio")?.let {
+                if (reply == null || (reply.has("epoch") && reply.optString("epoch") != epoch)) return@submit
+                if (reply.has("commands")) take(reply, token)
+                if (token != registration.get() || sample != sampleToken()) return@submit
+                reply.optJSONObject("playout")?.let { host.onPlayout(this, body.optString("session"), it) }
+                // The ack is a command cursor, never proof the new audio is playing.
+                // Keep the separate watch for paused phones, pinned workers and failed posts.
+                if (body.optBoolean("events")) frames.metadata(reply, cursor, after, contact)?.let { showNow(it, sample) }
+                if (reply.optBoolean("recovering")) catchUp(cursor)
+                if (running && body.has("cache_request")) reply.optJSONObject("next_audio")?.let {
                     host.onNextAudio(this, body.getLong("cache_request"), it)
                 }
             }
@@ -160,13 +178,14 @@ class PhoneLink(
     // The old long poll can be stranded on the previous network. Cover the
     // recovery stop/open pair with a bounded check. take() deduplicates by seq.
     private fun catchUp(cursor: Long) = submit(catchups) {
+        val token = registration.get()
         var since = cursor
         repeat(3) {
             if (!running || needHello) return@submit
-            val r = api.get("/api/phone/commands?device_id=$deviceId&link_id=$linkId&after=$since&wait=1500", 3000)
+            val r = api.get("/api/phone/commands?device_id=$deviceId&link_id=$linkId&after=$since&wait=1500${epochQuery()}", 3000)
             if (!running || r.code != 200) return@submit
             val j = r.json() ?: return@submit
-            take(j)
+            take(j, token)
             val commands = j.optJSONArray("commands") ?: return@submit
             if (commands.length() == 0 || (0 until commands.length()).any { commands.optJSONObject(it)?.optString("op") == "open" }) return@submit
             since = after
@@ -307,6 +326,10 @@ class PhoneLink(
         contact = SystemClock.elapsedRealtime()
         if (j.optBoolean("phone_play")) api.phonePlay = true
         fast = j.optBoolean("resume_play")
+        epoch = j.optString("epoch")
+        registration.incrementAndGet()
+        sampleGeneration.incrementAndGet()
+        frames.reset()
         after = j.optLong("seq", 0L)
         needHello = false
         sentQuality = q
@@ -326,10 +349,12 @@ class PhoneLink(
             try {
                 if (needHello && !hello()) { nap(RETRY_MS); continue }
                 retry.drainPermits()
-                val r = api.get("/api/phone/commands?device_id=$deviceId&link_id=$linkId&after=$after&wait=$WAIT_MS", WAIT_MS + 10_000)
+                val token = registration.get()
+                val r = api.get("/api/phone/commands?device_id=$deviceId&link_id=$linkId&after=$after&wait=$WAIT_MS${epochQuery()}", WAIT_MS + 10_000)
+                if (token != registration.get()) continue
                 if (!running) return
                 when (r.code) {
-                    200 -> { contact = SystemClock.elapsedRealtime(); take(r.json()) }
+                    200 -> { contact = SystemClock.elapsedRealtime(); take(r.json(), token) }
                     410 -> {
                         AppLog.line("LINK", "Another player took over this phone")
                         stop()
@@ -352,8 +377,8 @@ class PhoneLink(
     }
 
     /** The answer's commands, in order, each once; then the answer's seq is where the next poll starts. */
-    @Synchronized private fun take(j: JSONObject?) {
-        if (j == null) return
+    @Synchronized private fun take(j: JSONObject?, token: Long) {
+        if (j == null || token != registration.get()) return
         var last = after
         val cmds = j.optJSONArray("commands")
         if (cmds != null) {
@@ -375,6 +400,7 @@ class PhoneLink(
 
     private val sampleGeneration = java.util.concurrent.atomic.AtomicLong()
     fun streamOpened() {
+        frames.reset()
         sampleGeneration.incrementAndGet()
         watch.refresh()
     }
@@ -402,7 +428,7 @@ class PhoneLink(
         var generation = sampleGeneration.get()
         try {
             while (running) {
-                if (!host.sessionOpen()) {
+                if (!host.sessionOpen() || frames.active(SystemClock.elapsedRealtime())) {
                     answer = watch.next(null, idle = true)
                     continue
                 }
@@ -414,7 +440,8 @@ class PhoneLink(
                     answer = null
                     continue
                 }
-                if (sample != null && host.sessionOpen()) showNow(sample)
+                if (frames.active(SystemClock.elapsedRealtime())) { answer = null; continue }
+                if (sample != null && host.sessionOpen()) showNow(sample, generation)
                 answer = watch.next(sample)
             }
         } catch (_: InterruptedException) {
@@ -422,10 +449,11 @@ class PhoneLink(
         }
     }
 
-    private fun showNow(j: JSONObject) {
+    private fun showNow(j: JSONObject, generation: Long) {
+        if (generation != sampleToken() || !running) return
         val key = if (j.isNull("image_key")) "" else j.optString("image_key", "")
         val lastArt = cover?.takeIf { it.first == key }?.second
-        val updateCover = host.onNow(this, j, lastArt)
+        val updateCover = host.onNow(this, generation, j, lastArt)
         if (key.isNotEmpty() && lastArt == null && loading.getAndSet(key) != key) submit(covers) {
             try {
                 if (!running || loading.get() != key) return@submit

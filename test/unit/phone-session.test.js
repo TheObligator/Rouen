@@ -220,6 +220,9 @@ test("session prefix arrives before a slow write but completion waits for the fi
   release();
   await until(() => res.ended);
   assert.deepEqual(early,[131072,false,false,131072]);
+  assert.equal(s.io.bytes, 160 * 1024);
+  assert.equal(s.io.prefixBytes, 128 * 1024);
+  assert.ok(s.io.reads > 0 && s.io.backlogBytes >= 160 * 1024);
   assert.equal(res.text(),"*".repeat(160 * 1024));
 });
 

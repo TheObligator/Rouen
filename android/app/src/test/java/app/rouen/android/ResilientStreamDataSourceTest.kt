@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -14,6 +15,58 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class ResilientStreamDataSourceTest {
+
+    @Test fun virtualNetworkLossResumesAfterFiveFifteenAndThirtySeconds() {
+        for (outage in listOf(5000L, 15000L, 30000L)) {
+            var time = 1L
+            var start = 0L
+            val offsets = mutableListOf<Long>()
+            val audio = ByteArray(64) { it.toByte() }
+            val engine = ResilientStreamEngine({ it }, { req ->
+                offsets.add(req.position)
+                if (req.position == 0L) FakeConn("wifi", 200, ArrayDeque(listOf(audio.copyOfRange(0, 30),
+                    Step { start = time; throw IOException("offline") })))
+                else {
+                    if (time - start < outage) throw IOException("offline")
+                    FakeConn("mobile", 206, ArrayDeque(listOf(audio.copyOfRange(req.position.toInt(), audio.size))))
+                }
+            }, clock = { time += 1000; time })
+            engine.open(StreamRequest("audio?session=42", 0))
+            try {
+                assertArrayEquals(audio, readAll(engine))
+                assertTrue(time - start >= outage)
+                assertTrue(offsets.drop(1).all { it == 30L })
+            } finally { engine.close() }
+        }
+    }
+
+    @Test fun quietEncoderWaitsForGrowthOrRouteAndKeepsTheByteCursor() {
+        for (changed in listOf(false, true)) {
+            val guard = StreamGuard({ 100L }, {})
+            val atEdge = CountDownLatch(1)
+            val offsets = java.util.concurrent.CopyOnWriteArrayList<Long>()
+            val engine = ResilientStreamEngine({ it }, { req ->
+                offsets.add(req.position)
+                if (req.position == 0L) FakeConn("old", 200, ArrayDeque(listOf(byteArrayOf(1), SocketTimeoutException()))) { atEdge.countDown() }
+                else FakeConn("new", 206, ArrayDeque(listOf(byteArrayOf(2))))
+            }, guard, clock = { 100L })
+            engine.open(StreamRequest("audio?session=8", 0))
+            val bytes = ByteArray(2)
+            assertEquals(1, engine.read(bytes, 0, 1))
+            guard.update("8", 1, false)
+            val task = java.util.concurrent.FutureTask { engine.read(bytes, 1, 1) }
+            Thread(task).start()
+            try {
+                assertTrue(atEdge.await(1, TimeUnit.SECONDS))
+                guard.update("7", 2, false)
+                assertThrows(java.util.concurrent.TimeoutException::class.java) { task.get(80, TimeUnit.MILLISECONDS) }
+                if (changed) guard.nudgeAll("mobile") else guard.update("8", 2, false)
+                assertEquals(1, task.get(2, TimeUnit.SECONDS))
+                assertEquals(listOf(0L, 1L), offsets)
+                assertArrayEquals(byteArrayOf(1, 2), bytes)
+            } finally { engine.close() }
+        }
+    }
 
     @Test fun nudgeCanInterruptTheWaitForHeaders() {
         val entered = CountDownLatch(1)
