@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t54] — 2026-12-19
+
+- Track phone playback from the confirmed song start plus elapsed stream time. Keep the final phone pause position for Now Playing and Continue listening, and reconcile a small clock mismatch on the next explicit Play.
+
 ## [2.1.1-t53] — 2026-12-19
 
 - Android Auto keeps extra controls in order, dims unavailable actions and retries failed album checks without waiting for a song change.

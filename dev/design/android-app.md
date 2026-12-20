@@ -1989,6 +1989,22 @@ Keep the recording check, cancellation and reserve requirements. Use the existin
 for ambiguous or unavailable comparisons, downloaded files, lossless and session replays.
 Do not request extra audio or persist the comparison.
 
+### Phone time after a mid-song resume (2.1.1-t54)
+
+A newly opened stream counts from zero. Bind a confirmed unpause to the first fresh playing
+report for that stream. Add the stream position to the confirmed song offset once, including
+when the phone reports its final position after Roon has paused. Leave the decoder, byte
+ranges, SlimProto elapsed time and raw Roon subscription in their original coordinates.
+Use the resulting song time in Now Playing, resume validation and Continue listening. Only
+project through buffered audio for up to six seconds. Discard conflicting reports, changes
+of owner, session, recording, output or queue entry, and explicit seeks. When paused, hold
+only while Roon retains its original pause value. On explicit phone Play after the stream
+has had time to close, reconcile a two-to-six second discrepancy with one guarded absolute
+seek before Play. Never seek on a timer, a reconnect, or Pause. Keep Roon's position when
+no matching playback sample exists. In phone diagnostics, `player.device.position` remains
+session elapsed milliseconds. An optional `player.song_clock` gives the matching session,
+`origin_ms`, `position_ms` within the song and `roon_ms` from the zone for comparison.
+
 ### Failed resume with a reset clock (2.1.1-t50)
 
 When the official pause and unpause agree on the song, output and track position, retain that
