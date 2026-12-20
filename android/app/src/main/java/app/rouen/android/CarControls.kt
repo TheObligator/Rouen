@@ -87,10 +87,11 @@ abstract class CarControls : MediaLibrarySession.Callback {
         )
 
         private class Album(val action: String, val label: String, val icon: Int) {
-            val command = SessionCommand("app.rouen.android.${action.uppercase()}_ALBUM", Bundle.EMPTY)
+            val command = SessionCommand(if (action == "ban") "app.rouen.android.BAN_SONG" else "app.rouen.android.${action.uppercase()}_ALBUM", Bundle.EMPTY)
         }
         private val albums = listOf(
             Album("skip", "Skip album", R.drawable.album_skip),
+            Album("ban", "Ban and skip song in Roon", R.drawable.song_ban),
             Album("add", "Add album to Roon library", R.drawable.album_add),
             Album("saved", "Album saved in Roon library", R.drawable.album_add_dim),
             Album("saving", "Saving album to Roon library", R.drawable.album_add_dim),
@@ -103,6 +104,7 @@ abstract class CarControls : MediaLibrarySession.Callback {
         val r = p as? RoonPlayer ?: return false
         if (!r.albumReady || (r.local && album.action == "add")) return false
         when (album.action) {
+            "ban" -> if (r.local || p.mediaMetadata.title.isNullOrBlank()) return false
             "add" -> if (albumState != AlbumState.AVAILABLE) return false
             "saved" -> if (albumState != AlbumState.SAVED) return false
             "saving" -> if (albumState != AlbumState.SENDING && albumState != AlbumState.WAITING) return false

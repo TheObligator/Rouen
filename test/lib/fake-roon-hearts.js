@@ -64,7 +64,7 @@ function readAlbumLinks(r, clientTypes) {
 
 /**
  * @param {{ sig: string, r: BinaryReader, rid: number, clientTypes: Map<number, { name: string, members: Array<[string, number]> }>,
- *           albums: any[], albumIdOf: (i: number) => bigint, trackFav: Map<string, boolean>, tracksByOid: (oid: bigint) => any,
+ *           albums: any[], albumIdOf: (i: number) => bigint, trackFav: Map<string, boolean | "ban">, tracksByOid: (oid: bigint) => any,
  *           pushTrack: (t: any) => void, ok: (rid: number, payload?: Buffer) => void, refuse: (rid: number, why: string) => void,
  *           albumChanged: (i: number) => void, rec: any, faults: any }} c
  * @returns {boolean} whether it was a heart
@@ -101,7 +101,7 @@ function handleHeart(c) {
     if (c.faults.refuseHearts || !c.tracksByOid(oid)) { c.refuse(c.rid, c.faults.refuseHearts ? "Refused" : "NoSuchObject"); return true; }
     c.ok(c.rid);
     const t = c.tracksByOid(oid);
-    if (t && !c.faults.heartsIgnored && !c.faults.noTrackHeartUpdate) { c.trackFav.set(String(oid), state === 1); c.pushTrack(t, true); }
+    if (t && !c.faults.heartsIgnored && !c.faults.noTrackHeartUpdate) { c.trackFav.set(String(oid), state === 2 ? "ban" : state === 1); c.pushTrack(t, true); }
     return true;
   }
   throw new Error("a FavoriteOrBan form the fake does not take: " + c.sig);

@@ -350,3 +350,12 @@ test("the second review: an update of fields alone (a rename) is laid over the a
   assert.deepEqual([blue.artist, blue.albumId !== null, blue.contentSource !== null, blue.favorite], ["Joni Mitchell", true, true, true],
     "a Title sent alone lost the album's other fields");
 });
+
+test("ban only a uniquely identified playing track and confirm the profile update", async t => {
+  const w = await rig(t);
+  const ban = (song, current) => w.marks.banTrack("Blue", "Joni Mitchell", song, () => current);
+  assert.equal((await ban("Unknown", true)).status, 409);
+  assert.equal((await ban(BLUE[0], false)).status, 409);
+  assert.equal((await ban(BLUE[0], true)).ok, true);
+  assert.deepEqual(w.core.rec.hearts, [{ track: "70005", state: 2 }]);
+});

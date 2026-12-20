@@ -253,12 +253,12 @@ class ControlsSessionTest {
             assertTrue(buttons().isEmpty())
             instrumentation.runOnMainSync { player.setNow(sample) }
             await("seek and custom actions") { seekEnabled() && buttons().containsAll(listOf("BACK_10", "FORWARD_10", "SHUFFLE", "REPEAT")) }
-            val albumIds = listOf("SKIP_ALBUM", "ADD_ALBUM", "REMOVE_ALBUM")
+            val albumIds = listOf("SKIP_ALBUM", "ADD_ALBUM", "REMOVE_ALBUM", "BAN_SONG")
             await("album actions") { buttons().containsAll(albumIds) }
             val icons = controller.playbackState!!.customActions.filter { it.action.endsWith("_ALBUM") }.map { it.icon }
             assertEquals(setOf(R.drawable.album_skip, R.drawable.album_add, R.drawable.album_exclude), icons.toSet())
             albumIds.forEach { tap(it) }
-            await("album commands") { albums.toList() == listOf("skip", "add", "remove") }
+            await("album commands") { albums.toList() == listOf("skip", "add", "remove", "ban") }
             instrumentation.runOnMainSync { updateSave("Album", CarControls.AlbumState.WAITING) }
             await("pending confirmation") { "SAVING_ALBUM" in buttons() && "ADD_ALBUM" !in buttons() }
             instrumentation.runOnMainSync { updateSave("Album", CarControls.AlbumState.SAVED) }
@@ -274,7 +274,7 @@ class ControlsSessionTest {
             tap("SAVED_ALBUM")
             tap("ADD_ALBUM")
             tap("SKIP_ALBUM")
-            await("only skip reaches the player") { albums.toList() == listOf("skip", "add", "remove", "skip") }
+            await("only skip reaches the player") { albums.toList() == listOf("skip", "add", "remove", "ban", "skip") }
             instrumentation.runOnMainSync { player.setNow(sample) }
             await("unsaved album") { "ADD_ALBUM" in buttons() && "SAVED_ALBUM" !in buttons() }
             val transport = PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS

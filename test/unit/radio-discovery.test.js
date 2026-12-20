@@ -121,3 +121,16 @@ test("skip leaves the current song alone without an alternative", async () => {
   await assert.rejects(createDiscovery(opts).act({ ...body, action: "skip" }), /No next album/);
   assert.deepEqual(events, []);
 });
+
+test("ban skips only the confirmed song, never its successor", async () => {
+  const { opts, body, events, queue } = fixture();
+  queue[0].three_line.line1 = "Song";
+  const request = { ...body, action: "ban", song: "Song" };
+  opts.marks = { banTrack: async () => ({ ok: true }) };
+  const radio = createDiscovery(opts);
+  await radio.act(request);
+  opts.marks.banTrack = async () => { queue[0].queue_item_id++; return { ok: true }; };
+  await radio.act(request);
+  await assert.rejects(radio.act({ ...request, song: "Other" }), /Song changed/);
+  assert.deepEqual(events, ["next"]);
+});

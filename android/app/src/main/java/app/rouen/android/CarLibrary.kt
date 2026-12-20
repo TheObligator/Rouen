@@ -128,6 +128,7 @@ class CarLibrary(
         val md = player.mediaMetadata
         val title = md.albumTitle?.toString().orEmpty()
         val artist = md.artist?.toString().orEmpty()
+        val song = md.title?.toString().orEmpty()
         val key = if (local.on) local.state().optString("key") else null
         if (key != null && action == "skip") {
             if (local.advanceAlbum(key, false)) finish(true)
@@ -152,7 +153,10 @@ class CarLibrary(
                 val a = api() ?: return@runCatching false
                 val body = JSONObject().put("title", title).put("artist", artist)
                 fun send(op: String) = a.post("/api/radio/album", body.put("action", op), 30000).json()
-                if (action == "add") {
+                if (action == "ban") {
+                    body.put("zone", phoneZone(a) ?: return@runCatching false).put("song", song)
+                    send("ban")?.optBoolean("ok") == true
+                } else if (action == "add") {
                     val service = send("service")?.optString("service", "").orEmpty()
                     if (service != "tidal" && service != "qobuz") return@runCatching false
                     body.put("service", service).put("roon_only", true)

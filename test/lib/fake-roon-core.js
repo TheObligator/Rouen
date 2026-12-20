@@ -54,7 +54,8 @@ const TYPES = [
   [T.Location, "Sooloos.Broker.Api.Location", [["string Sooloos.Broker.Api.Location::DisplayName", 20], ["Sooloos.Broker.Api.LocationCategory Sooloos.Broker.Api.Location::Category", 9], ["Sooloos.Broker.Api.LocationType Sooloos.Broker.Api.Location::Type", 9]]],
   [T.Query, "Sooloos.Broker.Api.VirtualTrackLiteQuery", [["int Sooloos.Broker.Api.VirtualTrackLiteQuery::Count", 0]]],
   [T.TrackLite, "Sooloos.Broker.Api.TrackLite", [["string Sooloos.Broker.Api.TrackLite::Title", 20], ["Sooloos.Broker.Api.AlbumLite Sooloos.Broker.Api.TrackLite::Album", 23],
-    ["Sooloos.Broker.Api.ProfileData<bool> Sooloos.Broker.Api.TrackLite::IsFavorite", 24]]],
+    ["Sooloos.Broker.Api.ProfileData<bool> Sooloos.Broker.Api.TrackLite::IsFavorite", 24],
+    ["Sooloos.Broker.Api.ProfileData<bool> Sooloos.Broker.Api.TrackLite::IsBanned", 24]]],
   [T.AlbumLite, "Sooloos.Broker.Api.AlbumLite", [["string Sooloos.Broker.Api.AlbumLite::Title", 20], ["string Sooloos.Broker.Api.AlbumLite::PerformedBy", 20],
     ["Sooloos.Broker.Api.MediaSource Sooloos.Broker.Api.AlbumLite::ContentSource", 9], ["Sooloos.Broker.Api.MediaSource Sooloos.Broker.Api.AlbumLite::Source", 9],
     ["Sooloos.Broker.Api.Image Sooloos.Broker.Api.AlbumLite::Image", 23], ["long Sooloos.Broker.Api.AlbumLite::AlbumId", 1],
@@ -246,8 +247,9 @@ function startFakeCore(o) {
       if (f0.sentOnce && sentTracks.has(String(t.oid)) && !force) return;
       sentTracks.add(String(t.oid));
       pushAlbum(t.album);
-      const fav = !!trackFav.get(String(t.oid));
+      const fav = trackFav.get(String(t.oid)) === true;
       obj(t.oid, T.TrackLite, [[1, (w) => w.string(t.title)], [2, (w) => w.long(albumOid(t.album))],
+        [4, (w) => { const pd = profileData(trackFav.get(String(t.oid)) === "ban"); w.integer(pd.length).bytes(pd); }],
         ...(f0.sparseFavorites && !fav ? [] : [[3, (w) => { const pd = profileData(fav); w.integer(pd.length).bytes(pd); }]])]);
     };
     if (o.faults && o.faults.pingOnClose) sock.on("end", () => { if (!sock.destroyed) sock.write(encodeRequest(1, Buffer.alloc(0), 77)); });
