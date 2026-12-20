@@ -6,6 +6,12 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t56] — 2026-12-20
+
+- Keep one Android audio output and one media session during compatible cached and live playback. Match decoded samples before switching to avoid repeating or dropping part of a beat. Keep playing the cached file when the music cannot be matched confidently.
+- Prepare a local backup before a stalled stream runs dry, continue retrying while the backup plays and reuse original bytes when reopening the same stream.
+- Test the audio submitted across decoder changes and check that Android's playback controls stay active.
+
 ## [2.1.1-t55] — 2026-12-20
 
 - Keep the Android Auto song clock aligned with playback across cached handoffs and repeated tracks. Keep the next recording in its own verified cache slot and reuse it when the queue advances.

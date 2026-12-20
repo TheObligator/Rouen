@@ -14,8 +14,17 @@ import org.json.JSONObject
 internal class ResumeBuffer {
     private var active = ""
     private var worker = ""
+    private val originals = linkedMapOf<String, OriginalRange>()
+    @Synchronized fun original(query: String): OriginalRange? {
+        if (worker.isBlank() || query.isBlank()) return null
+        return originals.getOrPut(query) {
+            if (originals.size >= 2) originals.remove(originals.keys.first())
+            OriginalRange()
+        }
+    }
     @Synchronized fun reset(epoch: String) {
         worker = epoch
+        originals.clear()
         windows.values.forEach { it.open("", 0) }
         windows.clear()
         active = ""

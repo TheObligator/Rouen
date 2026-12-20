@@ -1726,7 +1726,7 @@ this." Asked, they chose:
   Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t55 companion (201001155) coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t56 companion (201001156) aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -2053,3 +2053,11 @@ Each of the two private clips records its owner server, stream generation, codec
 For independent rollback, set `ROUEN_PHONE_EVENTS=0` to restore separate metadata watches, `ROUEN_PHONE_EDGE=0` to omit the byte cursor, or `ROUEN_PAGE_PACK=0` to advertise individual page files. The app can disable the first two even with a pinned worker.
 
 Opt-in playback logging records output timing, minimum playing reserve, handoff offset and rebuffer time. The worker diagnostic snapshot includes encoded bytes, file read timings, write backlog and active reader count. These counters measure different stages. A quiet HTTP request alone does not count as an audible stall.
+
+### Continuous Android audio output (2.1.1-t56)
+
+Keep one media session player and one focus owner across decoder changes. Decode a bounded window of the incoming source silently. Compare actual decoded samples off the playback thread, then refine a unique overlap at the original sample rate. For compatible PCM, keep the physical output running and start at the frame following the last one submitted, including any partly written buffer. Translate presentation times and the output clock in opposite directions. Never mix unrelated tracks. Retain the verified local file through a weak match. Let complete files reach the album boundary. A user pause, seek, skip, a replaced session or a changed queue entry invalidates speculative work.
+
+Start looking for a verified backup when a live read stalls with little audio left. Cancel the backup on recovery. Keep nudging the original live reader while cached audio plays. An ordinary network reconnect stays below the decoder and continues at the exact byte offset of the same stream. A rewritten resume file has different headers and page numbers and must use decoded alignment. Physical route changes, missing audio and incompatible formats may still require a break.
+
+Run `python3 -B tools/test_android_handoffs.py` with FFmpeg and a connected test emulator. It creates temporary Opus and FLAC encodes with a 1,067-frame offset. The Android test compares the samples accepted by the audio sink, checks media session continuity and exercises partial resume and early outage recovery. The test callback never runs in production. Only timing, output initialization and underrun measurements enter playback diagnostics. A physical Android Auto listening test is still needed for the car's own audio path.

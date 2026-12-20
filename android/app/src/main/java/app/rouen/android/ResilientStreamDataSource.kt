@@ -144,8 +144,10 @@ internal class ResilientStreamEngine(
     private val isPaused: () -> Boolean = { false },
     private val isStarving: () -> Boolean = { false },
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-    private val maxRecoveryWindowMs: Long = MAX_RECOVERY_WINDOW_MS
+    private val maxRecoveryWindowMs: Long = MAX_RECOVERY_WINDOW_MS,
+    private val original: ((String) -> OriginalRange?)? = null
 ) {
+    private var prefix: OriginalRange? = null
     private val wakeLock = Object()
     private val nudgeCount = AtomicInteger(0)
     @Volatile private var closed = false
@@ -209,6 +211,7 @@ internal class ResilientStreamEngine(
     fun open(req: StreamRequest): Long {
         edge = null
         initialRequest = req
+        prefix = original?.invoke(req.uri.substringAfter('?', ""))
         sessionId = req.uri.substringAfter('?', "").split('&').firstOrNull { it.startsWith("session=") }?.substringAfter('=')
         bytesDelivered = req.position
         closed = false
@@ -216,6 +219,7 @@ internal class ResilientStreamEngine(
         lastNudgedAt = 0L
         guard?.attach(this)
         try {
+            if (prefix?.contains(req.position) == true) return -1L
             return connectWithRetry(initial = true)
         } catch (e: IOException) {
             guard?.detach(this)
@@ -232,6 +236,11 @@ internal class ResilientStreamEngine(
             val token = nudgeCount.get()
             var conn = active
             if (conn == null) {
+                val cached = prefix?.read(bytesDelivered, buffer, offset, length) ?: 0
+                if (cached > 0) {
+                    bytesDelivered += cached
+                    return cached
+                }
                 val res = connectWithRetry(initial = false)
                 if (res == EOF_MARKER) return -1
                 conn = active ?: return -1
@@ -265,6 +274,7 @@ internal class ResilientStreamEngine(
             }
 
             if (n > 0) {
+                prefix?.append(bytesDelivered, buffer, offset, n)
                 bytesDelivered += n
                 return n
             }
@@ -324,6 +334,13 @@ internal class ResilientStreamEngine(
                     closeActive()
                     throw StreamHttpException(code, headers)
                 }
+                // Growing worker streams omit the final range. A completed
+                // representation that declares a different cursor is unsafe.
+                if (code == 206) {
+                    val range = headerValue(conn.responseHeaders, "Content-Range")
+                    if (range != null && range.substringBefore('-').substringAfter("bytes ").toLongOrNull() != targetPos)
+                        throw java.net.ProtocolException("Unexpected audio range")
+                }
                 if (code == 200 && targetPos > 0) {
                     skipFully(conn, targetPos)
                 }
@@ -337,7 +354,7 @@ internal class ResilientStreamEngine(
                 closeActive()
                 if (closed || Thread.currentThread().isInterrupted) throw e
                 if (token != nudgeCount.get()) continue
-                if (e is StreamHttpException && e.responseCode in FATAL_CODES) throw e
+                if (e is java.net.ProtocolException || e is StreamHttpException && e.responseCode in FATAL_CODES) throw e
                 val now = clock()
                 if (firstFailureAt == 0L) firstFailureAt = now
                 failures++
@@ -424,7 +441,8 @@ internal class ResilientStreamDataSource(
     private val opener: (StreamRequest) -> StreamConnection,
     guard: StreamGuard? = null,
     isPaused: () -> Boolean = { false },
-    isStarving: () -> Boolean = { false }
+    isStarving: () -> Boolean = { false },
+    original: ((String) -> OriginalRange?)? = null
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     private var initialSpec: DataSpec? = null
@@ -439,7 +457,8 @@ internal class ResilientStreamDataSource(
         opener = opener,
         guard = guard,
         isPaused = isPaused,
-        isStarving = isStarving
+        isStarving = isStarving,
+        original = original
     )
 
     override fun open(dataSpec: DataSpec): Long {

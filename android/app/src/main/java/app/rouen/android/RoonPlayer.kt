@@ -37,11 +37,52 @@ import org.json.JSONObject
  * this player's own.
  */
 @OptIn(UnstableApi::class)
-class RoonPlayer(
-    private val inner: Player,
+class RoonPlayer private constructor(
+    private val route: Route,
     private val media: (JSONObject) -> Unit = {},
     private val ask: (String) -> Unit
-) : ForwardingPlayer(inner) {
+) : ForwardingPlayer(route.player) {
+    constructor(inner: Player, media: (JSONObject) -> Unit = {}, ask: (String) -> Unit) :
+        this(Route(inner), media, ask)
+
+    private val inner get() = route.current
+
+    // Keep the same session, song identity, custom commands and controller
+    // listeners. ForwardingPlayer otherwise permanently captures its first decoder.
+    private class Route(var current: Player) {
+        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { self, method, args ->
+            when (method.name) {
+                "equals" -> args?.firstOrNull() === self
+                "hashCode" -> System.identityHashCode(self)
+                else -> try { method.invoke(current, *(args ?: emptyArray())) }
+                catch (e: InvocationTargetException) { throw e.targetException }
+            }
+        } as Player
+    }
+
+    internal fun follow(player: Player, anchor: Long) {
+        if (inner === player) return
+        val wasPlaying = isPlaying
+        val wasReady = playWhenReady
+        val state = playbackState
+        val listeners = proxies.values.toList()
+        for (listener in listeners) super.removeListener(listener)
+        route.current = player
+        sampleStreamMs = anchor
+        for (listener in listeners) super.addListener(listener)
+        val events = Player.Events(FlagSet.Builder()
+            .add(Player.EVENT_TIMELINE_CHANGED)
+            .addIf(Player.EVENT_PLAY_WHEN_READY_CHANGED, playWhenReady != wasReady)
+            .addIf(Player.EVENT_IS_PLAYING_CHANGED, wasPlaying != isPlaying)
+            .addIf(Player.EVENT_PLAYBACK_STATE_CHANGED, state != playbackState).build())
+        for (listener in listeners) {
+            listener.onTimelineChanged(currentTimeline, Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
+            if (playWhenReady != wasReady) listener.onPlayWhenReadyChanged(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            if (wasPlaying != isPlaying) listener.onIsPlayingChanged(isPlaying)
+            if (state != playbackState) listener.onPlaybackStateChanged(playbackState)
+            listener.onEvents(this, events)
+        }
+    }
 
     /** What Roon shows for this phone's zone. */
     data class Now(
@@ -127,11 +168,13 @@ class RoonPlayer(
         val previous = controls
         val oldItem = currentMediaItem
         val stream = inner.currentMediaItem
-        val transition = !local && stream != null && stream.mediaId.startsWith("rouen-session-") &&
+        val transition = !local && stream != null &&
+            (stream.mediaId == "cached-start" || stream.mediaId.startsWith("rouen-session-")) &&
             (songItem == null || !n.sameSong(now))
         if (transition) {
             val info = MediaMetadata.Builder().setTitle(n.title).setArtist(n.artist).setAlbumTitle(n.album).build()
-            songItem = MediaItem.Builder().setMediaId("${stream.mediaId}/song/${++songNumber}")
+            val id = if (stream.mediaId == "cached-start") stream.mediaId else "${stream.mediaId}/song/${++songNumber}"
+            songItem = MediaItem.Builder().setMediaId(id)
                 .setMediaMetadata(info).build()
         }
         sampleStreamMs = inner.currentPosition

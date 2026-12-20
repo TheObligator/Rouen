@@ -18,6 +18,9 @@ val playerOnly = project.name == "player"
 android {
     namespace = "app.rouen.android"
     sourceSets.getByName("androidTest").java.srcDir(rootProject.file("shared/src/androidTest/java"))
+    project.findProperty("rouenPcmFixtures")?.let {
+        sourceSets.getByName("androidTest").assets.srcDir(file(it.toString()))
+    }
     compileSdk = 36
 
     defaultConfig {

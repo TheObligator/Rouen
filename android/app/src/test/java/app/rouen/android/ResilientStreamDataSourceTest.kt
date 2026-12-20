@@ -16,6 +16,37 @@ import java.util.concurrent.atomic.AtomicReference
 
 class ResilientStreamDataSourceTest {
 
+    @Test fun originalBytesReopenOnlyInTheSameWorkerAndRepresentation() {
+        val buffer = ResumeBuffer()
+        buffer.reset("first")
+        val url = "audio?device_id=phone&session=8"
+        val offsets = mutableListOf<Long>()
+        fun engine() = ResilientStreamEngine({ it }, { request ->
+            offsets.add(request.position)
+            FakeConn("server", if (request.position == 0L) 200 else 206,
+                ArrayDeque(listOf(if (request.position == 0L) byteArrayOf(1,2) else byteArrayOf(3,4))))
+        }, original = buffer::original, clock = { 1L })
+        fun open(uri: String): ByteArray {
+            val e = engine()
+            e.open(StreamRequest(uri, 0))
+            try { return readAll(e) } finally { e.close() }
+        }
+        assertArrayEquals(byteArrayOf(1,2), open(url))
+        assertArrayEquals(byteArrayOf(1,2,3,4), open(url))
+        assertArrayEquals(byteArrayOf(1,2), open("$url&from=35"))
+        buffer.reset("replacement")
+        assertArrayEquals(byteArrayOf(1,2), open(url))
+        assertEquals(listOf(0L,2L,0L,0L), offsets)
+    }
+
+    @Test fun aConflictingRangeNeverEntersTheDecoder() {
+        val e = ResilientStreamEngine({ it }, {
+            FakeConn("server", 206, ArrayDeque(listOf(byteArrayOf(1))),
+                mapOf("Content-Range" to listOf("bytes 7-8/9")))
+        }, clock = { 10L })
+        assertThrows(java.net.ProtocolException::class.java) { e.open(StreamRequest("audio", 6)) }
+    }
+
     @Test fun virtualNetworkLossResumesAfterFiveFifteenAndThirtySeconds() {
         for (outage in listOf(5000L, 15000L, 30000L)) {
             var time = 1L

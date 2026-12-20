@@ -16,6 +16,7 @@ import org.json.JSONObject
 internal class LiveStart(
     private val main: Handler,
     private val buffer: ResumeBuffer,
+    private val output: () -> ContinuousOutput,
     private val work: ExecutorService,
     private val build: () -> ExoPlayer,
     private val setStream: (ExoPlayer, MediaItem, Long) -> Unit,
@@ -26,6 +27,8 @@ internal class LiveStart(
     private val progress: (JSONObject, Long, Long, Long) -> Unit,
     private val fallback: (JSONObject) -> Unit
 ) {
+    private var generation = 0L
+    fun invalidateMatch() { generation++ }
     private var warming: ExoPlayer? = null
     private var pending: JSONObject? = null
     private var song: LastTrack? = null
@@ -80,11 +83,12 @@ internal class LiveStart(
     }
 
     fun cancel() {
+        invalidateMatch()
         val old = warming
         warming = null
         pending = null
         song = null
-        old?.release()
+        old?.let { output().release(it) }
     }
 
     // Retain the remote session so the next Play can use it even if Roon
@@ -166,7 +170,9 @@ internal class LiveStart(
         var retryDelay = 2000L
         var emptySince: Long? = null
         var reported = false
-        var target = -1L
+        var probeAt = 0L
+        var checkingPcm = false
+        var cursorAt = 0L
         fun check() {
             if (warming !== next) return
             val elapsed = SystemClock.elapsedRealtime() - began
@@ -252,37 +258,45 @@ internal class LiveStart(
                     main.postDelayed({ check() }, 40)
                     return
                 }
-                val wantedLead = if (fileLeft > 3_500L) 2_000L else 150L
-                // A paused decoder stops loading at its high-water mark. Advance
-                // its cursor periodically so it can reach even a long song's end.
-                if (keep && fileLeft in 1..1200 && next.bufferedPosition > at + fileLeft + 150 &&
-                    next.currentPosition + 40 < at + fileLeft) {
-                    next.seekTo(at + fileLeft)
-                } else if (keep && at - next.currentPosition > 15000L && next.bufferedPosition > at + 2000L) {
-                    next.seekTo(at)
-                }
-                if (keep) {
-                    if (elapsed >= nextProgress && local.isPlaying && (retained != null || next.bufferedPosition > base)) {
-                        progress(cmd, at, fileLeft, next.bufferedPosition)
-                        nextProgress = elapsed + 1000L
+                // Seek the silent input behind the audible cursor. The final cut
+                // comes from decoded frames, never from the timer running this check.
+                val nearEnd = fileLeft <= 1200
+                val distance = at - next.currentPosition
+                if (!checkingPcm && elapsed >= cursorAt && next.bufferedPosition > at + 350 &&
+                    distance > (if (keep && fileLeft > 4500) 15000 else 2200)) {
+                    next.seekTo(at - 1300)
+                    cursorAt = elapsed + 800
+                } else if (local.isPlaying && (!keep || nearEnd) && !checkingPcm &&
+                    elapsed >= probeAt && next.bufferedPosition >= at + minOf(1400L, maxOf(300L, fileLeft - 150))) {
+                    val probe = output().probe(local, next)
+                    if (probe != null) {
+                        val ticket = generation
+                        checkingPcm = true
+                        probeAt = elapsed + 350
+                        work.execute {
+                            val match = probe()
+                            main.post {
+                                checkingPcm = false
+                                if (ticket != generation || warming !== next || !local.isPlaying ||
+                                    next.playbackState != Player.STATE_READY || !matched) return@post
+                                val delta = match?.commit() ?: return@post
+                                val heard = (local.currentPosition - start).coerceAtLeast(0)
+                                val liveAt = (local.currentPosition + delta).coerceAtLeast(0)
+                                correction += liveAt - (base + heard + origin)
+                                ResumeTrace.record("PCM joined cache to live at $liveAt ms")
+                                handOver(next, cmd.put("joinedAt", liveAt), heard)
+                            }
+                        }
                     }
-                    main.postDelayed({ check() }, if (fileLeft > 1500L) 150L else 20L)
-                    return
                 }
-                if ((target < 0 || at > target + 100) && next.bufferedPosition >= at + wantedLead) {
-                    target = at + 150
-                    next.seekTo(target)
-                } else if (target >= 0 && at >= target && at <= target + 100 &&
-                    kotlin.math.abs(next.currentPosition - target) < 100) {
-                    handOver(next, cmd, played)
-                    return
-                }
+                // An ambiguous match keeps the verified file audible. If the
+                // file ends first, the ended path above uses the confirmed clock.
             }
             if (matched && compared && elapsed >= nextProgress && local.isPlaying && (retained != null || next.bufferedPosition > base)) {
                 progress(cmd, at, fileLeft, next.bufferedPosition)
                 nextProgress = elapsed + 1000L
             }
-            main.postDelayed({ check() }, if (target < 0) 40 else 10)
+            main.postDelayed({ check() }, if (keep && fileLeft > 4500) 150 else 40)
         }
         check()
     }

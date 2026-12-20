@@ -77,12 +77,14 @@ class PlayerLog(private val context: Context) : AnalyticsListener {
     }
 
     override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+        ResumeTrace.record("Output opened ${audioTrackConfig.sampleRate} Hz, ${audioTrackConfig.bufferSize} bytes")
         AppLog.line("PLAYER", "audio track: ${audioTrackConfig.sampleRate} Hz, encoding ${audioTrackConfig.encoding}, " +
             "channel mask ${audioTrackConfig.channelConfig}, buffer ${audioTrackConfig.bufferSize} B" +
             (if (audioTrackConfig.offload) ", offloaded" else "") + out())
     }
 
     override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+        ResumeTrace.record("Output underrun, buffer $bufferSizeMs ms, last feed $elapsedSinceLastFeedMs ms")
         AppLog.line("PLAYER", "underrun: the audio ran dry (buffer $bufferSizeMs ms, $elapsedSinceLastFeedMs ms since it was last fed), ${at(eventTime)}${out()}", anomaly = true)
     }
 
