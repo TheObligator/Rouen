@@ -92,3 +92,40 @@ test("the phone identity survives a custom Roon name and source controls without
   assert.deepEqual(list[1].outputs[0].source_controls, []);
   assert.equal(call("/api/outputs").body.outputs[0].phone_zone, "Rouen Pixel");
 });
+
+test("a phone prefetch keeps the audible title and clock while Roon shows the next song", t => {
+  const { createDevices } = require("../../lib/phone/devices");
+  let now = 1000;
+  const phones = createDevices({ host: () => "h", now: () => now,
+    makePlayer: () => ({ running: true, zoneName: "Rouen Pixel", start() {}, stop() {}, info() { return {}; } }) });
+  t.after(() => phones.stopAll());
+  const id = "b".repeat(32), link_id = "a".repeat(32);
+  phones.hello({ device_id: id, link_id, name: "Pixel", quality: "opus" });
+  const old = { three_line: { line1: "An Encounter", line2: "The 1975" }, image_key: "old", length: 75 };
+  const zone = { zone_id: "z", display_name: "Rouen Pixel", state: "playing", now_playing: old };
+  const zones = { z: zone };
+  const { call } = rig({ core: {}, zones }, { audible: z => phones.audible(z, zones) });
+  const read = () => call("/api/zone-state", { zone: "z" }).body.zone.now_playing;
+  const report = (position, state = "playing", session = 1) => phones.observePlayout(id,
+    { session, position, state, link_id, buffered: 910000 }, { end: 890738, early: position > 875738 }, zones);
+  report(872738);
+  now += 5000;
+  zone.now_playing = { three_line: { line1: "Heart Out" }, image_key: "new", length: 220, seek_position: 0 };
+  assert.equal(read().line1, "An Encounter");
+  assert.equal(read().image_key, "old");
+  assert.equal(read().seek_position, 62);
+  assert.equal(zone.now_playing.three_line.line1, "Heart Out");
+  report(879738, "buffering");
+  now += 6000;
+  assert.equal(read().seek_position, 64);
+  report(889738);
+  now += 1000;
+  assert.equal(read().line1, "Heart Out");
+  report(890775);
+  assert.equal(read().line1, "Heart Out");
+  zone.now_playing = old;
+  report(875738);
+  zone.now_playing = { three_line: { line1: "Manual skip" }, length: 150 };
+  report(0, "playing", 2);
+  assert.equal(read().line1, "Manual skip");
+});

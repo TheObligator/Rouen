@@ -48,6 +48,7 @@ class PhoneLink(
         fun onHello(source: PhoneLink, answer: JSONObject)
         /** Rouen did not answer at [Api.base] (nothing there, or no network). Called on the link's thread. */
         fun onUnreachable()
+        fun onPlayout(source: PhoneLink, session: String, available: Long)
         /** Confirmed segment boundary in response to a recent playback report. */
         fun onNextAudio(source: PhoneLink, request: Long, info: JSONObject)
         /** One of the phone's own buttons ([op]) could not be sent: Rouen did not answer. Called on the link's thread. */
@@ -143,6 +144,9 @@ class PhoneLink(
             if (r.code == 200) {
                 contact = SystemClock.elapsedRealtime()
                 val reply = r.json()
+                if (running) reply?.optJSONObject("playout")?.let {
+                    host.onPlayout(this, body.optString("session"), it.optLong("available"))
+                }
                 if (running && reply?.has("commands") == true) take(reply)
                 if (reply?.optBoolean("recovering") == true) catchUp(cursor)
                 if (running && body.has("cache_request")) reply?.optJSONObject("next_audio")?.let {

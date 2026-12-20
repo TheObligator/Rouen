@@ -136,7 +136,7 @@ const { makeFavIdsCache } = require("./lib/fav-ids-cache");
 const { createAlbumCredits } = require("./lib/credits");
 const { mountAlbumCredits } = require("./lib/routes/album-credits");
 const { mountArtists } = require("./lib/routes/artists");
-const { mountZoneReads } = require("./lib/routes/zones");
+const { mountZoneReads, zoneSettings } = require("./lib/routes/zones");
 const { createNativeFirst, mountTransport } = require("./lib/routes/transport");
 const { mountZoneSettings } = require("./lib/routes/zone-settings");
 const { mountAllZones } = require("./lib/routes/all-zones");
@@ -6400,20 +6400,10 @@ app.get("/api/live", (req, res) => {
 eventsHub = createEventHub({ revisions: liveRevisions, noteClient: noteLibraryClient });
 eventsHub.mount(app);
 
-// Roon's per-zone playback modes, normalised so no client has to cope with a
-// missing `settings` block (a zone that has never been played doesn't get one).
-// `loop` keeps Roon's own vocabulary: "disabled" | "loop" (whole queue) |
-// "loop_one" (repeat this track). Anything unrecognised reads as off rather
-// than being passed through — a value we can't render is worse than off.
-function zoneSettings(zone) {
-  const s = (zone && zone.settings) || {};
-  const loop = (s.loop === "loop" || s.loop === "loop_one") ? s.loop : "disabled";
-  return { shuffle: !!s.shuffle, loop, auto_radio: !!s.auto_radio };
-}
-
 // The zone reads the screens poll (lib/routes/zones.js, moved out in v1.9.64).
 // The phone registry is mounted below, before any zone requests arrive.
 mountZoneReads(app, { connected: () => connection.reachable(), zones: () => zones, outputs: () => outputs, zoneSettings, noteLibraryClient, creditLinks,
+  audible: zone => phoneDevices().audible(zone, zones),
   phoneFormat: zone => phoneDevices().formatFor(zone, zones),
   phoneName: zone => phoneDevices().phoneName(zone, zones),
   preview: id => continueListening().preview(profiles.viewer()?.id, id) });

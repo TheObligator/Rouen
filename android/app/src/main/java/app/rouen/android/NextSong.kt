@@ -54,23 +54,29 @@ internal class NextSong {
 
     /** Hold early metadata until the phone reaches the boundary. If no
      * decoder information arrives, use the advancing playhead for display only. */
-    fun defer(session: Any, current: LastTrack, upcoming: LastTrack, now: Long): Boolean {
+    fun defer(session: Any, current: LastTrack, upcoming: LastTrack, now: Long, audibleEnd: Long? = null): Boolean {
         if (awaitingTitle == session.toString()) {
             if (!current.matches(upcoming) || current.occurrence != upcoming.occurrence ||
                 upcoming.position in 0..2000) awaitingTitle = null
             return false
         }
         if (expected?.matches(upcoming) == true && expected?.occurrence == upcoming.occurrence && id == session.toString()) {
-            if (!released) return true
+            if (!released) {
+                if (audibleEnd != null) estimate = audibleEnd
+                return true
+            }
             clear()
             return false
         }
         clear()
         val repeat = current.occurrence.isNotEmpty() && upcoming.occurrence.isNotEmpty() &&
             current.occurrence != upcoming.occurrence
-        if ((!repeat && current.matches(upcoming)) || current.length - current.position !in 1..25000L ||
+        if ((!repeat && current.matches(upcoming)) || upcoming.title.isBlank()) return false
+        if (audibleEnd == null && (current.length - current.position !in 1..25000L ||
             upcoming.position !in 0..2000L || upcoming.length < 3000L ||
-            upcoming.title.isBlank() || upcoming.artist.isBlank() || upcoming.album.isBlank()) return false
+            upcoming.artist.isBlank() || upcoming.album.isBlank())) return false
+        // This describes the outgoing recording only. It cannot authorize a seek or cache split.
+        estimate = audibleEnd
         id = session.toString()
         expected = upcoming.copy(position = 0)
         remaining = current.length - current.position

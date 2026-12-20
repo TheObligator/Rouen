@@ -30,6 +30,11 @@ internal class PlaybackBuffer(private val home: () -> Boolean) {
         private const val AWAY_START_MS = 2_000
         private const val AWAY_REBUFFER_MS = 3_000
 
+        // Retry before the reserve is exhausted only if the server has decoded more
+        // audio than the phone has. Allow for the encoder and container's final pages.
+        fun retryEarly(playing: Boolean, reserveMs: Long, serverLeadMs: Long) =
+            playing && reserveMs < 25000L && serverLeadMs >= 3000L
+
         // A quiet read is expected while the encoder waits for Roon's next stream.
         fun starving(playWhenReady: Boolean, buffering: Boolean, reserveMs: Long) =
             playWhenReady && (buffering || reserveMs < 3_000L)

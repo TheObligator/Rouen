@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackBufferTest {
+    @Test fun retryAStalledReadWhileMusicRemainsOnlyWhenTheServerIsAhead() {
+        assertTrue(PlaybackBuffer.retryEarly(true, 12902, 420000))
+        assertTrue(PlaybackBuffer.retryEarly(true, 22000, 11000))
+        assertFalse(PlaybackBuffer.retryEarly(false, 12000, 420000))
+        assertFalse(PlaybackBuffer.retryEarly(true, 12000, 200))
+        assertFalse(PlaybackBuffer.retryEarly(true, 31000, 420000))
+    }
+
     @Test fun quietLiveEdgeIsNormalUntilPlaybackIsAtRisk() {
         assertFalse(PlaybackBuffer.starving(true, false, 11_000))
         assertFalse(PlaybackBuffer.starving(true, false, 3_000))

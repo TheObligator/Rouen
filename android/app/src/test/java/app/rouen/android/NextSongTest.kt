@@ -12,6 +12,19 @@ class NextSongTest {
         JSONObject().put("session", session).put("state", state).put("position", position)
     private fun info(session: Int = 25, start: Long = 180025) =
         JSONObject().put("session", session).put("boundary", 180025).put("start", start)
+    @Test fun earlyRoonTitleUsesTheDecodedEndEvenWithAStaleTrackClock() {
+        val tail = one.copy(position = 180000)
+        val announced = two.copy(position = 13000)
+        assertTrue(next.defer(25, tail, announced, 0, 890738))
+        assertFalse(next.report(report(877738), 0))
+        assertFalse(next.report(report(877738, state = "buffering"), 16000))
+        assertTrue(next.defer(25, tail, announced, 17000))
+        assertFalse(next.report(report(890737), 29000))
+        assertNull(next.bufferedNext(25, 0, 890737, 950000))
+        assertTrue(next.report(report(890774), 29037))
+        assertEquals(36L, next.elapsed(890774))
+    }
+
     @Test fun nearEndDoesNotHoldTheTitleForFiveSeconds() {
         assertTrue(next.defer(25, one.copy(position = 179700), two, 100))
         assertFalse(next.report(report(179700), 100))

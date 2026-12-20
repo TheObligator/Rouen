@@ -1126,6 +1126,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 staging = false
                 cancelResume()
             }
+            if (epoch != workerEpoch) decodedSession = ""
             workerEpoch = epoch
             if (session != null && sessionEpoch != workerEpoch) cancelReconnect()
             api?.registered = true
@@ -1164,6 +1165,19 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }
     }
 
+    private var decodedSession = ""
+    private var decodedThrough = 0L
+    private var decodedAt = 0L
+
+    override fun onPlayout(source: PhoneLink, session: String, available: Long) {
+        main.post {
+            if (destroyed || source !== link || this.session?.toString() != session) return@post
+            decodedSession = session
+            decodedThrough = available
+            decodedAt = SystemClock.elapsedRealtime()
+        }
+    }
+
     override fun onNextAudio(source: PhoneLink, request: Long, info: JSONObject) {
         main.post {
             if (destroyed || source !== link || local.on || (session == null && !staging)) return@post
@@ -1199,9 +1213,13 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
             if (id != null && player != null && prior != null && n.title.isNotBlank() && !crossedItem &&
                 (staging && live.confirmed() || !staging && (nextSong.awaitingItem(id) || (exo?.currentPosition ?: 0L) > 1000L))) {
+                val audibleEnd = now.optLong("audible_end").takeIf {
+                    !staging && now.optString("audible_session") == id.toString() &&
+                        it - sessionOrigin - (exo?.currentPosition ?: 0L) in -2000L..25000L
+                }
                 if (nextSong.defer(id, LastTrack(prior.title, prior.artist, prior.album, prior.progress.durationMs,
                     player.currentPosition, prior.imageKey, prior.occurrence), LastTrack(n.title, n.artist, n.album,
-                    n.progress.durationMs, n.progress.positionMs, n.imageKey, n.occurrence), SystemClock.elapsedRealtime())) {
+                    n.progress.durationMs, n.progress.positionMs, n.imageKey, n.occurrence), SystemClock.elapsedRealtime(), audibleEnd)) {
                     candidate = n.withArtworkFrom(candidate)
                     candidateZone = text(now, "zone_id")
                     if (!staging) report()
@@ -1597,9 +1615,14 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             updateLiveHealth(p)
             val playing = p != null && p.playWhenReady &&
                 (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)
-            if (playing && liveStarving) {
-                if (streamGuard.nudgeStalled(STREAM_STALL_NUDGE_MS, now)) {
-                    AppLog.line("NET", "audio read stalled while low on buffer: reconnecting at exact byte offset", anomaly = true)
+            if (p != null && playing && session != null && !local.on) {
+                val early = decodedSession == session.toString() && now - decodedAt <= 30000 &&
+                    PlaybackBuffer.retryEarly(p.isPlaying, p.totalBufferedDuration,
+                        decodedThrough - sessionOrigin - p.bufferedPosition)
+                if ((early || liveStarving) && streamGuard.nudgeStalled(
+                        if (early) 2500L else STREAM_STALL_NUDGE_MS, now, session.toString(), early)) {
+                    ResumeTrace.record("Stalled audio retry with ${p.totalBufferedDuration} ms buffered")
+                    AppLog.line("NET", "audio read stalled: reconnecting at exact byte offset", anomaly = true)
                 }
             }
             if (p != null && playing) {

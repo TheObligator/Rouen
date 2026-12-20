@@ -117,10 +117,10 @@ internal class StreamGuard(
      * While playback is starving or low on buffer, break any stream whose blocking read has
      * delivered zero bytes for [stallMs] so it immediately reconnects at its exact byte offset.
      */
-    fun nudgeStalled(stallMs: Long, nowMs: Long = clock()): Boolean {
+    fun nudgeStalled(stallMs: Long, nowMs: Long = clock(), session: String? = null, readOnly: Boolean = false): Boolean {
         var nudged = false
         for (stream in active) {
-            if (stream.nudgeIfStalled(stallMs, nowMs)) nudged = true
+            if (stream.nudgeIfStalled(stallMs, nowMs, session, readOnly)) nudged = true
         }
         return nudged
     }
@@ -155,6 +155,7 @@ internal class ResilientStreamEngine(
     @Volatile private var lastNudgedAt = 0L
 
     private var initialRequest: StreamRequest? = null
+    private var sessionId: String? = null
     private var bytesDelivered = 0L
     var lastUri: String? = null
         private set
@@ -174,8 +175,11 @@ internal class ResilientStreamEngine(
         synchronized(wakeLock) { wakeLock.notifyAll() }
     }
 
-    fun nudgeIfStalled(stallMs: Long, nowMs: Long): Boolean {
+    fun nudgeIfStalled(stallMs: Long, nowMs: Long, session: String?, readOnly: Boolean): Boolean {
         val started = readStartedAt
+        // Early recovery must not repeatedly cancel a slow connection attempt or a separate preload.
+        if (readOnly && active == null) return false
+        if (session != null && sessionId != session) return false
         if (closed || started <= 0L || nowMs - started < stallMs) return false
         if (lastNudgedAt > 0L && nowMs - lastNudgedAt < stallMs) return false
         nudge()
@@ -184,6 +188,7 @@ internal class ResilientStreamEngine(
 
     fun open(req: StreamRequest): Long {
         initialRequest = req
+        sessionId = req.uri.substringAfter('?', "").split('&').firstOrNull { it.startsWith("session=") }?.substringAfter('=')
         bytesDelivered = req.position
         closed = false
         readStartedAt = 0L

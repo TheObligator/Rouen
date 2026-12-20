@@ -74,13 +74,14 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
   const id = "b".repeat(32), link = "c".repeat(32);
   const advisory = "Some peers are advertising routes but --accept-routes is false";
   const tailscale = { status: () => ({ enabled: true, online: true, serving: true, health: [advisory, "DNS failure"] }), address: () => "http://100.64.0.1:3399" };
-  let push, audio, players = 0, position;
+  let push, audio, players = 0, position, clock;
+  const song = { three_line: { line1: "A", line2: "B", line3: "C" }, seek_position: 12, length: 75 };
   const { socket, entry, devices } = serve({ dir, port: 0, express, tailscale, makePlayer(o, send) {
     players++;
     push = send;
     return { zoneName: "Rouen Test", running: true, start() {}, stop() {}, note() {},
       session: () => ({ quality: "opus", bytes: 7, pipeTo(res, done, offset) { audio = res; res.write("opening".slice(offset)); } }),
-      info: () => ({ session: 1 }), canRecover: () => true, report: r => { position = r.position; } };
+      info: () => ({ session: 1 }), playout: () => clock, canRecover: () => true, report: r => { position = r.position; } };
   } });
   await once(entry, "listening");
   const base = "http://127.0.0.1:" + entry.address().port;
@@ -95,7 +96,7 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
     });
     app.use((req, res, next) => req.headers.cookie === "test=1" ? next() : res.sendStatus(401));
     const o = { idleMs: () => 70000, host: () => "127.0.0.1", zones: () => ({ phone: { display_name: "Rouen Test", zone_id: "phone", state:"paused",
-        now_playing:{three_line:{line1:"A",line2:"B",line3:"C"},seek_position:12} } }),
+        now_playing: song } }),
       control: (z, op, done) => { actions.push([z, op]); done(null); } };
     // The startup middleware must run before the worker routes it wraps.
     let client;
@@ -148,6 +149,21 @@ test("live phone stream, ownership, Tailscale and queue commands survive replaci
   const match = {title:"A",artist:"B",album:"C",position:12000,image:""};
   assert.equal((await call("phone/resume-play",{...match,title:"Other"})).status,409);
   assert.equal((await call("phone/resume-play",match)).status,200);
+  // The phone still needs the successor early for preloading, with a precise display deadline.
+  clock = { end: 890738, available: 1332927, early: false };
+  const progress = async at => (await call("phone/state", { session: 1, position: at, buffered: 903640, state: "playing" })).json();
+  const sample = async () => (await call("phone/now?device_id=" + id + "&link_id=" + link)).json();
+  assert.deepEqual((await progress(872738)).playout, clock);
+  song.three_line.line1 = "Next";
+  clock.early = true;
+  await progress(877738);
+  const upcoming = await sample();
+  assert.equal(upcoming.title, "Next");
+  assert.equal(upcoming.audible_end, 890738);
+  assert.equal(upcoming.audible_session, 1);
+  clock = null;
+  await progress(890738);
+  assert.equal((await sample()).audible_end, undefined);
   push({ op: "open", session: 1, play: true });
   const stream = await call("phone/audio?device_id=" + id + "&session=1");
   assert.equal(stream.status, 200);

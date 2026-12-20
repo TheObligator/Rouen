@@ -2,6 +2,7 @@ package app.rouen.android
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -341,8 +342,8 @@ class ResilientStreamDataSourceTest {
         assertTrue(blocked.await(3, TimeUnit.SECONDS))
         now = 4_000L
         assertEquals(false, guard.nudgeStalled(6_000L, now))
-        now = 8_000L
-        assertEquals(true, guard.nudgeStalled(6_000L, now))
+        assertFalse(guard.nudgeStalled(2500L, now, "8", true))
+        assertTrue(guard.nudgeStalled(2500L, now, "7", true))
         reader.join(3_000)
 
         assertArrayEquals(part1 + part2, result)

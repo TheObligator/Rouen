@@ -70,6 +70,9 @@ test("a stream opens a session on the phone; the phone's place is Roon's: STMs, 
   // 1500 ms in: 500 left, under the lead and the early mark at once.
   p.report({ session: 1, position: 1500, state: "playing" });
   await core.waitFor(() => count(core, "STMd") === 1 && count(core, "STMu") === 1, 2000, "STMd and the early STMu");
+  assert.equal(p.playout(1).end, 2000);
+  assert.equal(p.playout(1).early, true);
+  assert.equal(p.playout(42), null);
   core.send("strm", strm({ cmd: "t", gain: 7 }));
   await core.waitFor(() => stmts(core, "STMt").some((m) => m.payload.readUInt32BE(47) === 7));
   assert.equal(stmts(core, "STMt").find((m) => m.payload.readUInt32BE(47) === 7).payload.readUInt32BE(43), 0, "elapsed 0 after the early STMu");
@@ -82,6 +85,7 @@ test("a stream opens a session on the phone; the phone's place is Roon's: STMs, 
   assert.equal(sent.filter((c) => c.op === "open").length, 1, "no new session: the same one goes on");
   while (p.info().timeline.length < 2 || !p.info().timeline[1].done) await sleep(10);
   assert.deepEqual(p.info().timeline.map((r) => Math.round(r.length)), [2000, 20000]);
+  assert.equal(p.playout(1).available, 22000);
   // The phone crosses into the second stream: STMs, and elapsed counts from its start.
   p.report({ session: 1, position: 2300, state: "playing" });
   await core.waitFor(() => count(core, "STMs") === 2, 2000, "the second STMs");

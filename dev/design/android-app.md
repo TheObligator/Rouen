@@ -1726,7 +1726,7 @@ this." Asked, they chose:
   Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t48 companion (201001148) reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t49 companion (201001149) follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -1910,6 +1910,15 @@ replay can use the clip on a pending Play when the same hello confirms the posit
 Keep fractional seconds and check the stored audio bounds while Media3 measures the duration.
 Preloading the next song must leave the current clip available. Keep one active window and
 one for the next load. Capture the resume path and output timing without track or account data.
+
+### Phone song transitions and stalled transfers (2.1.1-t49)
+
+The worker returns the end of the current decoded segment and the latest decoded position on state reports.
+The app keeps a display-only copy of the song during the early request for more music. The zone screen follows
+the phone’s playhead, bounded by its buffered audio. The queue and transport continue to use Roon’s real state.
+The Android player gets the next title early with the outgoing session and end position. Only the normal
+next-audio confirmation can authorize a seek or a cache split. A blocked read can retry earlier when the
+worker confirms more audio is available. A quiet live edge, a pause and a different preload are left alone.
 
 ### Android player version (2.1.1-t48)
 
