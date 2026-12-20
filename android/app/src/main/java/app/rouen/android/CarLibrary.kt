@@ -109,7 +109,7 @@ class CarLibrary(
                 // A radio offer can outlive a save. Consult it only for unsaved albums.
                 val body = JSONObject().put("title", title).put("artist", artist).put("action", "service")
                 val reply = a.post("/api/radio/album", body, 5000).takeIf { it.code == 200 }?.json()
-                AlbumState.fromLibrary(status, reply?.optString("service"))
+                if (reply == null || !reply.has("service")) AlbumState.UNKNOWN else AlbumState.fromLibrary(status, reply.optString("service"))
             }.getOrDefault(AlbumState.UNKNOWN)
             main.post { done(state) }
         }

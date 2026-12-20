@@ -195,7 +195,7 @@ class ControlsSessionTest {
                 }
                 val deadline = SystemClock.elapsedRealtime() + 3000
                 fun buttons() = controller.playbackState?.customActions.orEmpty().map { it.action.substringAfterLast('.') }
-                while (buttons().size < 7 && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(40)
+                while ("ADD_ALBUM" !in buttons() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(40)
                 assertTrue("missing controls: ${buttons()}", buttons().containsAll(listOf("SKIP_ALBUM", "ADD_ALBUM",
                     "REMOVE_ALBUM", "BACK_10", "FORWARD_10", "SHUFFLE", "REPEAT")))
             }
@@ -212,6 +212,8 @@ class ControlsSessionTest {
         lateinit var session: MediaLibrarySession
         lateinit var controller: MediaController
         lateinit var updateSave: (String, CarControls.AlbumState) -> Unit
+        var firstLookup = true
+        lateinit var stale: (CarControls.AlbumState) -> Unit
         val albums = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<JSONObject>()
         val sample = RoonPlayer.Now("Song", "Band", "Album", TrackProgress(240000, 93000), null,
@@ -221,8 +223,14 @@ class ControlsSessionTest {
             player = RoonPlayer(inner, { requests.add(it) }) { error("Unexpected control: $it") }
             val controls = object : CarControls() {
                 init { updateSave = { title, state -> saveChanged(title, "Band", state) } }
-                override fun checkAlbum(title: String, artist: String, done: (AlbumState) -> Unit) =
-                    done(if (title == "Album") AlbumState.AVAILABLE else AlbumState.SAVED)
+                override fun checkAlbum(title: String, artist: String, done: (AlbumState) -> Unit) {
+                    when {
+                        firstLookup -> { firstLookup = false; done(AlbumState.UNKNOWN) }
+                        title == "Delayed" -> stale = done
+                        title == "Album" -> done(AlbumState.AVAILABLE)
+                        else -> done(AlbumState.SAVED)
+                    }
+                }
                 override fun albumCommand(player: Player, action: String) =
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS)).also { albums.add(action) }
             }
@@ -250,13 +258,16 @@ class ControlsSessionTest {
             fun tap(name: String) = remote.sendCustomAction("app.rouen.android.$name", null)
             await("legacy server") { notification.isDone && controller.playbackState?.position == 93000L }
             assertFalse(seekEnabled())
-            assertTrue(buttons().isEmpty())
+            val dimmed = listOf("DIM_BACK_10", "DIM_FORWARD_10", "DIM_SKIP", "DIM_BAN", "DIM_ADD", "DIM_REMOVE", "DIM_SHUFFLE", "DIM_REPEAT")
+            await("dimmed while disconnected") { buttons() == dimmed }
             instrumentation.runOnMainSync { player.setNow(sample) }
             await("seek and custom actions") { seekEnabled() && buttons().containsAll(listOf("BACK_10", "FORWARD_10", "SHUFFLE", "REPEAT")) }
             val albumIds = listOf("SKIP_ALBUM", "ADD_ALBUM", "REMOVE_ALBUM", "BAN_SONG")
-            await("album actions") { buttons().containsAll(albumIds) }
+            await("library lookup failed") { "DIM_ADD" in buttons() && "DIM_REMOVE" in buttons() }
+            await("album actions recover without a track change") { buttons().containsAll(albumIds) }
             val icons = controller.playbackState!!.customActions.filter { it.action.endsWith("_ALBUM") }.map { it.icon }
             assertEquals(setOf(R.drawable.album_skip, R.drawable.album_add, R.drawable.album_exclude), icons.toSet())
+            dimmed.forEach { tap(it) }
             albumIds.forEach { tap(it) }
             await("album commands") { albums.toList() == listOf("skip", "add", "remove", "ban") }
             instrumentation.runOnMainSync { updateSave("Album", CarControls.AlbumState.WAITING) }
@@ -264,7 +275,9 @@ class ControlsSessionTest {
             instrumentation.runOnMainSync { updateSave("Album", CarControls.AlbumState.SAVED) }
             await("confirmed without changing track") { "SAVED_ALBUM" in buttons() }
             instrumentation.runOnMainSync {
+                player.setNow(sample.copy(album = "Delayed"))
                 player.setNow(sample.copy(album = "Owned"))
+                stale(CarControls.AlbumState.AVAILABLE)
                 updateSave("Album", CarControls.AlbumState.AVAILABLE)
             }
             await("saved album indicator") { "SAVED_ALBUM" in buttons() && "ADD_ALBUM" !in buttons() && "REMOVE_ALBUM" in buttons() }
@@ -296,7 +309,7 @@ class ControlsSessionTest {
                 assertEquals(300000L, inner.currentPosition)
                 player.setNow(sample.copy(controls = sample.controls!!.copy(seekable = false)))
             }
-            await("non-seekable song") { !seekEnabled() && buttons().toSet() == setOf("SHUFFLE", "REPEAT") + albumIds }
+            await("non-seekable song") { !seekEnabled() && buttons().toSet() == setOf("SHUFFLE", "REPEAT", "DIM_BACK_10", "DIM_FORWARD_10") + albumIds }
             instrumentation.runOnMainSync {
                 player.seekTo(1000)
                 player.setNow(sample.copy(progress = TrackProgress(0, 0)))
@@ -305,9 +318,9 @@ class ControlsSessionTest {
                 player.setUnreachable("Disconnected")
                 player.seekForward()
             }
-            await("offline controls") { buttons().isEmpty() && !seekEnabled() }
+            await("offline controls") { buttons() == dimmed && !seekEnabled() }
             instrumentation.runOnMainSync { player.setUnreachable(null); player.clearNow() }
-            await("no stale actions") { buttons().isEmpty() }
+            await("no stale actions") { buttons() == dimmed }
             instrumentation.runOnMainSync {
                 player.local = true
                 player.seekTo(12000)

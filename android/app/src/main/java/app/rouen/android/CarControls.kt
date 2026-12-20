@@ -45,6 +45,7 @@ abstract class CarControls : MediaLibrarySession.Callback {
         val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
         for (action in actions.keys) commands.add(SessionCommand(action, Bundle.EMPTY))
         if (albumController(session, controller)) for (album in albums) commands.add(album.command)
+        for (command in dimCommands.values) commands.add(command)
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
             .setAvailableSessionCommands(commands.build()).build()
     }
@@ -52,6 +53,8 @@ abstract class CarControls : MediaLibrarySession.Callback {
     override fun onCustomCommand(
         session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle
     ): ListenableFuture<SessionResult> {
+        // A delayed tap on a dim icon must stay inert even after the real action becomes available.
+        if (customCommand in dimCommands.values) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         val p = session.player
         albums.firstOrNull { it.command.customAction == customCommand.customAction }?.let {
             if (!albumController(session, controller) || !available(p, it)) return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
@@ -85,6 +88,16 @@ abstract class CarControls : MediaLibrarySession.Callback {
             BACK to Player.COMMAND_SEEK_BACK, FORWARD to Player.COMMAND_SEEK_FORWARD,
             SHUFFLE to Player.COMMAND_SET_SHUFFLE_MODE, REPEAT to Player.COMMAND_SET_REPEAT_MODE
         )
+
+        private val dimIcons = mapOf(
+            BACK to R.drawable.skip_back_10_dim, FORWARD to R.drawable.skip_forward_10_dim,
+            SHUFFLE to R.drawable.shuffle_off_dim, REPEAT to R.drawable.repeat_off_dim,
+            "skip" to R.drawable.album_skip_dim, "ban" to R.drawable.song_ban_dim,
+            "add" to R.drawable.album_add_dim, "remove" to R.drawable.album_exclude_dim
+        )
+        private val dimCommands = dimIcons.keys.associateWith {
+            SessionCommand("app.rouen.android.DIM_" + it.substringAfterLast('.').uppercase(), Bundle.EMPTY)
+        }
 
         private class Album(val action: String, val label: String, val icon: Int) {
             val command = SessionCommand(if (action == "ban") "app.rouen.android.BAN_SONG" else "app.rouen.android.${action.uppercase()}_ALBUM", Bundle.EMPTY)
@@ -149,13 +162,14 @@ abstract class CarControls : MediaLibrarySession.Callback {
                         // Losing the network during confirmation does not undo a sent save.
                         if (state != AlbumState.UNKNOWN || albumState != AlbumState.WAITING) albumState = state
                         publish()
-                        if (albumState == AlbumState.WAITING) retry(key, attempt)
+                        if (state == AlbumState.UNKNOWN || state == AlbumState.WAITING) retry(key, attempt, state)
                     }
                 }
             }
-            private fun retry(key: Triple<String, String, Boolean>, attempt: Int) {
+            private fun retry(key: Triple<String, String, Boolean>, attempt: Int, state: AlbumState = AlbumState.WAITING) {
                 // Roon can take three minutes to confirm or reject a library addition.
-                if (attempt < delays.size) handler.postDelayed({ lookup(key, attempt + 1) }, delays[attempt])
+                val delay = if (state == AlbumState.UNKNOWN) delays[minOf(attempt, 3)] else delays.getOrNull(attempt) ?: return
+                handler.postDelayed({ if (active && identity == key) lookup(key, attempt + 1) }, delay)
             }
             fun saveStatus(title: String, artist: String, state: AlbumState) {
                 val key = identity ?: return
@@ -203,16 +217,31 @@ abstract class CarControls : MediaLibrarySession.Callback {
     }
 
     private fun buttons(p: Player): List<CommandButton> = buildList {
+        fun dim(action: String, label: String) {
+            add(CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(dimIcons.getValue(action))
+                .setDisplayName("$label (unavailable)").setSessionCommand(dimCommands.getValue(action))
+                .setSlots(CommandButton.SLOT_OVERFLOW).build())
+        }
         fun button(action: String, icon: Int, label: String) {
             if (p.isCommandAvailable(actions.getValue(action))) {
                 add(CommandButton.Builder(icon).setDisplayName(label)
                     .setSessionCommand(SessionCommand(action, Bundle.EMPTY))
                     .setSlots(CommandButton.SLOT_OVERFLOW).build())
-            }
+            } else dim(action, label)
         }
         button(BACK, CommandButton.ICON_SKIP_BACK_10, "Back 10 seconds")
         button(FORWARD, CommandButton.ICON_SKIP_FORWARD_10, "Forward 10 seconds")
-        for (album in albums) if (available(p, album)) {
+        val addSlot = when (albumState) {
+            AlbumState.SAVED -> "saved"
+            AlbumState.SENDING, AlbumState.WAITING -> "saving"
+            else -> "add"
+        }
+        for (album in albums) {
+            if (album.action in listOf("add", "saved", "saving") && album.action != addSlot) continue
+            if (!available(p, album)) {
+                if (album.action == addSlot) dim("add", "Add album to Roon library") else dim(album.action, album.label)
+                continue
+            }
             add(CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(album.icon)
                 .setDisplayName(album.label).setSessionCommand(album.command)
                 .setSlots(CommandButton.SLOT_OVERFLOW).build())
