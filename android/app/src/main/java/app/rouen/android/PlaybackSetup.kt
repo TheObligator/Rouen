@@ -185,7 +185,7 @@ object PlaybackSetup {
 
     // Keep the installed companion in step even on future UI-only releases.
     internal fun needsResumeUpdate(installedVersion: Long) =
-        installedVersion < maxOf(201001146L, BuildConfig.VERSION_CODE.toLong())
+        installedVersion < maxOf(201001147L, BuildConfig.VERSION_CODE.toLong())
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)
@@ -207,7 +207,12 @@ object PlaybackSetup {
         val installed = info != null
         val available = installed && needsResumeUpdate(info!!.longVersionCode)
         val status = statusPayload(installed, info?.versionName, available, BuildConfig.VERSION_NAME, enabled(c))
-        return if (available) org.json.JSONObject(status).put("detail", PlaybackInstaller.status(c)).toString() else status
+        return when {
+            available -> org.json.JSONObject(status).put("detail", PlaybackInstaller.status(c)).toString()
+            info != null && PlaybackInstaller.updatedAutomatically(c, info) ->
+                org.json.JSONObject(status).put("automatic", true).toString()
+            else -> status
+        }
     }
 
     internal fun prompted(c: Context) {

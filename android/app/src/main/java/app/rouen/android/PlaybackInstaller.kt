@@ -47,6 +47,14 @@ internal object PlaybackInstaller {
         return p.getString("status", "").orEmpty()
     }
 
+    internal fun automaticInstall(automatic: Boolean, unattended: Boolean, installed: Long) =
+        automatic && unattended && installed == version.toLong()
+
+    // Match the actual installed APK. Reinstalling the same version must clear the claim.
+    fun updatedAutomatically(c: Context, info: android.content.pm.PackageInfo): Boolean =
+        info.longVersionCode == version.toLong() && info.lastUpdateTime > 0 &&
+            prefs(c).getLong("automaticUpdateTime", 0) == info.lastUpdateTime
+
     private fun state(c: Context, message: String) {
         prefs(c).edit().putInt("target", version).putString("status", message).apply()
         AppLog.line("PLAYER", message)
@@ -155,7 +163,7 @@ internal object PlaybackInstaller {
                 if (background && !automatic(c)) return false
                 if (background && !quiet(c, installer)) return true
                 state(c, "Installing Rouen Playback…")
-                check(p.edit().putInt("session", id).putInt("version", version).commit())
+                check(p.edit().putInt("session", id).putInt("version", version).putBoolean("unattended", background).commit())
                 session.commit(sender)
                 committed = true
             }
@@ -183,6 +191,7 @@ internal object PlaybackInstaller {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val automatic = intent.getBooleanExtra("automatic", false)
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            p.edit().putBoolean("unattended", false).apply()
             val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
             val a = screen.get()
             if (a != null && !a.isFinishing && !a.isDestroyed && confirm != null && (!automatic || !busy(c)) &&
@@ -200,7 +209,10 @@ internal object PlaybackInstaller {
                 if (status == PackageInstaller.STATUS_SUCCESS) {
                     // Pin only after replacement. Cancellation leaves the old APK trusted.
                     check(PlaybackSetup.trusted(c))
-                    AppLog.line("PLAYER", "Rouen Playback updated to ${BuildConfig.VERSION_NAME}")
+                    val info = c.packageManager.getPackageInfo(PLAYER, 0)
+                    val silent = automaticInstall(automatic, p.getBoolean("unattended", false), info.longVersionCode)
+                    p.edit().putLong("automaticUpdateTime", if (silent) info.lastUpdateTime else 0L).apply()
+                    AppLog.line("PLAYER", "Rouen Playback updated to ${BuildConfig.VERSION_NAME}" + if (silent) " automatically" else "")
                     val a = screen.get()
                     a?.runOnUiThread {
                         if (screen.get() === a && a is MainActivity && Prefs.server(a) != null) PlaybackSetup.start(a)

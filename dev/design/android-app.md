@@ -1725,12 +1725,15 @@ this." Asked, they chose:
   Defer while music plays. Android 14+ also checks that the player is no longer interacting with the user.
   Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
-  The t46 companion (201001146) includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
+  Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
+  The t47 companion (201001147) keeps the album add icon dimmed for albums in the Roon library.
+  The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
+  The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
   between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,
   faster paused-song resumes, offline PC resume, event-driven song changes, and byte-accurate stream
-  recovery. Keep installation manual because replacing the player stops playback.
+  recovery. Defer replacement during playback because installing stops the player.
 - **Preview to playback:** Keep the preview visible through the stream opening and the first matching live
   sample. Replace artwork when it arrives, and discard it for a different track or cover key.
 - **Resume:** Android Auto can show the last track from phone storage for the configured server while reconnecting.

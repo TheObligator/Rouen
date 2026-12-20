@@ -162,7 +162,7 @@ class ControlsSessionTest {
         lateinit var session: MediaLibrarySession
         lateinit var controller: MediaController
         val controls = object : CarControls() {
-            override fun checkAlbum(title: String, artist: String, done: (Boolean, Boolean) -> Unit) = done(true, true)
+            override fun checkAlbum(title: String, artist: String, done: (AlbumState) -> Unit) = done(AlbumState.AVAILABLE)
             override fun albumCommand(player: Player, action: String) =
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -211,6 +211,7 @@ class ControlsSessionTest {
         lateinit var player: RoonPlayer
         lateinit var session: MediaLibrarySession
         lateinit var controller: MediaController
+        lateinit var updateSave: (String, CarControls.AlbumState) -> Unit
         val albums = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<JSONObject>()
         val sample = RoonPlayer.Now("Song", "Band", "Album", TrackProgress(240000, 93000), null,
@@ -219,8 +220,9 @@ class ControlsSessionTest {
             inner = ExoPlayer.Builder(context).build()
             player = RoonPlayer(inner, { requests.add(it) }) { error("Unexpected control: $it") }
             val controls = object : CarControls() {
-                override fun checkAlbum(title: String, artist: String, done: (Boolean, Boolean) -> Unit) =
-                    done(true, title == "Album")
+                init { updateSave = { title, state -> saveChanged(title, "Band", state) } }
+                override fun checkAlbum(title: String, artist: String, done: (AlbumState) -> Unit) =
+                    done(if (title == "Album") AlbumState.AVAILABLE else AlbumState.SAVED)
                 override fun albumCommand(player: Player, action: String) =
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS)).also { albums.add(action) }
             }
@@ -257,9 +259,24 @@ class ControlsSessionTest {
             assertEquals(setOf(R.drawable.album_skip, R.drawable.album_add, R.drawable.album_exclude), icons.toSet())
             albumIds.forEach { tap(it) }
             await("album commands") { albums.toList() == listOf("skip", "add", "remove") }
-            instrumentation.runOnMainSync { player.setNow(sample.copy(album = "Owned")) }
-            await("library album") { "ADD_ALBUM" !in buttons() && "REMOVE_ALBUM" in buttons() }
+            instrumentation.runOnMainSync { updateSave("Album", CarControls.AlbumState.WAITING) }
+            await("pending confirmation") { "SAVING_ALBUM" in buttons() && "ADD_ALBUM" !in buttons() }
+            instrumentation.runOnMainSync { updateSave("Album", CarControls.AlbumState.SAVED) }
+            await("confirmed without changing track") { "SAVED_ALBUM" in buttons() }
+            instrumentation.runOnMainSync {
+                player.setNow(sample.copy(album = "Owned"))
+                updateSave("Album", CarControls.AlbumState.AVAILABLE)
+            }
+            await("saved album indicator") { "SAVED_ALBUM" in buttons() && "ADD_ALBUM" !in buttons() && "REMOVE_ALBUM" in buttons() }
+            val saved = controller.playbackState!!.customActions.single { it.action.endsWith(".SAVED_ALBUM") }
+            assertEquals(R.drawable.album_add_dim, saved.icon)
+            assertEquals("Album saved in Roon library", saved.name.toString())
+            tap("SAVED_ALBUM")
+            tap("ADD_ALBUM")
+            tap("SKIP_ALBUM")
+            await("only skip reaches the player") { albums.toList() == listOf("skip", "add", "remove", "skip") }
             instrumentation.runOnMainSync { player.setNow(sample) }
+            await("unsaved album") { "ADD_ALBUM" in buttons() && "SAVED_ALBUM" !in buttons() }
             val transport = PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
             assertEquals(transport, controller.playbackState!!.actions and transport)
             remote.seekTo(67000)

@@ -16,9 +16,25 @@ import com.google.common.util.concurrent.ListenableFuture
 /** Offer explicit buttons to car hosts that only render custom actions alongside play and track changes. */
 @OptIn(UnstableApi::class)
 abstract class CarControls : MediaLibrarySession.Callback {
-    protected abstract fun checkAlbum(title: String, artist: String, done: (Boolean, Boolean) -> Unit)
-    private var canSave = false
-    private var canExclude = false
+    enum class AlbumState {
+        UNKNOWN, UNAVAILABLE, AVAILABLE, SENDING, WAITING, SAVED;
+
+        companion object {
+            fun fromLibrary(state: String?, service: String? = null) = when (state) {
+                "in-library" -> SAVED
+                "waiting" -> WAITING
+                "none", "not-taken" -> if (service == "tidal" || service == "qobuz") AVAILABLE else UNAVAILABLE
+                else -> UNKNOWN
+            }
+        }
+    }
+
+    protected abstract fun checkAlbum(title: String, artist: String, done: (AlbumState) -> Unit)
+    private var albumState = AlbumState.UNKNOWN
+    private var onSave: ((String, String, AlbumState) -> Unit)? = null
+    protected fun saveChanged(title: String, artist: String, state: AlbumState) {
+        onSave?.invoke(title, artist, state)
+    }
     protected abstract fun albumCommand(player: Player, action: String): ListenableFuture<SessionResult>
 
     private fun albumController(session: MediaSession, controller: MediaSession.ControllerInfo) =
@@ -39,6 +55,8 @@ abstract class CarControls : MediaLibrarySession.Callback {
         val p = session.player
         albums.firstOrNull { it.command.customAction == customCommand.customAction }?.let {
             if (!albumController(session, controller) || !available(p, it)) return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+            // The platform drops disabled custom actions. These dimmed indicators never write.
+            if (it.action == "saved" || it.action == "saving") return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             return albumCommand(p, it.action)
         }
         val command = actions[customCommand.customAction]
@@ -74,6 +92,8 @@ abstract class CarControls : MediaLibrarySession.Callback {
         private val albums = listOf(
             Album("skip", "Skip album", R.drawable.album_skip),
             Album("add", "Add album to Roon library", R.drawable.album_add),
+            Album("saved", "Album saved in Roon library", R.drawable.album_add_dim),
+            Album("saving", "Saving album to Roon library", R.drawable.album_add_dim),
             Album("remove", "Remove album and exclude from radio", R.drawable.album_exclude)
         )
 
@@ -82,7 +102,12 @@ abstract class CarControls : MediaLibrarySession.Callback {
     private fun available(p: Player, album: Album): Boolean {
         val r = p as? RoonPlayer ?: return false
         if (!r.albumReady || (r.local && album.action == "add")) return false
-        if (album.action == "add" && !canSave || album.action == "remove" && !canExclude) return false
+        when (album.action) {
+            "add" -> if (albumState != AlbumState.AVAILABLE) return false
+            "saved" -> if (albumState != AlbumState.SAVED) return false
+            "saving" -> if (albumState != AlbumState.SENDING && albumState != AlbumState.WAITING) return false
+            "remove" -> if (albumState == AlbumState.UNKNOWN) return false
+        }
         val md = p.mediaMetadata
         return !md.albumTitle.isNullOrBlank() && !md.artist.isNullOrBlank()
     }
@@ -92,20 +117,20 @@ abstract class CarControls : MediaLibrarySession.Callback {
     fun detach() {
         detachListener?.invoke()
         detachListener = null
-        canSave = false
-        canExclude = false
+        onSave = null
+        albumState = AlbumState.UNKNOWN
     }
 
     fun replacePlayer(session: MediaSession, replacement: RoonPlayer) {
         val previous = session.player
         val same = previous is RoonPlayer && previous.local == replacement.local &&
             replacement.snapshot()?.sameSong(previous.snapshot()) == true
-        val carry = if (same) canSave to canExclude else null
+        val carry = if (same) albumState else AlbumState.UNKNOWN
         session.setPlayer(replacement)
         attach(session, carry)
     }
 
-    fun attach(session: MediaSession, carry: Pair<Boolean, Boolean>? = null) {
+    fun attach(session: MediaSession, carry: AlbumState = AlbumState.UNKNOWN) {
         detach()
         var active = true
         val player = session.player
@@ -113,6 +138,33 @@ abstract class CarControls : MediaLibrarySession.Callback {
             private var last: List<CommandButton>? = null
             private var identity: Triple<String, String, Boolean>? = null
             private var generation = 0
+            private val handler = android.os.Handler(player.applicationLooper)
+            private val delays = longArrayOf(2000, 5000, 15000, 60000, 105000)
+            private fun lookup(key: Triple<String, String, Boolean>, attempt: Int = 0) {
+                val request = ++generation
+                checkAlbum(key.first, key.second) { state ->
+                    if (active && generation == request && session.player === player) {
+                        // Losing the network during confirmation does not undo a sent save.
+                        if (state != AlbumState.UNKNOWN || albumState != AlbumState.WAITING) albumState = state
+                        publish()
+                        if (albumState == AlbumState.WAITING) retry(key, attempt)
+                    }
+                }
+            }
+            private fun retry(key: Triple<String, String, Boolean>, attempt: Int) {
+                // Roon can take three minutes to confirm or reject a library addition.
+                if (attempt < delays.size) handler.postDelayed({ lookup(key, attempt + 1) }, delays[attempt])
+            }
+            fun saveStatus(title: String, artist: String, state: AlbumState) {
+                val key = identity ?: return
+                if (!active || key.first != title || key.second != artist || key.third) return
+                ++generation
+                cancelRetry()
+                albumState = state
+                publish()
+                if (state == AlbumState.WAITING) retry(key, 0)
+            }
+            fun cancelRetry() = handler.removeCallbacksAndMessages(null)
             fun update() {
                 if (!active || session.player !== player) return
                 val md = player.mediaMetadata
@@ -121,16 +173,9 @@ abstract class CarControls : MediaLibrarySession.Callback {
                     Triple(md.albumTitle.toString(), md.artist.toString(), r.local) else null
                 if (identity != key) {
                     identity = key
-                    val request = ++generation
-                    canSave = request == 1 && key != null && carry?.first == true
-                    canExclude = request == 1 && key != null && carry?.second == true
-                    if (key != null) checkAlbum(key.first, key.second) { online, discovery ->
-                        if (active && generation == request && session.player === player) {
-                            canSave = discovery
-                            canExclude = online
-                            publish()
-                        }
-                    }
+                    cancelRetry()
+                    albumState = if (generation == 0 && key != null) carry else AlbumState.UNKNOWN
+                    if (key == null) ++generation else lookup(key)
                 }
                 publish()
             }
@@ -145,8 +190,10 @@ abstract class CarControls : MediaLibrarySession.Callback {
             override fun onRepeatModeChanged(repeatMode: Int) = update()
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = update()
         }
+        onSave = listener::saveStatus
         detachListener = {
             active = false
+            listener.cancelRetry()
             player.removeListener(listener)
         }
         player.addListener(listener)

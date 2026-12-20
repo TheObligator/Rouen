@@ -22,8 +22,9 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001143L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001144L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001145L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001146L, BuildConfig.VERSION_CODE.toLong())))
-        if (BuildConfig.VERSION_CODE >= 201001146) {
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001146L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001147L, BuildConfig.VERSION_CODE.toLong())))
+        if (BuildConfig.VERSION_CODE >= 201001147) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
     }
@@ -49,6 +50,14 @@ class UpdatePlaybackTest {
         assertFalse(auto(allowed = false))
         assertFalse(auto(owner = false))
         assertFalse(auto(approval = true))
+    }
+
+    @Test fun onlySuccessfulUnattendedUpdatesOfThisVersionCanBeReportedAsAutomatic() {
+        val current = BuildConfig.VERSION_CODE.toLong()
+        assertTrue(PlaybackInstaller.automaticInstall(true, true, current))
+        assertFalse(PlaybackInstaller.automaticInstall(true, false, current))
+        assertFalse(PlaybackInstaller.automaticInstall(false, true, current))
+        assertFalse(PlaybackInstaller.automaticInstall(true, true, current - 1))
     }
 
     @Test fun companionStatusPayloadReportsInstalledAndAvailability() {

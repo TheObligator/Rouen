@@ -98,13 +98,20 @@ class CarLibrary(
         else f.setException(IllegalStateException("no session item"))
     }
 
-    override fun checkAlbum(title: String, artist: String, done: (Boolean, Boolean) -> Unit) {
+    override fun checkAlbum(title: String, artist: String, done: (AlbumState) -> Unit) {
         browse.execute {
-            val reply = runCatching {
+            val state = runCatching {
+                val a = api() ?: return@runCatching AlbumState.UNKNOWN
+                val path = "/api/library/add?title=${android.net.Uri.encode(title)}&artist=${android.net.Uri.encode(artist)}"
+                val status = a.get(path, 5000).takeIf { it.code == 200 }?.json()?.optString("state")
+                val known = AlbumState.fromLibrary(status)
+                if (known != AlbumState.UNAVAILABLE) return@runCatching known
+                // A radio offer can outlive a save. Consult it only for unsaved albums.
                 val body = JSONObject().put("title", title).put("artist", artist).put("action", "service")
-                api()?.post("/api/radio/album", body, 5000)?.takeIf { it.code == 200 }?.json()
-            }.getOrNull()
-            main.post { done(reply != null, reply?.optString("service") in setOf("qobuz", "tidal")) }
+                val reply = a.post("/api/radio/album", body, 5000).takeIf { it.code == 200 }?.json()
+                AlbumState.fromLibrary(status, reply?.optString("service"))
+            }.getOrDefault(AlbumState.UNKNOWN)
+            main.post { done(state) }
         }
     }
 
@@ -126,7 +133,9 @@ class CarLibrary(
             finish(local.advanceAlbum(key, false))
             return f
         }
+        if (action == "add") saveChanged(title, artist, AlbumState.SENDING)
         taps.execute {
+            var saved = AlbumState.UNKNOWN
             val ok = runCatching {
                 val a = api() ?: return@runCatching false
                 val body = JSONObject().put("title", title).put("artist", artist)
@@ -135,14 +144,19 @@ class CarLibrary(
                     val service = send("service")?.optString("service", "").orEmpty()
                     if (service != "tidal" && service != "qobuz") return@runCatching false
                     body.put("service", service).put("roon_only", true)
-                    a.post("/api/library/add", body, 30000).json()?.optBoolean("ok") == true
+                    val result = a.post("/api/library/add", body, 30000).json()
+                    saved = AlbumState.fromLibrary(result?.optString("state"))
+                    result?.optBoolean("ok") == true && (saved == AlbumState.SAVED || saved == AlbumState.WAITING)
                 } else if (key != null) send("block")?.optBoolean("ok") == true
                 else {
                     body.put("zone", phoneZone(a) ?: return@runCatching false)
                     send(if (action == "skip") "skip" else "remove")?.optBoolean("ok") == true
                 }
             }.getOrDefault(false)
-            main.post { finish(ok && (key == null || action == "add" || local.advanceAlbum(key, true))) }
+            main.post {
+                if (action == "add") saveChanged(title, artist, if (ok) saved else AlbumState.AVAILABLE)
+                finish(ok && (key == null || action == "add" || local.advanceAlbum(key, true)))
+            }
         }
         return f
     }

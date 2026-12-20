@@ -176,12 +176,16 @@ window.RouenPhone.playbackUpdateInstall = function () { window.__pbAsked++; retu
       window.__pb = { installed: true, version: "2.1.1-t37", available: false, bundled: "2.1.1-t37", enabled: true };
       window.__rouenPhoneChanged();
       T("after", [name.textContent, btn.textContent, btn.disabled, btn.classList.contains("is-update-ready"), note.classList.contains("hidden")]);
+      window.__pb.automatic = true;
+      window.__rouenPhoneChanged();
+      T("automatic", [note.textContent, !note.classList.contains("hidden")]);
     `,
   });
   harness.assertNoPageError(assert, r);
   assert.deepEqual(r.before, [true, "Rouen Playback v2.1.1-t19", "Update to v2.1.1-t37", false, true, true]);
   assert.equal(r.asked, 1);
   assert.deepEqual(r.after, ["Rouen Playback v2.1.1-t37", "Up to date", true, false, true]);
+  assert.deepEqual(r.automatic, ["Updated automatically.", true]);
 });
 
 // v1.9.72-t34: the download folder of the owner's choosing (§4.19). The owner, 2026-10-30: "Unable to choose the folder

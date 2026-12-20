@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t47] — 2026-12-19
+
+- Keep the Save Album icon visible and greyed out in Android Auto when the album is already in your Roon library or a save is pending. Prevent repeat saves.
+- Show “Updated automatically” in Updates & Logging after Rouen verifies an unattended companion update.
+
 ## [2.1.1-t46] — 2026-12-19
 
 - Change the song title, cover and controls with the audio. Prepare queued items in advance and refresh the next song’s cache as audio arrives. Keep speculative file downloads within the Wi-Fi setting and prioritize manual downloads.
