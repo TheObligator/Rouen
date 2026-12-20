@@ -10918,7 +10918,7 @@ const albumDiscovery = require("./lib/radio-discovery").createDiscovery({
   pool: async () => albumIndex.albums.length ? albumIndex.albums : (await pickRandomAlbums(1)).albums,
   find: findSharedAlbum, recent: cutoff => labelsDb ? playedAlbumKeysSince(cutoff) : new Set(),
   genres: albumGenresBest, listenKey, queue: peekQueueRaw, active: id => radioZones.has(id),
-  append: id => radioTopUp(id, "queue", true), remove: (zoneId, ids) => roonDirect.queueEdit?.edit({ zoneId, action: "remove", ids }),
+  playAlbumByOffset, append: id => radioTopUp(id, "queue", true), remove: (zoneId, ids) => roonDirect.queueEdit?.edit({ zoneId, action: "remove", ids }),
   transport: () => core.services.RoonApiTransport, byImage: (image, title) => albumIndex.albums.find(a => a.image_key === image && a.title === title),
 });
 albumDiscovery.routes(app);

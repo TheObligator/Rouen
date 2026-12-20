@@ -1726,7 +1726,7 @@ this." Asked, they chose:
   Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t49 companion (201001149) follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t51 companion (201001151) keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -1874,7 +1874,7 @@ t27.
 The song view offers album actions with a record behind each symbol. They request
 Media3 overflow slots and reserve both track controls to keep the compact view
 focused on playback. Android Auto chooses the final layout. There is no separate browse folder.
-Skip advances once. Remove excludes the album from household Random Album Radio and
+Skip advances once. At the queue end it tries another library album or completed download without enabling radio. Remove excludes the album from household Random Album Radio and
 removes its remaining tracks. Add sends a discovery to the device profile's Roon library.
 Online discovery uses the phone's Roon zone as in §4.23. Downloaded playback can skip
 offline and needs a server connection to persist an exclusion.

@@ -9,7 +9,7 @@ object LocalQueue {
     fun albumPositions(start: Int, count: Int, key: String, remove: Boolean, keyAt: (Int) -> String?): List<Int> {
         if (start !in 0 until count || keyAt(start) != key) return emptyList()
         if (remove) return (count - 1 downTo start).filter { keyAt(it) == key }
-        return listOf((start + 1 until count).firstOrNull { keyAt(it) != key } ?: count)
+        return listOfNotNull((start + 1 until count).firstOrNull { keyAt(it) != key })
     }
 
     /**

@@ -130,7 +130,19 @@ class CarLibrary(
         val artist = md.artist?.toString().orEmpty()
         val key = if (local.on) local.state().optString("key") else null
         if (key != null && action == "skip") {
-            finish(local.advanceAlbum(key, false))
+            if (local.advanceAlbum(key, false)) finish(true)
+            else localTaps.execute {
+                val next = runCatching {
+                    val candidate = PlaybackBridge.albums(context).filter { it.state == "done" && it.key != key }.randomOrNull()
+                    candidate?.let { PlaybackBridge.albums(context, it.key).firstOrNull() }
+                }.getOrNull()
+                val cover = next?.coverBytes()
+                main.post {
+                    finish(local.on && local.state().optString("key") == key &&
+                        (local.advanceAlbum(key, false) || (next != null && local.add(next, null, false, cover) &&
+                            local.advanceAlbum(key, false))))
+                }
+            }
             return f
         }
         if (action == "add") saveChanged(title, artist, AlbumState.SENDING)

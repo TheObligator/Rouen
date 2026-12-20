@@ -54,13 +54,21 @@ test("stale requests and failed persistence cannot edit the queue", async () => 
   assert.deepEqual(events, []);
 });
 
-test("last album stops when radio is off, and no listening history falls back to the library", async () => {
+test("skip queues one different library album when radio is off", async () => {
   const { opts, body, events, queue } = fixture();
-  queue.pop();
+  const next = queue.pop();
+  opts.pool = () => [{ title: "Record", subtitle: "New" }, { title: "Next", subtitle: "Known" }];
+  opts.playAlbumByOffset = (_, zone, mode, track, candidate, valid) => {
+    assert.equal(mode, "queue");
+    assert.equal(candidate.title, "Next");
+    assert.ok(valid());
+    queue.push(next);
+  };
   opts.seeds = () => [];
   const radio = createDiscovery(opts);
   await radio.act({ ...body, action: "skip" });
-  assert.deepEqual(events, ["stop"]);
+  assert.deepEqual(events, [3]);
+  opts.pool = () => [{ title: "Next", subtitle: "Known" }];
   assert.equal((await radio.pick("z")).title, "Next");
 });
 
@@ -104,4 +112,12 @@ test("a failed artist screen never lets an unchecked discovery through", async (
   opts.resolve = async () => { calls++; };
   assert.equal((await createDiscovery(opts).pick("z")).title, "Next");
   assert.equal(calls, 0);
+});
+
+test("skip leaves the current song alone without an alternative", async () => {
+  const { opts, body, events, queue } = fixture();
+  queue.pop();
+  opts.pool = () => [{ title: "Record", subtitle: "New" }];
+  await assert.rejects(createDiscovery(opts).act({ ...body, action: "skip" }), /No next album/);
+  assert.deepEqual(events, []);
 });

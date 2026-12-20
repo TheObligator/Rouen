@@ -161,8 +161,7 @@ class LocalPlay(
         }
         if (positions.isEmpty()) return false
         if (remove) positions.forEach { p.removeMediaItem(it) }
-        else if (positions.first() < p.mediaItemCount) p.seekTo(positions.first(), 0L)
-        else p.removeMediaItems(start, p.mediaItemCount)
+        else p.seekTo(positions.first(), 0L)
         return true
     }
 

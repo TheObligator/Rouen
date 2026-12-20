@@ -14,7 +14,7 @@ class LocalQueueTest {
         assertEquals(listOf(3), positions(1, false))
         assertEquals(listOf(4, 2, 1), positions(1, true))
         assertTrue(positions(3, true).isEmpty())
-        assertEquals(listOf(queue.size), positions(4, false))
+        assertTrue(positions(4, false).isEmpty())
     }
 
 
