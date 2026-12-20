@@ -97,11 +97,15 @@ abstract class CarControls : MediaLibrarySession.Callback {
     }
 
     fun replacePlayer(session: MediaSession, replacement: RoonPlayer) {
+        val previous = session.player
+        val same = previous is RoonPlayer && previous.local == replacement.local &&
+            replacement.snapshot()?.sameSong(previous.snapshot()) == true
+        val carry = if (same) canSave to canExclude else null
         session.setPlayer(replacement)
-        attach(session)
+        attach(session, carry)
     }
 
-    fun attach(session: MediaSession) {
+    fun attach(session: MediaSession, carry: Pair<Boolean, Boolean>? = null) {
         detach()
         var active = true
         val player = session.player
@@ -118,8 +122,8 @@ abstract class CarControls : MediaLibrarySession.Callback {
                 if (identity != key) {
                     identity = key
                     val request = ++generation
-                    canSave = false
-                    canExclude = false
+                    canSave = request == 1 && key != null && carry?.first == true
+                    canExclude = request == 1 && key != null && carry?.second == true
                     if (key != null) checkAlbum(key.first, key.second) { online, discovery ->
                         if (active && generation == request && session.player === player) {
                             canSave = discovery

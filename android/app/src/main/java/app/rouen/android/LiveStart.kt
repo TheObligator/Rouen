@@ -49,10 +49,25 @@ internal class LiveStart(
         val next = warming ?: return false
         val cmd = pending ?: return false
         if (!confirmed() || next.playbackState != Player.STATE_READY) return false
+        if (songs.preloadedNext(sessionId(), cmd.opt("queued")) &&
+            next.mediaItemCount > 1 && next.getMediaItemAt(1).mediaId == "rouen-session-${cmd.opt("queued")}") {
+            return advance(next, cmd)
+        }
         val offset = songs.bufferedNext(sessionId(), sessionOrigin(), next.currentPosition, next.bufferedPosition)
             ?: return false
         next.seekTo(offset)
         handOver(next, cmd.put("play", true), (offset - cmd.optLong("position") - origin).coerceAtLeast(0L))
+        return true
+    }
+
+    private fun advance(next: ExoPlayer, cmd: JSONObject): Boolean {
+        val queued = cmd.opt("queued") ?: return false
+        next.seekTo(1, 0L)
+        next.removeMediaItems(0, 1)
+        cmd.remove("queued")
+        cmd.put("session", queued).put("origin", 0L).put("position", 0L).put("crossed", true)
+        correction = 0
+        handOver(next, cmd.put("play", true), 0L)
         return true
     }
 
@@ -165,6 +180,10 @@ internal class LiveStart(
             val failed = next.playerError != null && (!empty || elapsed - (emptySince ?: elapsed) >= 2000L)
             val fileLeft = (if (local.duration > 0) local.duration else duration) - local.currentPosition
             remaining = track.length - track.position - played
+            if (matched && local.playWhenReady && local.playbackState == Player.STATE_ENDED &&
+                remaining <= 350 && cmd.has("queued") && next.mediaItemCount > 1 &&
+                next.getMediaItemAt(1).mediaId == "rouen-session-${cmd.opt("queued")}" &&
+                next.duration > 0 && kotlin.math.abs(next.duration - at) <= 350 && advance(next, cmd)) return
             if (matched && local.playWhenReady && local.playbackState == Player.STATE_ENDED &&
                 next.playbackState == Player.STATE_READY && offset != null && next.bufferedPosition + 250 >= at) {
                 if (kotlin.math.abs(next.currentPosition - at) > 40) next.seekTo(at)

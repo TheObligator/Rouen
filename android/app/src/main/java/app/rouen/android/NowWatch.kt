@@ -34,7 +34,12 @@ internal class NowWatch(private val read: (String) -> JSONObject?) {
                         if (!pending.isDone) pending.complete(read(after))
                     }
                     // The server replies on a song change or with a fresh position after five seconds.
-                    7000L
+                    // A long poll can miss an event. Near the expected end,
+                    // refresh explicitly instead of waiting out its heartbeat.
+                    val progress = TrackProgress.fromRoon(sample)
+                    val left = progress.durationMs - progress.positionMs
+                    if (sample.optString("state") == "playing" && progress.durationMs > 0 && left <= 5000)
+                        left.coerceAtLeast(500L) else 7000L
                 }
             }
             return pending.get(delay, TimeUnit.MILLISECONDS)

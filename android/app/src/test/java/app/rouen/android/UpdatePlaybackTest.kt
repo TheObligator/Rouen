@@ -21,10 +21,19 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001142L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001143L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001144L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001145L, BuildConfig.VERSION_CODE.toLong())))
-        if (BuildConfig.VERSION_CODE >= 201001145) {
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001145L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001146L, BuildConfig.VERSION_CODE.toLong())))
+        if (BuildConfig.VERSION_CODE >= 201001146) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
+    }
+
+    @Test fun silentGapsAndLostCompanionContactDoNotCountAsIdle() {
+        for (state in listOf(null, "starting", "buffering", "playing", "handoff", "car", "grace"))
+            assertFalse(PlaybackInstaller.idle(false, state, true))
+        assertFalse(PlaybackInstaller.idle(true, "idle", true))
+        assertTrue(PlaybackInstaller.idle(false, "idle", true))
+        assertTrue(PlaybackInstaller.idle(false, null, false))
     }
 
     @Test fun automaticUpdateRequiresAnOlderInstalledCompanionAndAndroidApproval() {

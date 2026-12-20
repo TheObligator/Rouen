@@ -65,6 +65,8 @@ class PhoneLink(
     private val pending = AtomicReference<JSONObject?>(null)
     private val pendingSeek = AtomicReference<JSONObject?>(null)
     private val reports: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-state").apply { isDaemon = true } }
+    // Keep transport serialized. A library setting or seek must not occupy its queue.
+    private val settings: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-media").apply { isDaemon = true } }
     private val controls: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-control").apply { isDaemon = true } }
     private val housekeeping: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-bg").apply { isDaemon = true } }
     private val catchups = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-catchup").apply { isDaemon = true } }
@@ -112,6 +114,7 @@ class PhoneLink(
         watch.close()
         covers.shutdownNow()
         reports.shutdownNow()
+        settings.shutdownNow()
         controls.shutdownNow()
         housekeeping.shutdownNow()
         catchups.shutdownNow()
@@ -172,7 +175,7 @@ class PhoneLink(
         if (action.optString("op") == "seek") {
             val had = pendingSeek.getAndSet(action) != null
             if (had) return
-            submit(controls) {
+            submit(settings) {
                 val latest = pendingSeek.getAndSet(null) ?: return@submit
                 try {
                     val r = api.post("/api/phone/media", identify(latest), REQUEST_MS)
@@ -183,7 +186,7 @@ class PhoneLink(
             }
             return
         }
-        submit(controls) {
+        submit(settings) {
             try {
                 val r = api.post("/api/phone/media", identify(action), REQUEST_MS)
                 if (r.code != 200) Log.w(TAG, "media command: HTTP ${r.code}")
@@ -195,6 +198,7 @@ class PhoneLink(
 
     /** Never replay a skip after reconnecting. A lost response may already have changed the queue. */
     internal fun skip(request: SkipGuard.Request, rejected: (Boolean) -> Unit) {
+        pendingSeek.set(null)
         submit(controls) {
             if (!running || request.cancelled) return@submit
             if (!request.sendable(SystemClock.elapsedRealtime())) {
@@ -202,13 +206,15 @@ class PhoneLink(
                 return@submit
             }
             val cursor = after
-            val body = identify().put("op", request.op)
+            val body = identify().put("op", request.op).put("operation", request.operation)
+            ResumeTrace.record("Dispatch ${request.operation} after ${SystemClock.elapsedRealtime() - request.started} ms")
             request.track?.let { body.put("track", it) }
             try {
                 val r = api.post("/api/phone/control", body, 5000)
                 val ms = SystemClock.elapsedRealtime() - request.started
                 ResumeTrace.record("${request.op} HTTP ${r.code} after $ms ms")
                 if (!running) return@submit
+                if (r.code == 200) request.accepted = true
                 if (r.code != 200) {
                     val changed = r.code == 409 && r.json()?.optBoolean("changed") == true
                     if (r.code == 409 && !changed) verifySession()
@@ -219,6 +225,16 @@ class PhoneLink(
                 if (!running) return@submit
                 ResumeTrace.record("${request.op} reply lost: ${e.javaClass.simpleName}")
                 host.onUnreachable()
+                submit(catchups) {
+                    val ask = identify().put("op", "outcome").put("operation", request.operation)
+                    val reply = runCatching { api.post("/api/phone/control", ask, 2000).json() }.getOrNull()
+                    val outcome = reply?.optString("outcome") ?: "unknown"
+                    ResumeTrace.record("Skip ${request.operation} resolved as $outcome")
+                    if (running && !request.cancelled) {
+                        if (outcome == "rejected") rejected(false)
+                        else if (outcome == "accepted" || outcome == "pending") request.accepted = true
+                    }
+                }
             }
             watch.refresh()
             catchUp(cursor)
@@ -354,7 +370,17 @@ class PhoneLink(
         after = if (j.has("seq")) maxOf(last, j.optLong("seq", last)) else last
     }
 
-    fun streamOpened() = watch.refresh()
+    private val sampleGeneration = java.util.concurrent.atomic.AtomicLong()
+    fun streamOpened() {
+        sampleGeneration.incrementAndGet()
+        watch.refresh()
+    }
+
+    fun reconcileSkip() {
+        // Read the outstanding commands without replaying the current session.
+        watch.refresh()
+        catchUp(after)
+    }
 
     private fun readNow(after: String? = null): JSONObject? {
         if (!running) return null
@@ -370,14 +396,21 @@ class PhoneLink(
 
     private fun nowLoop() {
         var answer: JSONObject? = null
+        var generation = sampleGeneration.get()
         try {
             while (running) {
                 if (!host.sessionOpen()) {
                     answer = watch.next(null, idle = true)
                     continue
                 }
+                if (generation != sampleGeneration.get()) answer = null
+                generation = sampleGeneration.get()
                 val sample = answer ?: readNow()
                 if (!running) return
+                if (generation != sampleGeneration.get()) {
+                    answer = null
+                    continue
+                }
                 if (sample != null && host.sessionOpen()) showNow(sample)
                 answer = watch.next(sample)
             }

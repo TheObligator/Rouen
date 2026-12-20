@@ -54,12 +54,23 @@ internal class ResumeStart {
 internal object ResumeTrace {
     private val lines = ArrayDeque<String>()
     private var enabled = false
+    private var storage: android.content.SharedPreferences? = null
+    @Synchronized fun restore(context: android.content.Context) {
+        val prefs = context.getSharedPreferences("playback-trace", 0)
+        storage = prefs
+        enabled = prefs.getBoolean("enabled", false)
+        if (enabled) {
+            lines.addAll(prefs.getString("recent", "").orEmpty().lines().filter { it.isNotBlank() }.takeLast(99))
+            record("Playback process started ${BuildConfig.VERSION_NAME}")
+        }
+    }
 
     @Synchronized fun enabled() = if (PlaybackBridge.standalone) enabled else AppLog.on
 
     @Synchronized fun enable(on: Boolean) {
         enabled = on
         if (!on) lines.clear()
+        storage?.edit()?.putBoolean("enabled", on)?.putString("recent", snapshot())?.apply()
     }
 
     @Synchronized fun record(event: String) {
@@ -70,6 +81,7 @@ internal object ResumeTrace {
         if (!enabled) return
         if (lines.size == 100) lines.removeFirst()
         lines.addLast("${android.os.SystemClock.elapsedRealtime()} $event")
+        storage?.edit()?.putString("recent", snapshot())?.apply()
     }
 
     @Synchronized fun snapshot() = lines.joinToString("\n")

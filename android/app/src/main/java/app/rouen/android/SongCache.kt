@@ -12,13 +12,24 @@ internal object SongCache {
         fun song(index: Int): LastTrack? {
             val row = items.optJSONObject(index) ?: return null
             val t = LastTrack(row.optString("title"), row.optString("subtitle"), row.optString("album"),
-                row.optLong("length") * 1000L, 0, if (row.isNull("image_key")) "" else row.optString("image_key"))
+                row.optLong("length") * 1000L, 0, if (row.isNull("image_key")) "" else row.optString("image_key"),
+                if (row.isNull("queue_item_id")) "" else row.optString("queue_item_id"))
             return t.takeIf { it.title.isNotBlank() && it.artist.isNotBlank() && it.album.isNotBlank() }
         }
         val first = song(0) ?: return null
+        if (current.occurrence.isNotEmpty() && first.occurrence.isNotEmpty() && current.occurrence != first.occurrence) return null
         if (!current.matches(first) || (first.length > 0 && current.length > 0 &&
             kotlin.math.abs(first.length - current.length) > 3000)) return null
-        return (1..2).mapNotNull(::song)
+        // Preserve duplicate recordings at distinct queue positions. A stale
+        // or incomplete first successor must never promote the second one.
+        val result = mutableListOf<LastTrack>()
+        val seen = mutableSetOf(first.occurrence)
+        for (i in 1..2) {
+            val row = song(i) ?: break
+            if (row.occurrence.isNotEmpty() && !seen.add(row.occurrence)) break
+            result.add(row)
+        }
+        return result
     }
 
     // Manual albums live in separate storage. Only the active album may

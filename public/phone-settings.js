@@ -234,7 +234,7 @@
     pbBtn.disabled = !p.available;
     pbBtn.classList.toggle("is-update-ready", !!p.available);
     pbBtn.textContent = p.available ? ("Update" + (p.bundled ? " to v" + p.bundled : "")) : "Up to date";
-    pbNote.textContent = p.available ? "Update the separate player for the latest streaming and Android Auto fixes. Updating stops playback." : "";
+    pbNote.textContent = p.available ? (p.detail || "Update the separate player for the latest streaming and Android Auto fixes. Updating stops playback.") : "";
     pbNote.classList.toggle("hidden", !p.available);
   }
 

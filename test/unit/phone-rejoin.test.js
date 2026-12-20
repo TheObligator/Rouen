@@ -38,6 +38,9 @@ for (const fmt of ["flac","ogg"]) test("a " + fmt + " rejoin decodes independent
   assert.ok(ms >= 21800 && ms <= 23000);
   assert.ok(offset > audio.length/3);
   const all = await render(index,audio,ms,0);
+  assert.equal(index.size(ms, audio.length, true), all.length);
+  assert.ok(index.size(ms, audio.length, false) >= all.length);
+  assert.equal((await render(index,audio,ms,all.length)).length, 0);
   for (const n of [8,719,Math.floor(all.length*0.85)]) {
     const retry = await render(index,audio,ms,n);
     assert.ok(retry.equals(all.subarray(n)));

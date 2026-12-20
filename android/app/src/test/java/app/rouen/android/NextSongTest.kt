@@ -12,6 +12,20 @@ class NextSongTest {
         JSONObject().put("session", session).put("state", state).put("position", position)
     private fun info(session: Int = 25, start: Long = 180025) =
         JSONObject().put("session", session).put("boundary", 180025).put("start", start)
+    @Test fun nearEndDoesNotHoldTheTitleForFiveSeconds() {
+        assertTrue(next.defer(25, one.copy(position = 179700), two, 100))
+        assertFalse(next.report(report(179700), 100))
+        assertFalse(next.report(report(179700, state = "paused"), 7100))
+        assertTrue(next.report(report(180000), 7400))
+    }
+
+    @Test fun delayedDecoderInformationStillAppliesWhileOldSongIsAudible() {
+        val request = arm()
+        assertFalse(next.report(report(175000), 5100))
+        assertNotNull(next.accept(request, info(), 0, 5200))
+        assertTrue(next.report(report(180025), 10125))
+    }
+
     private fun arm(): Long {
         assertTrue(next.defer(25, one, two, 100))
         val body = report()
@@ -62,6 +76,38 @@ class NextSongTest {
         assertTrue(next.report(report(180025), 102000))
     }
 
+    @Test fun titleAfterTheItemChangedIsNeverHeldAgainstTheOldSong() {
+        arm()
+        next.itemChanged(26)
+        assertFalse(next.defer(26, one, one, 100))
+        assertFalse(next.defer(26, one, two, 200))
+        assertFalse(next.waiting)
+        assertTrue(next.defer(26, two.copy(position = 221000), one.copy(position = 0), 210000))
+    }
+
+    @Test fun timingAloneCanChangeDisplayButCannotWriteTheCache() {
+        val token = arm()
+        assertNull(next.accept(token, info().put("timingOnly", true), 0, 200))
+        assertNull(next.snapshot(500))
+        assertNull(next.bufferedNext(25, 0, 170000, 178000))
+        assertFalse(next.report(report(180024), 9500))
+        assertTrue(next.report(report(180025), 9501))
+    }
+
+    @Test fun aQueuedItemUsesItsOwnDecoderAndRechecksTheSnapshot() {
+        val token = arm()
+        val item = next.accept(token, info(26, 0), 0, 200)
+        assertNotNull(item)
+        assertNull(next.snapshot(201))
+        assertEquals(item, next.snapshot(2200))
+        assertFalse(next.report(report(180025), 10200))
+        assertFalse(next.entering(25))
+        assertTrue(next.entering(26))
+        assertFalse(next.entering(27))
+        next.clear()
+        assertNull(next.snapshot(15000))
+    }
+
     @Test fun separatePreloadStartsAtZeroAndInvalidOffsetsAreRejected() {
         val token = arm()
         assertNull(next.accept(token, info(26), 60000, 200))
@@ -95,7 +141,7 @@ class NextSongTest {
             assertFalse(next.report(body, 3000))
             assertFalse(body.has("cache_next"))
         }
-        assertTrue(next.report(report(), 5100))
+        assertTrue(next.report(report(180000), 5100))
         assertNull(next.accept(token, info(), 0, 5101))
         assertFalse(next.defer(25, one, two, 5102))
     }

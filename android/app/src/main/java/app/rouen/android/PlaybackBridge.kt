@@ -223,6 +223,7 @@ class PlaybackBridge : ContentProvider() {
     }
 
     private fun control(c: Context, method: String, data: Bundle): String {
+        if (method == "installState") return PlayerService.installState
         if (method == "resumeTrace") return ResumeTrace.snapshot()
         if (method == "resumeLogging") {
             ResumeTrace.enable(data.getString("arg0") == "true")

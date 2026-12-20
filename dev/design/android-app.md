@@ -1725,7 +1725,7 @@ this." Asked, they chose:
   Defer while music plays. Android 14+ also checks that the player is no longer interacting with the user.
   Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
-  The t45 companion (201001145) includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
+  The t46 companion (201001146) includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
   between songs, instant local Pause/Stop, separated control/housekeeping
   queues, non-blocking Android Auto covers and parallel library paging, adaptive LAN startup buffering,
@@ -1907,6 +1907,24 @@ replay can use the clip on a pending Play when the same hello confirms the posit
 Keep fractional seconds and check the stored audio bounds while Media3 measures the duration.
 Preloading the next song must leave the current clip available. Keep one active window and
 one for the next load. Capture the resume path and output timing without track or account data.
+
+### Playback timing and reconnection (2.1.1-t46)
+
+Carry the next title, artwork and controls together. Ask for timing even when the audio
+is still loading. Only a clean decoder boundary can authorize a buffered skip or cache
+write. Without one, use advancing audio and the previous track's remaining time for
+display only. Keep an explicit preload tied to its media item. Never advance on a pause.
+Discard connections from an earlier route, even when the old request succeeds.
+Deduplicate skips at the server and query the outcome after a lost response.
+Preflight automatic companion updates before staging and recheck while committing.
+A player from t46 onward reports startup, buffering, handoff, car use and playback,
+with 30 seconds of grace. Earlier releases keep the system music and interaction checks.
+Opt-in diagnostics keep at most 100 recent companion messages across restarts.
+The existing local queue and confirmed Roon preloads both use Media3 preparation
+for the next five seconds of the following item. The phone's Wi-Fi-only setting applies
+to speculative library downloads. Audio already streaming can still fill the resume
+cache on metered networks. A changed queue occurrence invalidates the queue plan
+without invalidating verified bytes of an identical recording.
 
 ### Separate next-song audio (2.1.1-t42)
 

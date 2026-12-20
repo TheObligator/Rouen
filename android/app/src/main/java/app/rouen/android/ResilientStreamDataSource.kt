@@ -22,7 +22,10 @@ internal data class StreamRequest(
     val uri: String,
     val position: Long,
     val headers: Map<String, String> = emptyMap()
-)
+) {
+    // Only attached to this resolved attempt, never copied to retries.
+    var onOpening: ((() -> Unit) -> Unit)? = null
+}
 
 /** One HTTP connection attempt for [ResilientStreamEngine], swappable in JVM unit tests. */
 internal interface StreamConnection {
@@ -66,6 +69,7 @@ internal class HttpStreamConnection(
             for ((k, v) in req.headers) conn.setRequestProperty(k, v)
             if (req.position > 0) conn.setRequestProperty("Range", "bytes=${req.position}-")
             try {
+                req.onOpening?.invoke { conn.disconnect() }
                 val code = conn.responseCode
                 val headers = conn.headerFields ?: emptyMap()
                 val contentLength = conn.contentLengthLong
@@ -142,6 +146,11 @@ internal class ResilientStreamEngine(
     private val nudgeCount = AtomicInteger(0)
     @Volatile private var closed = false
     @Volatile private var active: StreamConnection? = null
+    @Volatile private var opening: (() -> Unit)? = null
+    private fun interruptOpening() {
+        val cancel = opening ?: return
+        disconnectWork.execute { runCatching { cancel() } }
+    }
     @Volatile private var readStartedAt = 0L
     @Volatile private var lastNudgedAt = 0L
 
@@ -155,6 +164,7 @@ internal class ResilientStreamEngine(
     fun nudge() {
         nudgeCount.incrementAndGet()
         lastNudgedAt = clock()
+        interruptOpening()
         val conn = active
         if (conn != null) disconnectWork.execute { conn.closeQuietly() }
         synchronized(wakeLock) { wakeLock.notifyAll() }
@@ -245,6 +255,7 @@ internal class ResilientStreamEngine(
 
     fun close() {
         closed = true
+        interruptOpening()
         guard?.detach(this)
         synchronized(wakeLock) { wakeLock.notifyAll() }
         closeActive()
@@ -256,17 +267,26 @@ internal class ResilientStreamEngine(
         var firstFailureAt = 0L
         while (!closed) {
             val targetPos = bytesDelivered
-            val req = resolveRequest(baseReq.copy(position = targetPos))
             val token = nudgeCount.get()
+            val req = resolveRequest(baseReq.copy(position = targetPos))
+            fun checkRoute() {
+                if (closed || token != nudgeCount.get()) throw InterruptedIOException("Superseded stream connection")
+            }
+            req.onOpening = { cancel -> opening = cancel; checkRoute() }
+            readStartedAt = clock()
             try {
+                checkRoute()
                 val conn = opener(req)
+                active = conn
+                opening = null
+                checkRoute()
                 val code = conn.responseCode
                 lastUri = conn.uri
                 lastHeaders = conn.responseHeaders
                 if (code == 416) {
                     val range = headerValue(conn.responseHeaders, "Content-Range")
                     val docSize = parseContentRangeTotal(range)
-                    conn.closeQuietly()
+                    closeActive()
                     if (docSize == targetPos) {
                         return if (initial) 0L else EOF_MARKER
                     }
@@ -274,13 +294,13 @@ internal class ResilientStreamEngine(
                 }
                 if (code !in 200..299) {
                     val headers = conn.responseHeaders
-                    conn.closeQuietly()
+                    closeActive()
                     throw StreamHttpException(code, headers)
                 }
                 if (code == 200 && targetPos > 0) {
                     skipFully(conn, targetPos)
                 }
-                active = conn
+                checkRoute()
                 if (initial) {
                     val len = conn.contentLength
                     return if (len >= 0 && (code == 200 && targetPos == 0L || code == 206)) len else -1L
@@ -289,14 +309,20 @@ internal class ResilientStreamEngine(
             } catch (e: IOException) {
                 closeActive()
                 if (closed || Thread.currentThread().isInterrupted) throw e
-                if (e is StreamHttpException && e.responseCode in FATAL_CODES) throw e
                 if (token != nudgeCount.get()) continue
+                if (e is StreamHttpException && e.responseCode in FATAL_CODES) throw e
                 val now = clock()
                 if (firstFailureAt == 0L) firstFailureAt = now
                 failures++
                 val window = if (initial) INITIAL_RECOVERY_WINDOW_MS else maxRecoveryWindowMs
                 if (now - firstFailureAt >= window) throw e
+                opening = null
+                readStartedAt = 0L
                 sleepWakeable(backoffMs(failures))
+            } finally {
+                opening = null
+                readStartedAt = 0L
+                req.onOpening = null
             }
         }
         throw InterruptedIOException("Stream closed")

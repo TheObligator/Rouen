@@ -65,7 +65,8 @@ internal class ResumePreview private constructor(
 }
 
 /** Display only. No playback request, zone id or credentials survive an app restart. */
-internal data class LastTrack(val title: String, val artist: String, val album: String, val length: Long, val position: Long, val image: String = "") {
+internal data class LastTrack(val title: String, val artist: String, val album: String, val length: Long, val position: Long, val image: String = "",
+                              val occurrence: String = "") {
     fun matches(other: LastTrack?) = other != null && title == other.title && album == other.album &&
         artist == other.artist && (image.isBlank() || other.image.isBlank() || image == other.image)
 

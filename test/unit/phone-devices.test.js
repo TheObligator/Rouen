@@ -415,3 +415,25 @@ test("a stranded poll can recover stop and open on a linked heartbeat, once per 
   assert.deepEqual((await report(undefined)).body, { ok: true });
   assert.equal((await report(0, "d".repeat(32))).code, 410);
 });
+
+test("resuming a finished suffix uses its own end and rejects a range beyond it", async () => {
+  const session = { bytes: 50000, finished: true, rejoin: { size(ms) { return ms === 25000 ? 6000 : null; } } };
+  const call = api({ devices: { session: () => session, note() {} } });
+  for (const byte of [6000, 6001]) {
+    const reply = await call("GET", "/api/phone/audio", { query: { device_id: ID, session: "1", from: "25000" },
+      headers: { range: "bytes=" + byte + "-", "user-agent": "RouenAndroid/test" } });
+    assert.equal(reply.code, 416);
+    assert.equal(reply.headers["Content-Range"], "bytes */6000");
+  }
+});
+
+test("a core host change reaches an existing phone before it says hello again", t => {
+  const players = fakePlayers();
+  const devices = createDevices({ host: () => "first", makePlayer: players.makePlayer });
+  t.after(() => devices.stopAll());
+  devices.hello({ device_id: ID, name: "Phone", quality: "opus" });
+  const seen = [];
+  players.made[0].setHost = host => { seen.push(host); };
+  for (const host of ["first", "", "second", "second"]) devices.syncHost(host);
+  assert.deepEqual(seen, ["second"]);
+});

@@ -20,7 +20,13 @@ internal class CarServiceLink(private val context: Context) {
     private val connections = mutableListOf<ServiceConnection>()
     private val callbacks = Executors.newSingleThreadExecutor()
 
-    private val verified = callbacks.submit<Boolean> { PlaybackSetup.selected(context) }
+    private val verified = callbacks.submit<Boolean> {
+        when {
+            PlaybackSetup.routed(context) -> true
+            !PlaybackSetup.selected(context) -> false
+            else -> PlaybackBridge.sync(context, false)
+        }
+    }
 
     fun accepts(action: String?) = action in actions
 
@@ -29,11 +35,8 @@ internal class CarServiceLink(private val context: Context) {
         // The car can be the first caller after installation or an upgrade from the built-in player.
         val deadline = android.os.SystemClock.elapsedRealtime() + 3000L
         if (runCatching { verified.get(3, TimeUnit.SECONDS) }.getOrNull() != true) return null
-        if (!PlaybackSetup.routed(context)) {
-            val configured = callbacks.submit<Boolean> { PlaybackBridge.sync(context, false) }
-            if (runCatching { configured.get(deadline - android.os.SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS) }.getOrNull() != true) return null
-            PlaybackSetup.configured(context)
-        }
+        if (!PlaybackSetup.verifiedCandidate(context)) return null
+        if (!PlaybackSetup.isConfigured(context)) PlaybackSetup.configured(context)
         val ready = CountDownLatch(1)
         var result: IBinder? = null
         val connection = object : ServiceConnection {
@@ -51,7 +54,9 @@ internal class CarServiceLink(private val context: Context) {
         return runCatching {
             if (!context.bindService(intent, Context.BIND_AUTO_CREATE, callbacks, connection)) return null
             connections.add(connection)
-            if (ready.await(deadline - android.os.SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS)) result?.takeIf { it.isBinderAlive } else null
+            val ok = ready.await(deadline - android.os.SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS)
+            AppLog.line("CAR", "Companion bind took ${android.os.SystemClock.elapsedRealtime() - deadline + 3000} ms")
+            if (ok) result?.takeIf { it.isBinderAlive } else null
         }.onFailure { Log.w("RouenCar", "Companion bind failed", it) }.getOrNull()
     }
 

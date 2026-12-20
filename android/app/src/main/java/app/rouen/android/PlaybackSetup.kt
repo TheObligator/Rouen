@@ -32,7 +32,11 @@ object PlaybackSetup {
     }
 
     @Volatile private var verified: String? = null
-    fun trusted(c: Context): Boolean {
+    fun warm(c: Context) {
+        if (!PlaybackBridge.standalone) work.execute { if (candidate(c)) trusted(c) }
+    }
+
+    @Synchronized fun trusted(c: Context): Boolean {
         val path = installed(c) ?: return false
         if (verified == path) return true
         val expected = prefs(c).getString("digest", null)
@@ -100,7 +104,11 @@ object PlaybackSetup {
     fun candidate(c: Context) = !sessionFallback && enabled(c) && Prefs.server(c) != null
     fun selected(c: Context) = candidate(c) && trusted(c)
 
-    fun routed(c: Context) = prefs(c).getBoolean("configured", false) && selected(c)
+    fun isConfigured(c: Context) = prefs(c).getBoolean("configured", false)
+    fun routed(c: Context) = isConfigured(c) && selected(c)
+
+    // Car binding may only reuse a digest checked for this exact package path.
+    fun verifiedCandidate(c: Context) = candidate(c) && installed(c)?.let { it == verified } == true
 
     fun configured(c: Context) {
         prefs(c).edit().putBoolean("configured", true).apply()
@@ -177,7 +185,7 @@ object PlaybackSetup {
 
     // Keep the installed companion in step even on future UI-only releases.
     internal fun needsResumeUpdate(installedVersion: Long) =
-        installedVersion < maxOf(201001145L, BuildConfig.VERSION_CODE.toLong())
+        installedVersion < maxOf(201001146L, BuildConfig.VERSION_CODE.toLong())
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)
@@ -198,7 +206,8 @@ object PlaybackSetup {
         }.getOrNull() else null
         val installed = info != null
         val available = installed && needsResumeUpdate(info!!.longVersionCode)
-        return statusPayload(installed, info?.versionName, available, BuildConfig.VERSION_NAME, enabled(c))
+        val status = statusPayload(installed, info?.versionName, available, BuildConfig.VERSION_NAME, enabled(c))
+        return if (available) org.json.JSONObject(status).put("detail", PlaybackInstaller.status(c)).toString() else status
     }
 
     internal fun prompted(c: Context) {

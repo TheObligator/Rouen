@@ -4,20 +4,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SkipGuardTest {
+    @Test fun earlyTitleAndReopeningSameSongAreNotConfirmedNext() {
+        val pending = guard.begin("next", "a", 25, 0)
+        assertNull(guard.playing("b", 25))
+        assertNull(guard.playing("a", 26))
+        assertSame(pending, guard.playing("b", 26))
+    }
+
     private val guard = SkipGuard()
 
     @Test fun repeatedTapWhileWaitingDoesNotSkipTheFollowingSong() {
         val first = guard.begin("next", "a", 25, 0)!!
+        first.accepted = true
         assertNull(guard.playing("a", 25))
         assertNull(guard.begin("next", "b", 26, 23400))
         assertSame(first, guard.playing("b", 26))
         assertNotNull(guard.begin("next", "b", 26, 23401))
     }
 
+    @Test fun unknownReplyHasBoundedWaitAndRetryGetsANewOperation() {
+        val old = guard.begin("next", "a", 1, 0)!!
+        assertNull(guard.begin("next", "a", 1, 8000))
+        val retry = guard.begin("next", "a", 1, 12000)!!
+        assertNotEquals(old.operation, retry.operation)
+        assertTrue(old.cancelled)
+    }
+
     @Test fun continuousStreamAndRestartingTheSameSong() {
         val next = guard.begin("next", "a", 1, 0)
         assertNull(guard.playing(null, 1))
-        assertSame(next, guard.playing("b", 1))
+        assertSame(next, guard.playing("b", 1, crossedBoundary = true))
         val previous = guard.begin("previous", "b", 1, 200)
         assertSame(previous, guard.playing("b", 2))
         val local = guard.begin("next", null, 2, 300)

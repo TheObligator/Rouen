@@ -32,7 +32,8 @@ object Downloader {
     @Volatile private var app: Context? = null
     /** One download at a time; a removal doesn't wait behind them ([DownloadLine], v1.9.72-t30). */
     private val line = DownloadLine(Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "rouen-downloads").apply { isDaemon = true } },
-        busy = { app?.let { DownloadService.hold(it) } }, idle = { app?.let { DownloadService.release(it) } })
+        busy = { if (!PlaybackBridge.standalone) app?.let { DownloadService.hold(it) } },
+        idle = { if (!PlaybackBridge.standalone) app?.let { DownloadService.release(it) } })
     private val main = Handler(Looper.getMainLooper())
     private val queued = LinkedHashSet<String>()
     @Volatile private var watching = false
@@ -69,7 +70,10 @@ object Downloader {
     /** Reuse the existing transfer line and give the queue priority over filling the album. */
     @Synchronized internal fun cacheCurrent(c: Context, api: Api, song: LastTrack, zone: String, bufferedToEnd: Boolean) {
         if (song.album.isBlank() || song.artist.isBlank() || song.title.isBlank()) return
-        if (route === api && song.matches(requested) && (zone.isBlank() || zone == requestedZone) &&
+        val wifiOnly = Prefs.choice(c, PhoneChoices.DOWNLOAD_WIFI_ONLY) as Boolean
+        if (wifiOnly && metered(c)) return
+        if (route === api && song.matches(requested) &&
+            (song.occurrence.isEmpty() || requested?.occurrence == song.occurrence) && (zone.isBlank() || zone == requestedZone) &&
             android.os.SystemClock.elapsedRealtime() < retryAfter && !(waitingForEnd && bufferedToEnd)) return
         waitingForEnd = false
         route = api
@@ -81,7 +85,16 @@ object Downloader {
         app = context
         val key = DownloadPlan.cacheKey(api.server, song.album, song.artist)
         line.run(key) {
-            fun stale() = token != generation || Prefs.server(context) != api.server
+            var checkNetwork = 0L
+            fun stale(): Boolean {
+                if (token != generation || Prefs.server(context) != api.server || synchronized(queued) { queued.isNotEmpty() }) return true
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (wifiOnly && now >= checkNetwork) {
+                    if (metered(context)) return true
+                    checkNetwork = now + 1000
+                }
+                return false
+            }
             val root = DownloadStore.cacheRoot(context)
             val albums = mutableMapOf<String, DownloadStore.Album?>()
             fun albumFor(t: LastTrack): DownloadStore.Album? {
@@ -123,7 +136,9 @@ object Downloader {
             try {
                 // Never spend bandwidth on queue files while the current
                 // track is still incomplete. A stream can fill between polls.
-                if (!prioritize(song) && !bufferedToEnd) {
+                val complete = prioritize(song)
+                ResumeTrace.record("Current file complete=$complete stream buffered to end=$bufferedToEnd")
+                if (!complete && !bufferedToEnd) {
                     synchronized(this) { if (generation == token) waitingForEnd = true }
                     return@run
                 }
@@ -135,7 +150,11 @@ object Downloader {
                 if (stale()) return@run
                 if (next != null) {
                     SongCache.prune(root, api.server, song, next)
-                    next.forEach(::prioritize)
+                    next.forEachIndexed { index, item ->
+                        if (stale()) return@run
+                        val ready = prioritize(item)
+                        ResumeTrace.record("Queue +${index + 1} file complete=$ready")
+                    }
                 } else {
                     // A missing queue should not evict both upcoming tracks on reconnect.
                     root.listFiles()?.filter { it.name != key }?.sortedByDescending { it.lastModified() }
@@ -346,6 +365,10 @@ object Downloader {
         val file = File(a.dir, t.file)
         val part = File(a.dir, t.file + ".part")
         val range = DownloadPlan.range(part.length(), a.quality)
+        if (yieldWhenBusy) {
+            val estimate = DownloadPlan.estimate(listOf(t.bytes), listOf(t.length), a.quality)
+            if (a.dir.usableSpace < estimate + 128L * 1024 * 1024) return FetchResult.STOPPED
+        }
         val conn = api.download("/api/phone/album/file?" + DownloadPlan.query(a.title, a.artist) + "&n=${t.n}&quality=${a.quality}", range, 120_000)
         try {
             val answer = DownloadPlan.answer(conn.responseCode, range)
@@ -371,6 +394,8 @@ object Downloader {
         } finally {
             conn.disconnect()
         }
+        if (stale() || line.cancelled(a.key)) return FetchResult.STOPPED
+        if (part.length() <= 0) throw IOException("Empty track response")
         if (!part.renameTo(file)) throw IOException("track ${t.n} couldn't be kept")
         return FetchResult.DONE
     }

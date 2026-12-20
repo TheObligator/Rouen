@@ -6,6 +6,14 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t46] — 2026-12-19
+
+- Change the song title, cover and controls with the audio. Prepare queued items in advance and refresh the next song’s cache as audio arrives. Keep speculative file downloads within the Wi-Fi setting and prioritize manual downloads.
+- Check lost skip responses without sending another skip. Discard late audio connections after a network switch. Keep a short playback trace across restarts when logging is enabled.
+- Start Android Auto setup earlier. Check that playback is idle before copying the companion update and again before installing. Show the reason for a delay in Updates & Logging.
+- Refresh web screens after a reconnect or missed change. Preserve search results when returning from an album and distinguish unavailable queues from empty ones.
+- Hold radio additions during queue writes, tolerate late catalogue reads and respect each output’s volume range and limits.
+
 ## [2.1.1-t45] — 2026-12-19
 
 - Update an installed Rouen Playback companion when Rouen updates. Wait for music to stop and use the bundled APK. Android may ask for confirmation on the first upgrade or when device policy requires it.

@@ -37,6 +37,40 @@ internal object PlaybackInstaller {
                           owner: Boolean, approvalNeeded: Boolean): Boolean =
         sdk >= 31 && installed != null && installed < bundled && allowed && owner && !approvalNeeded
 
+    internal fun idle(active: Boolean, state: String?, supported: Boolean) =
+        !active && (!supported || state == "idle")
+
+    fun status(c: Context): String {
+        val p = prefs(c)
+        if (p.getInt("approval", -1) == version) return "Approval required. Tap Update to continue."
+        if (p.getInt("target", -1) != version) return ""
+        return p.getString("status", "").orEmpty()
+    }
+
+    private fun state(c: Context, message: String) {
+        prefs(c).edit().putInt("target", version).putString("status", message).apply()
+        AppLog.line("PLAYER", message)
+    }
+
+    // Runs on the installer worker. Old players only have the system music signal.
+    private fun quiet(c: Context, installer: PackageInstaller): Boolean {
+        val supported = c.packageManager.getPackageInfo(PLAYER, 0).longVersionCode >= 201001146L
+        val phase = if (supported) PlaybackBridge.call(c, "installState") else null
+        if (!idle(busy(c), phase, supported)) {
+            state(c, "Automatic update waiting for playback and Android Auto to be idle.")
+            return false
+        }
+        if (Build.VERSION.SDK_INT < 34) return true
+        val constraint = PackageInstaller.InstallConstraints.Builder().setAppNotInteractingRequired().build()
+        val ready = CompletableFuture<Boolean>()
+        installer.checkInstallConstraints(listOf(PLAYER), constraint, { it.run() }) {
+            ready.complete(it.areAllConstraintsSatisfied())
+        }
+        val ok = try { ready.get(5, TimeUnit.SECONDS) } catch (_: TimeoutException) { false }
+        if (!ok) state(c, "Android is waiting for Rouen Playback to be idle.")
+        return ok
+    }
+
     private fun automatic(c: Context): Boolean {
         if (Build.VERSION.SDK_INT < 31 || PlaybackBridge.standalone) return false
         val pm = c.packageManager
@@ -81,7 +115,6 @@ internal object PlaybackInstaller {
     /** Return true only when the job should retry after playback has gone quiet. */
     private fun stage(c: Context, background: Boolean): Boolean {
         if (background && !automatic(c)) return false
-        if (background && busy(c)) return true
         val pm = c.packageManager
         val installer = pm.packageInstaller
         val p = prefs(c)
@@ -92,6 +125,12 @@ internal object PlaybackInstaller {
             installer.abandonSession(old.sessionId)
         }
         if (PlaybackSetup.present(c) && !PlaybackSetup.needsResumeUpdate(c)) return false
+        if (background) {
+            if (!quiet(c, installer)) return true
+            // A short gap while changing songs should not trigger replacement.
+            Thread.sleep(3000)
+            if (!quiet(c, installer)) return true
+        }
         val params = SessionParams(SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(PLAYER)
             if (Build.VERSION.SDK_INT >= 31 && background)
@@ -113,17 +152,9 @@ internal object PlaybackInstaller {
                 }
                 // Keep the job alive through the OS check. Deferring the commit itself can
                 // strand a sealed session if Android freezes the UI process after jobFinished.
-                if (background && Build.VERSION.SDK_INT >= 34) {
-                    val quiet = PackageInstaller.InstallConstraints.Builder().setAppNotInteractingRequired().build()
-                    val ready = CompletableFuture<Boolean>()
-                    installer.checkInstallConstraints(listOf(PLAYER), quiet, { it.run() }) {
-                        ready.complete(it.areAllConstraintsSatisfied())
-                    }
-                    val idle = try { ready.get(5, TimeUnit.SECONDS) } catch (_: TimeoutException) { false }
-                    if (!idle) return true
-                }
                 if (background && !automatic(c)) return false
-                if (background && busy(c)) return true
+                if (background && !quiet(c, installer)) return true
+                state(c, "Installing Rouen Playback…")
                 check(p.edit().putInt("session", id).putInt("version", version).commit())
                 session.commit(sender)
                 committed = true
@@ -177,6 +208,7 @@ internal object PlaybackInstaller {
                 } else {
                     runCatching { c.packageManager.packageInstaller.abandonSession(id) }
                     AppLog.line("PLAYER", "Playback installer status $status", anomaly = true)
+                    state(c, "Update incomplete. Tap Update to try again.")
                     if (automatic && status == PackageInstaller.STATUS_FAILURE_TIMEOUT) schedule(c)
                     else if (automatic) requireApproval(c)
                 }

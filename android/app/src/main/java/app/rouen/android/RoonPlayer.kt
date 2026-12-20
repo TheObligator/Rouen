@@ -51,7 +51,8 @@ class RoonPlayer(
         val progress: TrackProgress,
         val art: ByteArray?,
         val controls: TrackControls? = null,
-        val imageKey: String = ""
+        val imageKey: String = "",
+        val occurrence: String = ""
     ) {
         fun sameSong(previous: Now?): Boolean =
             previous != null && title == previous.title && artist == previous.artist && album == previous.album &&

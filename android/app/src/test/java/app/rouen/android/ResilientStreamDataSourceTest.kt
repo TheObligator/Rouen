@@ -14,6 +14,45 @@ import java.util.concurrent.atomic.AtomicReference
 
 class ResilientStreamDataSourceTest {
 
+    @Test fun nudgeCanInterruptTheWaitForHeaders() {
+        val entered = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val engine = ResilientStreamEngine({ it }, { req ->
+            if (calls.incrementAndGet() == 1) {
+                req.onOpening!!.invoke { closed.countDown() }
+                entered.countDown()
+                assertTrue(closed.await(2, TimeUnit.SECONDS))
+                throw IOException("route gone")
+            }
+            FakeConn("mobile", 206, ArrayDeque(listOf(byteArrayOf(3))))
+        }, clock = { 100L })
+        val open = java.util.concurrent.FutureTask { engine.open(StreamRequest("wifi", 123)) }
+        Thread(open).start()
+        assertTrue(entered.await(1, TimeUnit.SECONDS))
+        engine.nudge()
+        open.get(3, TimeUnit.SECONDS)
+        assertEquals(2, calls.get())
+        assertEquals("mobile", engine.lastUri)
+        engine.close()
+    }
+
+    @Test fun networkSwitchDuringOpenRejectsLateSuccess() {
+        val stale = FakeConn("old", 200, ArrayDeque(listOf(byteArrayOf(1))))
+        val fresh = FakeConn("new", 200, ArrayDeque(listOf(byteArrayOf(2))))
+        var first = true
+        lateinit var engine: ResilientStreamEngine
+        engine = ResilientStreamEngine({ it }, {
+            if (first) { first = false; engine.nudge(); stale } else fresh
+        }, clock = { 100L })
+        engine.open(StreamRequest("audio", 0))
+        val bytes = ByteArray(1)
+        assertEquals(1, engine.read(bytes, 0, 1))
+        assertArrayEquals(byteArrayOf(2), bytes)
+        assertTrue(stale.closed)
+        engine.close()
+    }
+
     private fun interface Step { fun run(): Int }
 
     private class FakeConn(

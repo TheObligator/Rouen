@@ -27,6 +27,15 @@ class SongCacheTest {
         assertNull(SongCache.upcoming(song, null))
     }
 
+    @Test fun duplicateRecordingsUseTheirOwnQueueOccurrence() {
+        val response = JSONObject("""{"items":[
+            {"queue_item_id":51,"title":"A","subtitle":"Artist","album":"One"},
+            {"queue_item_id":52,"title":"A","subtitle":"Artist","album":"One"},
+            {"queue_item_id":52,"title":"A","subtitle":"Artist","album":"One"}]}""")
+        assertNull(SongCache.upcoming(song.copy(occurrence="50"), response))
+        assertEquals("52", SongCache.upcoming(song.copy(occurrence="51"), response)!!.single().occurrence)
+    }
+
     @Test fun evictOnlyObsoleteAutomaticAudio() {
         val root = kotlin.io.path.createTempDirectory().toFile()
         try {

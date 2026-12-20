@@ -6424,13 +6424,7 @@
     try {
       const r = await fetch(`/api/queue?zone=${encodeURIComponent(zoneId)}`);
       if (seq !== queueSeq) return;
-      if (!r.ok) {
-        if (!silent) {
-          const err = await r.json().catch(() => ({}));
-          summary.textContent = "Couldn't load queue" + (err.error ? ": " + err.error : "");
-        }
-        return;
-      }
+      if (!r.ok) throw new Error(window.RouenQueueRows.unread(r.status));
       const j = await r.json();
       if (seq !== queueSeq) return;
       const items = j.items || [];
@@ -6457,11 +6451,7 @@
         return;
       }
       empty.classList.add("hidden");
-      let totalSec = 0;
-      for (const it of items) if (it.length) totalSec += it.length;
-      summary.textContent = items.length
-        ? `${items.length} track${items.length === 1 ? "" : "s"} · ${fmtDuration(totalSec)} remaining`
-        : "Nothing more queued";
+      summary.textContent = window.RouenQueueRows.summary(items);
 
       // Above the "Now playing" divider, because that is where it happened.
       renderQueueHistory(out, history);
@@ -6469,31 +6459,9 @@
       const toCome = [];
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
-        if (i === 0) {
-          // Roon-style "Now playing" divider above the current track
-          const div = document.createElement("li");
-          div.className = "q-divider";
-          div.setAttribute("aria-hidden", "true");
-          div.innerHTML =
-            '<span class="q-divider-line"></span>' +
-            '<span class="q-divider-label">Now playing</span>' +
-            '<span class="q-divider-line"></span>';
-          out.appendChild(div);
-        }
-        const li = document.createElement("li");
-        if (i === 0) li.classList.add("is-now");
-        else li.classList.add("is-tappable");
-
-        const art = document.createElement("img"); art.className = "q-art";
-        if (it.image_key) art.src = `/api/image/${encodeURIComponent(it.image_key)}?size=120`;
-        else art.style.visibility = "hidden";
-        const tx = document.createElement("div"); tx.className = "q-text";
-        const tt = document.createElement("div"); tt.className = "q-title";  tt.textContent = it.title || "";
-        const ts = document.createElement("div"); ts.className = "q-sub";    ts.textContent = it.subtitle || "";
-        tx.appendChild(tt); tx.appendChild(ts);
-        const len = document.createElement("span"); len.className = "q-len";
-        if (it.length) len.textContent = fmtDuration(it.length);
-        li.appendChild(art); li.appendChild(tx); li.appendChild(len);
+        // The "Now playing" divider above the current track, then the row (queue-rows.js).
+        if (i === 0) out.appendChild(window.RouenQueueRows.divider());
+        const li = window.RouenQueueRows.row(it, i);
 
         if (i !== 0) {
           toCome.push({ li, item: it });
@@ -7804,86 +7772,8 @@
 
     input.addEventListener("input",  onInput);
     input.addEventListener("search", onInput);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeSearch();
-    });
-
-    // The X does one of two things, decided by what is in the field. Holding
-    // text, it clears the text and keeps the field open, so a retype needs no
-    // second tap on the glass. Already empty, it CLOSES the bar: clearing an
-    // empty field changes nothing on screen, so an X that only ever cleared was
-    // a button that visibly did nothing — which is how it was reported. Empty
-    // means what onInput means by it (trimmed), so a stray space is not a query
-    // the X has to clear first. Tapping away still closes too.
-    clear.addEventListener("click", () => {
-      if (!input.value.trim()) { closeSearch(); return; }
-      input.value = "";
-      stopSearch();
-      input.focus();
-    });
-
-    // ---- Open / close --------------------------------------------------
-    //
-    // The field is no longer permanently in the top bar: the glass is the
-    // resting state and the field opens from it. This follows the overflow
-    // menu's pattern exactly (module-level "what is open", stopPropagation on
-    // the trigger, a `closest()` containment test on the document) rather than
-    // inventing a second idiom for the same gesture.
-    //
-    // Closing always CLEARS. A field that reopens holding last week's query,
-    // with the results gone, is a worse state than an empty one.
-    const openBtn = document.getElementById("search-open");
-
-    const searchWrap = document.getElementById("topbar-search");
-    function openSearch() {
-      row.classList.add("open");
-      if (searchWrap) searchWrap.classList.add("is-open");
-      if (openBtn) {
-        openBtn.classList.add("hidden");
-        openBtn.setAttribute("aria-expanded", "true");
-      }
-      input.focus();
-    }
-    function closeSearch() {
-      if (!row.classList.contains("open")) return;
-      input.value = "";
-      stopSearch();
-      input.blur();
-      row.classList.remove("open");
-      if (searchWrap) searchWrap.classList.remove("is-open");
-      if (openBtn) {
-        openBtn.classList.remove("hidden");
-        openBtn.setAttribute("aria-expanded", "false");
-      }
-    }
-
-    if (openBtn) {
-      openBtn.addEventListener("click", (e) => {
-        e.stopPropagation();   // must not reach the document listener below
-        openSearch();
-      });
-    }
-    // Tap anywhere outside the search container closes it. `closest()` on the
-    // container, not `contains()` on the input, so a tap on the X or the
-    // status text is inside rather than a dismissal.
-    document.addEventListener("click", (e) => {
-      if (!row.classList.contains("open")) return;
-      if (e.target.closest && e.target.closest("#topbar-search")) return;
-      closeSearch();
-    });
-
-    // Seed and open in one step. Used by anything that wants to hand the user
-    // a started search rather than an empty box.
-    window.__runSearch = (q) => { openSearch(); input.value = q; onInput(); };
-    // Called when leaving Home for the wall/labels so stale search results
-    // don't linger in the shared grid. Closes the field too: the glass is the
-    // resting state, and every one of these call sites is a navigation away
-    // from Home.
-    window.__clearSearchIfActive = () => {
-      if (active) { input.value = ""; stopSearch(); }
-      closeSearch();
-    };
-    window.__searchActive = () => active;
+    // The field's opening and closing: its glass, its X, Escape and a tap away (search-bar.js, moved out in 2.1.2).
+    window.RouenSearchBar({ input, clear, row, stop: stopSearch, run: onInput, active: () => active });
   })();
 
   // ----- Boot -----
@@ -9263,7 +9153,8 @@
     }
     const seq = ++stateReqSeq;
     try {
-      const r = await fetch("/api/zone-state?zone=" + encodeURIComponent(zid) + "&resume=1", { cache: "no-store" });
+      const signal = window.AbortSignal?.timeout?.(8000);
+      const r = await fetch("/api/zone-state?zone=" + encodeURIComponent(zid) + "&resume=1", { cache: "no-store", signal });
       if (!r.ok || seq < stateAppliedSeq) return;
       const j = await r.json();
       if (zid !== selectedZoneId() || seq < stateAppliedSeq) return;
@@ -10322,19 +10213,20 @@
   if (npStepPlus)  npStepPlus .addEventListener("click", (e) => { e.stopPropagation(); stepVolume(+1); }); window.__rouenVolumeKey = (d) => stepVolume(d > 0 ? 1 : -1); // Android volume keys → Roon zone (t45)
 
   let pollTicks = 0;
+  const refreshTransport = window.RouenEvents?.coalesce?.(fetchState) || fetchState;
   function startPolling() {
     if (pollTimer) return;
-    fetchState();
+    refreshTransport();
     pollTimer = setInterval(() => {
       pollTicks++;
       // When SSE is open, skip redundant 1.5 s polls and run a 15 s safety heartbeat instead.
       if (window.RouenEvents && window.RouenEvents.isOpen() && pollTicks % 10 !== 0) return;
-      fetchState();
+      refreshTransport();
     }, 1500);
   }
   if (window.RouenEvents) window.RouenEvents.onZone((ids) => {
     const cur = selectedZoneId();
-    if (!cur || ids.includes("*") || ids.includes(cur)) fetchState();
+    if (!cur || ids.includes("*") || ids.includes(cur)) refreshTransport();
   });
   function stopPolling() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }

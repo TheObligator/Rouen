@@ -68,3 +68,10 @@ test("the app can read a pinned worker's boundary over its socket only for an ex
   assert.deepEqual(await send(true), { ok: true, next_audio: { session: 6, start: 0, boundary: 15000 } });
   assert.equal(probes, 1);
 });
+
+test("a decoder boundary can be announced before the entire song is cached", () => {
+  const phone = { session: 3, timeline: [{ start: 0, length: 20000, done: true, ok: true }, { start: 20000, length: 3500 }] };
+  const report = { session: 3, position: 8000, buffered: 9500, state: "playing", timing: true };
+  assert.deepEqual(nextBoundary(phone, report), { session: 3, start: 20000, boundary: 20000, timingOnly: true });
+  assert.equal(nextBoundary(phone, { ...report, timing: false }), null);
+});

@@ -72,3 +72,24 @@ test("watch opt-in, heartbeat, disconnect and replacement keep the poll bounded"
   assert.equal(retired.code, 410);
   assert.equal(retired.replies[0].title, undefined);
 });
+
+test("skip outcomes survive a lost response, with concurrent duplicates and no blind replay", () => {
+  const devices = createDevices({ host: () => "", makePlayer: () => assert.fail() });
+  devices.mirror([{ device_id, link: link_id, zone: "Rouen Pixel", online: true }]);
+  const z = { zone_id: "z", display_name: "Rouen Pixel", state: "playing" };
+  let handler, finish, count = 0;
+  mountPhone({ get() {}, post(p, fn) { if (p === "/api/phone/control") handler = fn; } },
+    { devices, zones: () => ({ z }), control(id, op, cb) { count++; finish = cb; } });
+  function post(op) {
+    const res = { code: 200, status(n) { this.code = n; return this; }, json(body) { this.body = body; } };
+    handler({ body: { device_id, link_id, op, operation: "abcdefab-1234-4100-8200-0123456789ab" } }, res);
+    return res.body;
+  }
+  post("next");
+  assert.equal(post("next").outcome, "pending");
+  assert.equal(post("outcome").outcome, "pending");
+  finish(null);
+  assert.equal(post("outcome").outcome, "accepted");
+  assert.equal(post("next").outcome, "accepted");
+  assert.equal(count, 1);
+});

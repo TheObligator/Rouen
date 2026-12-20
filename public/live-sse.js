@@ -48,6 +48,8 @@
       src.onopen = () => {
         if (es !== src) return;
         open = true;
+        // A dropped connection may have missed a transport change.
+        for (const fn of zoneListeners) { try { fn(["*"]); } catch (_e) { /* isolate listener */ } }
         backoff = 1000;
       };
       src.addEventListener("zone", (ev) => {
@@ -86,7 +88,20 @@
   window.addEventListener("offline", close);
   window.addEventListener("pageshow", (e) => { if (e.persisted && !document.hidden) { backoff = 1000; connect(); } });
 
+  /** A burst of updates during a slow read needs just one more snapshot.
+   * @param {() => Promise<void>} read */
+  function coalesce(read) {
+    let active = false, again = false;
+    return async () => {
+      if (active) { again = true; return; }
+      active = true;
+      try {
+        do { again = false; await read(); } while (again && !document.hidden);
+      } finally { active = false; }
+    };
+  }
   W.RouenEvents = {
+    coalesce,
     /** @param {(zones: string[]) => void} fn */
     onZone(fn) { zoneListeners.add(fn); connect(); return () => zoneListeners.delete(fn); },
     /** @param {(rev: Record<string, any>) => void} fn */
