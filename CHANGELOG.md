@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t58] — 2026-12-20
+
+- Update installed Rouen Playback in the background when playback and Android Auto are idle. Retry when Shizuku reconnects and keep pending work through a restart.
+- Keep approval requests in Settings. Automatic updates no longer open Rouen or Android confirmation dialogs.
+
 ## [2.1.1-t57] — 2026-12-20
 
 - Use Shizuku when authorized for Rouen updates and for installing or updating Rouen Playback. Keep the Android installer available and wait for idle playback before automatic companion updates.

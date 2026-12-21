@@ -280,7 +280,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Returning from the server screen may only resume the activity.
         if (::web.isInitialized && PlaybackBridge.remote && !PlaybackSetup.enabled(this)) PlaybackSetup.start(this)
-        PlaybackSetup.offerUpdateIfNeeded(this)
+        PlaybackSetup.onResume(this)
         if (::web.isInitialized && pageShown) phoneChanged()
     }
 

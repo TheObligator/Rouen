@@ -12,6 +12,17 @@ import java.io.File
 class UpdateInstallerDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun idleCommandTrafficDoesNotPreventPlaybackReportingItsOwnIdleState() {
+        if (android.os.Build.VERSION.SDK_INT < 34) return
+        val modern = PlaybackInstaller.idleConstraints(true)
+        assertFalse(modern.isAppNotInteractingRequired)
+        assertTrue(modern.isAppNotTopVisibleRequired)
+        assertTrue(modern.isNotInCallRequired)
+        val legacy = PlaybackInstaller.idleConstraints(false)
+        assertTrue(legacy.isAppNotInteractingRequired)
+        assertTrue(legacy.isNotInCallRequired)
+    }
+
     @Test fun verifyTheBundledPlayerAndRejectWrongVersionsAndTargets() {
         val apk = File.createTempFile("bundle", ".apk", context.cacheDir)
         try {

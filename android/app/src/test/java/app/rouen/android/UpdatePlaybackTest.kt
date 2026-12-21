@@ -33,10 +33,17 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001154L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001155L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001156L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001157L, BuildConfig.VERSION_CODE.toLong())))
-        if (BuildConfig.VERSION_CODE >= 201001157) {
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001157L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(maxOf(201001158L, BuildConfig.VERSION_CODE.toLong())))
+        if (BuildConfig.VERSION_CODE >= 201001158) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
+    }
+
+    @Test fun lostCompanionPinOnlyRecognizesKnownPublishedCopies() {
+        assertTrue(PlaybackSetup.publishedPlayer("myO8l9vXgTOKp7v5O9nzerZU91Ot28/8G2A8jlmeIeU="))
+        assertFalse(PlaybackSetup.publishedPlayer("myO8l9vXgTOKp7v5O9nzerZU91Ot28/8G2A8jlmeIeA="))
+        assertFalse(PlaybackSetup.publishedPlayer(""))
     }
 
     @Test fun silentGapsAndLostCompanionContactDoNotCountAsIdle() {
@@ -62,12 +69,18 @@ class UpdatePlaybackTest {
         assertFalse(auto(approval = true))
     }
 
+    @Test fun onlyExplicitManualSessionsMayLaunchAndroidConfirmation() {
+        assertTrue(PlaybackInstaller.manualConfirmation(false, false))
+        assertFalse(PlaybackInstaller.manualConfirmation(true, true))
+        assertFalse(PlaybackInstaller.manualConfirmation(true, false))
+        assertFalse(PlaybackInstaller.manualConfirmation(false, true))
+    }
+
     @Test fun onlySuccessfulUnattendedUpdatesOfThisVersionCanBeReportedAsAutomatic() {
         val current = BuildConfig.VERSION_CODE.toLong()
-        assertTrue(PlaybackInstaller.automaticInstall(true, true, current))
-        assertFalse(PlaybackInstaller.automaticInstall(true, false, current))
-        assertFalse(PlaybackInstaller.automaticInstall(false, true, current))
-        assertFalse(PlaybackInstaller.automaticInstall(true, true, current - 1))
+        assertTrue(PlaybackInstaller.automaticInstall(true, current))
+        assertFalse(PlaybackInstaller.automaticInstall(false, current))
+        assertFalse(PlaybackInstaller.automaticInstall(true, current - 1))
     }
 
     @Test fun companionStatusPayloadReportsInstalledAndAvailability() {

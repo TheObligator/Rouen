@@ -36,6 +36,10 @@ class UpdateInstallerTest {
         assertFalse(canInstall(57))
         assertFalse(canInstall(58))
         assertFalse(canInstall(access = false))
-        assertFalse(canInstall(approval = true))
+        // A standard installer requesting confirmation before Shizuku connects
+        // must not permanently block the background update.
+        assertTrue(canInstall(approval = true))
+        assertFalse(canInstall(approval = true, access = false))
+        assertFalse(canInstall(installed = null, approval = true))
     }
 }

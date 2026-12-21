@@ -97,13 +97,13 @@ class ConnectActivity : Activity() {
                 if (PlaybackSetup.present(context)) {
                     PlaybackSetup.select(context, !PlaybackSetup.enabled(context))
                     finish()
-                } else PlaybackSetup.offer(this@ConnectActivity, true)
+                } else PlaybackSetup.offer(this@ConnectActivity)
             }
         }
         if (android.os.Build.VERSION.SDK_INT >= 29) column.addView(playbackSetup)
         playbackUpdate = Button(this).apply {
             text = "Update Rouen Playback"
-            setOnClickListener { PlaybackSetup.offer(this@ConnectActivity, true) }
+            setOnClickListener { PlaybackSetup.offer(this@ConnectActivity) }
         }
         column.addView(playbackUpdate)
         away = AwaySection(this, column)
@@ -128,7 +128,7 @@ class ConnectActivity : Activity() {
             else -> "Use Rouen Playback (experimental)"
         }
         playbackUpdate.visibility = if (PlaybackSetup.needsResumeUpdate(this)) View.VISIBLE else View.GONE
-        PlaybackSetup.offerUpdateIfNeeded(this)
+        PlaybackSetup.onResume(this)
     }
 
     override fun onPause() {

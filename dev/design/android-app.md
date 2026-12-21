@@ -684,8 +684,8 @@ versioned APK. GitHub Latest stays with the server. The existing public debug ke
 upgrades, so install only from a trusted source.
 
 **Optional Shizuku installer (2.1.1-t57).** Only the main app requests Shizuku access.
-Ask once in the foreground when Shizuku is running. Show the active installer for both packages
-and allow another permission request in Updates & Logging. Keep the main update user-initiated
+Show the active installer for both packages. Offer Shizuku access in Updates & Logging.
+Keep an existing authorization across app upgrades and check it again at installation time. Keep the main update user-initiated
 and the first Playback install explicit. Prefer authorized Shizuku for those installs and for
 idle companion updates. Use the normal Android installer if Shizuku is absent, denied or
 unreachable before submission. Do not submit a second install after an uncertain result.
@@ -710,7 +710,9 @@ after a UI update. Use the built-in service on older Android versions or a faile
 so the two players do not compete for the same phone zone.
 First installation requires explicit setup. From t45, use a PackageInstaller session so the main
 app becomes the installer of record. Older installations through the system installer may need
-one more Android confirmation. Pin the bundled APK digest only after installation succeeds. Once installed,
+one more Android confirmation. Pin the bundled APK digest only after installation succeeds. Persist the pin before reporting
+success. After a lost pin, recognize only the exact published t19 or t55–t57 APKs and the bundled
+player. This lets the updater read the idle state without trusting a public signing key alone. Once installed,
 the companion owns the phone session, queue, playback notification and Android Auto service.
 The UI sends settings and controls across package boundaries. Downloaded tracks remain in
 Rouen's storage and open read-only by album and track. Keep the built-in service when setup
@@ -1734,11 +1736,19 @@ this." Asked, they chose:
   On Android 12+, after the main package is replaced, schedule a background update of an older
   installed companion from the bundled APK when Rouen is its installer and has permission.
   Authorized Shizuku can also update an installed companion from Android 10 onward.
-  Defer while music plays. Android 14+ also checks that the player is no longer interacting with the user.
-  Recheck when opening Rouen. If Android requires confirmation, ask once per release in the foreground.
+  Defer while music plays or the player reports startup, buffering, a handoff, Android Auto use or its grace period.
+  On Android 14+, the installer of record also checks screen visibility and active calls. Keep the broader
+  interaction check for legacy players only. It counts recent network traffic, including idle command polls.
+  Hold a fresh provider connection during the read-only idle check so Android can wake a frozen player.
+  From t58, schedule the update on package replacement even if the Shizuku connection is still
+  starting. Persist pending jobs across reboot and retry after playback or a temporary disconnect.
+  Recheck on foreground entry and Shizuku connection. Automatic work never opens a dialog,
+  starts a confirmation activity or asks for access. If Android needs approval, abandon that session
+  and leave a note in Settings. A later Shizuku grant can still complete the update unattended.
+  Only user-initiated setup and manual installs may open installer UI.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t57 companion (201001157) aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t58 companion (201001158) aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects

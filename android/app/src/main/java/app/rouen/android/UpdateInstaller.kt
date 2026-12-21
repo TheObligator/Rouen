@@ -46,9 +46,11 @@ internal object UpdateInstaller {
     }
 
     private fun changed(c: Context) {
+        val granted = authorized()
+        if (connected) c.getSharedPreferences("installer", Context.MODE_PRIVATE)
+            .edit().putBoolean("granted", granted).apply()
         AppUpdate.changed?.invoke()
-        if (authorized()) PlaybackInstaller.schedule(c)
-        PlaybackInstaller.foreground()?.let { PlaybackSetup.offerUpdateIfNeeded(it) }
+        if (granted) PlaybackInstaller.installerConnected(c)
     }
 
     fun authorized() = connected && runCatching {
@@ -61,24 +63,24 @@ internal object UpdateInstaller {
         else -> "android"
     }
 
-    /** Request once on foreground detection. Only the explicit settings button retries a denial. */
-    fun request(a: Activity, manual: Boolean = false): Boolean {
-        if (!connected || authorized() || a.isFinishing || a.isDestroyed) return false
-        if (pending != null) return true
-        val prefs = a.getSharedPreferences("installer", Context.MODE_PRIVATE)
-        if (!manual && prefs.getBoolean("asked", false)) return false
+    // Previous authorization is a reason to retry, never permission to install.
+    fun awaitingConnection(c: Context): Boolean {
+        val p = c.getSharedPreferences("installer", Context.MODE_PRIVATE)
+        return !connected && p.getBoolean("granted", p.getBoolean("asked", false))
+    }
+
+    /** Only the explicit Updates & Logging button may ask for Shizuku access. */
+    fun request(a: Activity) {
+        if (!connected || authorized() || pending != null || a.isFinishing || a.isDestroyed) return
         val c = a.applicationContext
-        prefs.edit().putBoolean("asked", true).apply()
-        return runCatching {
+        runCatching {
             val timeout = Runnable { clearRequest(); changed(c) }
             pending = timeout
             main.postDelayed(timeout, 60_000)
             Shizuku.requestPermission(REQUEST)
-            true
-        }.getOrElse {
+        }.onFailure {
             clearRequest()
             AppLog.line("UPDATE", "Shizuku unavailable. Using Android installer.")
-            false
         }
     }
 

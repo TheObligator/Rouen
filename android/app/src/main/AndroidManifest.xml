@@ -14,6 +14,8 @@
     <!-- The app's own update (AppUpdate.kt, §4.12): the APK handed to Android's installer, which asks once. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- JobScheduler restores a pending idle Playback update after a reboot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The app's log saved to the public Downloads/Rouen on Android 8 and 9 (§4.13); from 10, MediaStore needs none.
          And a download folder of the owner's choosing (§4.19, v1.9.72-t34): written as plain files, which takes this on
          Android 8 to 10 (10 with the legacy storage below) and All files access from 11, asked for once. -->

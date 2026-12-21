@@ -237,7 +237,7 @@ class RouenPhone(context: Context) {
     @JavascriptInterface
     fun requestShizuku(): String {
         if (!allowed()) return refused()
-        main.post { activity?.get()?.let { UpdateInstaller.request(it, true) } }
+        main.post { activity?.get()?.let { UpdateInstaller.request(it) } }
         return "{}"
     }
     @JavascriptInterface
@@ -266,7 +266,7 @@ class RouenPhone(context: Context) {
     fun playbackUpdateInstall(): String {
         if (!allowed()) return refused()
         val a = activity?.get() ?: return JSONObject().put("error", "the app is not on screen").toString()
-        main.post { PlaybackSetup.offer(a, true) }
+        main.post { PlaybackSetup.offer(a) }
         return PlaybackSetup.statusJson(c)
     }
 

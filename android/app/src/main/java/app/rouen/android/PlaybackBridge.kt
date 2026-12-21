@@ -26,10 +26,20 @@ class PlaybackBridge : ContentProvider() {
         // Release the provider before the player requests audio focus. Android 15 treats
         // a provider serving a visible UI as bound-top, even with a foreground service.
         private fun command(c: Context, method: String, data: Bundle): String? {
+            // An old Binder can look alive while Android has frozen the idle player.
+            // Keep it awake just for this read, which never requests audio focus.
+            if (method == "installState") return c.contentResolver.acquireUnstableContentProviderClient(ENGINE)?.use {
+                val live = it.call("endpoint", null, Bundle())?.getBinder("endpoint") ?: return@use null
+                transact(live, method, data)
+            }
             val binder = endpoint?.takeIf { it.isBinderAlive } ?: c.contentResolver
                 .acquireUnstableContentProviderClient(ENGINE)?.use {
                     it.call("endpoint", null, Bundle())?.getBinder("endpoint")
                 }?.also { endpoint = it } ?: return null
+            return transact(binder, method, data)
+        }
+
+        private fun transact(binder: IBinder, method: String, data: Bundle): String? {
             val request = Parcel.obtain()
             val reply = Parcel.obtain()
             try {
