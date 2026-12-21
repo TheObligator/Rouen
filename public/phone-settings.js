@@ -196,10 +196,15 @@
             <button id="app-update-btn" class="settings-update-btn" type="button">Check for update</button>
           </div>
           <div class="settings-note hidden" id="app-update-status"></div>
+          <div class="settings-row hidden" id="update-installer">
+            <span class="settings-note" id="update-installer-name"></span>
+            <button id="update-shizuku" class="settings-update-btn hidden" type="button">Allow Shizuku</button>
+          </div>
         </div>`);
     appBtn = /** @type {HTMLButtonElement} */ (document.getElementById("app-update-btn"));
     appLine = /** @type {HTMLElement} */ (document.getElementById("app-update-status"));
     appName = /** @type {HTMLElement} */ (document.getElementById("app-update-name"));
+    document.getElementById("update-shizuku")?.addEventListener("click", () => ask(() => bridge.requestShizuku()));
     appBtn.addEventListener("click", () => {
       const u = ask(() => bridge.appUpdate());
       if (u.available) ask(() => bridge.appUpdateInstall());
@@ -244,6 +249,12 @@
     paintPlayback();
     if (!appBtn || !appLine || !appName) return;
     const u = ask(() => bridge.appUpdate());
+    const installer = document.getElementById("update-installer-name");
+    if (installer) {
+      installer.parentElement?.classList.toggle("hidden", !u.installer);
+      installer.textContent = (u.installer === "shizuku" ? "Shizuku" : "Android installer") + " for Rouen and Playback";
+      document.getElementById("update-shizuku")?.classList.toggle("hidden", u.installer !== "permission" || typeof bridge.requestShizuku !== "function");
+    }
     appName.textContent = "Android app" + (u.current ? " v" + u.current : "");
     if (asked && !u.busy) {
       asked = false;

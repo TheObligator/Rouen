@@ -152,6 +152,34 @@ test("in the app: Settings → Updates has the app's own update — looked for o
   assert.deepEqual(r.failed, ["Update to v1.9.72-t9", false, "Couldn't download the update: no answer"]);
 });
 
+test("the installer for both apps follows authorization and falls back when Shizuku disconnects", () => {
+  const r = harness.renderPage({
+    stub: FETCH + BRIDGE + UPDATES + `
+      window.RouenPhone.requestShizuku = () => { window.__update.installer = "shizuku"; window.__rouenPhoneChanged(); return "{}"; };
+    `,
+    name: "phone-settings-installer",
+    driver: `
+      const row = document.getElementById("update-installer");
+      const button = document.getElementById("update-shizuku");
+      const state = () => [document.getElementById("update-installer-name").textContent, button.classList.contains("hidden")];
+      T("legacy", row.classList.contains("hidden"));
+      window.__update.installer = "permission";
+      window.__rouenPhoneChanged();
+      T("ask", [row.classList.contains("hidden"), ...state()]);
+      button.click();
+      T("allowed", state());
+      window.__update.installer = "android";
+      window.__rouenPhoneChanged();
+      T("offline", state());
+    `,
+  });
+  harness.assertNoPageError(assert, r);
+  assert.equal(r.legacy, true);
+  assert.deepEqual(r.ask, [false, "Android installer for Rouen and Playback", false]);
+  assert.deepEqual(r.allowed, ["Shizuku for Rouen and Playback", true]);
+  assert.deepEqual(r.offline, ["Android installer for Rouen and Playback", true]);
+});
+
 test("in the app: Settings → Updates & Logging shows Rouen Playback when installed and offers companion updates", () => {
   const PB = `
 window.__pb = { installed: true, version: "2.1.1-t19", available: true, bundled: "2.1.1-t37", enabled: true };

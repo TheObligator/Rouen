@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t57] — 2026-12-20
+
+- Use Shizuku when authorized for Rouen updates and for installing or updating Rouen Playback. Keep the Android installer available and wait for idle playback before automatic companion updates.
+- Show the active installer in Updates & Logging and check the downloaded app’s release source, version, checksum and signer before installing.
+
 ## [2.1.1-t56] — 2026-12-20
 
 - Keep one Android audio output and one media session during compatible cached and live playback. Match decoded samples before switching to avoid repeating or dropping part of a beat. Keep playing the cached file when the music cannot be matched confidently.

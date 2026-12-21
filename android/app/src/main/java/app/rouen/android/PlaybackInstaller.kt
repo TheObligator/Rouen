@@ -14,6 +14,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageInstaller.SessionParams
 import android.media.AudioManager
 import android.os.Build
+import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -30,12 +31,14 @@ internal object PlaybackInstaller {
     private val version get() = BuildConfig.VERSION_CODE
 
     fun visible(a: Activity) { screen = WeakReference(a) }
+    fun foreground() = screen.get()?.takeUnless { it.isDestroyed || it.isFinishing }
     fun hidden(a: Activity) { if (screen.get() === a) screen.clear() }
     fun busy(c: Context) = c.getSystemService(AudioManager::class.java).isMusicActive
 
     internal fun eligible(sdk: Int, installed: Long?, bundled: Long, allowed: Boolean,
-                          owner: Boolean, approvalNeeded: Boolean): Boolean =
-        sdk >= 31 && installed != null && installed < bundled && allowed && owner && !approvalNeeded
+                          owner: Boolean, approvalNeeded: Boolean, shizuku: Boolean = false): Boolean =
+        installed != null && installed < bundled && !approvalNeeded &&
+            ((sdk >= 29 && shizuku) || (sdk >= 31 && allowed && owner))
 
     internal fun idle(active: Boolean, state: String?, supported: Boolean) =
         !active && (!supported || state == "idle")
@@ -69,6 +72,10 @@ internal object PlaybackInstaller {
             return false
         }
         if (Build.VERSION.SDK_INT < 34) return true
+        // Android grants the OS interaction check only to the installer of record.
+        // Other installers need the companion's own idle signal (including Android Auto).
+        if (c.packageManager.getInstallSourceInfo(PLAYER).installingPackageName != c.packageName)
+            return supported && UpdateInstaller.authorized()
         val constraint = PackageInstaller.InstallConstraints.Builder().setAppNotInteractingRequired().build()
         val ready = CompletableFuture<Boolean>()
         installer.checkInstallConstraints(listOf(PLAYER), constraint, { it.run() }) {
@@ -79,15 +86,15 @@ internal object PlaybackInstaller {
         return ok
     }
 
-    private fun automatic(c: Context): Boolean {
-        if (Build.VERSION.SDK_INT < 31 || PlaybackBridge.standalone) return false
+    private fun automatic(c: Context, shizuku: Boolean = UpdateInstaller.authorized()): Boolean {
+        if (Build.VERSION.SDK_INT < 29 || PlaybackBridge.standalone) return false
         val pm = c.packageManager
         return runCatching {
             val info = pm.getPackageInfo(PLAYER, 0)
+            val owner = Build.VERSION.SDK_INT >= 31 && pm.getInstallSourceInfo(PLAYER).installingPackageName == c.packageName
+            if (Build.VERSION.SDK_INT >= 34 && !owner && info.longVersionCode < 201001146L) return false
             info.applicationInfo?.enabled == true && eligible(Build.VERSION.SDK_INT, info.longVersionCode,
-                version.toLong(), pm.canRequestPackageInstalls(),
-                pm.getInstallSourceInfo(PLAYER).installingPackageName == c.packageName,
-                prefs(c).getInt("approval", -1) == version)
+                version.toLong(), pm.canRequestPackageInstalls(), owner, prefs(c).getInt("approval", -1) == version, shizuku)
         }.getOrDefault(false)
     }
 
@@ -113,6 +120,7 @@ internal object PlaybackInstaller {
         work.execute {
             val retry = runCatching { stage(c, background) }.getOrElse {
                 AppLog.line("PLAYER", "Playback update failed: $it", anomaly = true)
+                state(c, "Playback installation failed. Try again from Settings.")
                 if (background) requireApproval(c)
                 false
             }
@@ -139,6 +147,31 @@ internal object PlaybackInstaller {
             Thread.sleep(3000)
             if (!quiet(c, installer)) return true
         }
+        if (UpdateInstaller.authorized()) {
+            val result = viaShizuku(c, background, installer)
+            when (result) {
+                UpdateInstaller.Result.INSTALLED -> {
+                    completed(c, background, true)
+                    return false
+                }
+                UpdateInstaller.Result.DEFERRED -> return background
+                UpdateInstaller.Result.UNAVAILABLE -> AppLog.line("PLAYER", "Using Android installer")
+                else -> {
+                    state(c, "Playback installation unconfirmed. Check the version before retrying.")
+                    if (background) prefs(c).edit().putInt("approval", version).apply()
+                    return false
+                }
+            }
+        }
+        // Losing Shizuku access must never transfer its eligibility to the standard installer.
+        if (background && !automatic(c, false)) {
+            requireApproval(c)
+            return false
+        }
+        if (!background && !pm.canRequestPackageInstalls()) {
+            foreground()?.let { a -> a.runOnUiThread { if (foreground() === a) PlaybackSetup.requestAndroidInstall(a) } }
+            return false
+        }
         val params = SessionParams(SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(PLAYER)
             if (Build.VERSION.SDK_INT >= 31 && background)
@@ -160,7 +193,7 @@ internal object PlaybackInstaller {
                 }
                 // Keep the job alive through the OS check. Deferring the commit itself can
                 // strand a sealed session if Android freezes the UI process after jobFinished.
-                if (background && !automatic(c)) return false
+                if (background && !automatic(c, false)) return false
                 if (background && !quiet(c, installer)) return true
                 state(c, "Installing Rouen Playback…")
                 check(p.edit().putInt("session", id).putInt("version", version).putBoolean("unattended", background).commit())
@@ -171,6 +204,36 @@ internal object PlaybackInstaller {
         } finally {
             if (!committed) installer.abandonSession(id)
         }
+    }
+
+    private fun viaShizuku(c: Context, background: Boolean, installer: PackageInstaller): UpdateInstaller.Result {
+        val apk = File.createTempFile("playback-", ".apk", c.cacheDir)
+        try {
+            c.assets.open("playback.apk").use { input -> apk.outputStream().use { input.copyTo(it) } }
+            UpdateApk.verify(c, apk, true, BuildConfig.VERSION_NAME)
+            return UpdateInstaller.install(c, apk, true) {
+                val ready = if (background) automatic(c) && quiet(c, installer)
+                    else !PlaybackSetup.present(c) || PlaybackSetup.needsResumeUpdate(c)
+                if (ready) state(c, "Installing Rouen Playback via Shizuku…")
+                ready
+            }
+        } finally { apk.delete() }
+    }
+
+    private fun completed(c: Context, automatic: Boolean, unattended: Boolean) {
+        val p = prefs(c)
+        // Pin only after replacement. Cancellation leaves the old APK trusted.
+        check(PlaybackSetup.trusted(c))
+        val info = c.packageManager.getPackageInfo(PLAYER, 0)
+        check(info.longVersionCode == version.toLong())
+        val silent = automaticInstall(automatic, unattended, info.longVersionCode)
+        p.edit().putLong("automaticUpdateTime", if (silent) info.lastUpdateTime else 0L).apply()
+        AppLog.line("PLAYER", "Rouen Playback updated to ${BuildConfig.VERSION_NAME}" + if (silent) " automatically" else "")
+        val a = screen.get()
+        a?.runOnUiThread {
+            if (screen.get() === a && a is MainActivity && Prefs.server(a) != null) PlaybackSetup.start(a)
+        }
+        android.os.Handler(c.mainLooper).post { AppUpdate.changed?.invoke() }
     }
 
     private fun requireApproval(c: Context) {
@@ -207,16 +270,7 @@ internal object PlaybackInstaller {
                 if (p.getInt("session", -1) != id) return@execute
                 p.edit().remove("session").apply()
                 if (status == PackageInstaller.STATUS_SUCCESS) {
-                    // Pin only after replacement. Cancellation leaves the old APK trusted.
-                    check(PlaybackSetup.trusted(c))
-                    val info = c.packageManager.getPackageInfo(PLAYER, 0)
-                    val silent = automaticInstall(automatic, p.getBoolean("unattended", false), info.longVersionCode)
-                    p.edit().putLong("automaticUpdateTime", if (silent) info.lastUpdateTime else 0L).apply()
-                    AppLog.line("PLAYER", "Rouen Playback updated to ${BuildConfig.VERSION_NAME}" + if (silent) " automatically" else "")
-                    val a = screen.get()
-                    a?.runOnUiThread {
-                        if (screen.get() === a && a is MainActivity && Prefs.server(a) != null) PlaybackSetup.start(a)
-                    }
+                    completed(c, automatic, p.getBoolean("unattended", false))
                 } else {
                     runCatching { c.packageManager.packageInstaller.abandonSession(id) }
                     AppLog.line("PLAYER", "Playback installer status $status", anomaly = true)

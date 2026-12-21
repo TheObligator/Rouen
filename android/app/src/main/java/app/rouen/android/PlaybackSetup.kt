@@ -185,7 +185,7 @@ object PlaybackSetup {
 
     // Keep the installed companion in step even on future UI-only releases.
     internal fun needsResumeUpdate(installedVersion: Long) =
-        installedVersion < maxOf(201001156L, BuildConfig.VERSION_CODE.toLong())
+        installedVersion < maxOf(201001157L, BuildConfig.VERSION_CODE.toLong())
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)
@@ -223,6 +223,7 @@ object PlaybackSetup {
     fun offerUpdateIfNeeded(a: Activity) {
         if (a.isFinishing || a.isDestroyed) return
         PlaybackInstaller.visible(a)
+        if (UpdateInstaller.request(a)) return
         val p = prefs(a)
         if (p.getBoolean("permission", false)) {
             offer(a)
@@ -233,7 +234,9 @@ object PlaybackSetup {
         val code = BuildConfig.VERSION_CODE.toLong()
         if (p.getLong("promptedCode", 0L) >= code || PlaybackInstaller.busy(a)) return
         prompted(a)
-        if (a.packageManager.canRequestPackageInstalls()) install(a) else offer(a, manual = true)
+        // This used to open a system confirmation. An authorized service could silently
+        // replace a busy player here, so require an explicit tap outside the idle job.
+        offer(a, manual = true)
     }
 
     fun offer(a: Activity, manual: Boolean = false) {
@@ -251,14 +254,16 @@ object PlaybackSetup {
                 else "Install Rouen Playback to run your queue separately. Android may ask you to allow installs from Rouen. Playback has no launcher icon.")
             .setPositiveButton(if (updating) "Update" else "Install") { _, _ ->
                 if (!updating) select(a, true)
-                if (a.packageManager.canRequestPackageInstalls()) install(a)
-                else {
-                    p.edit().putBoolean("permission", true).apply()
-                    runCatching {
-                        a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
-                    }.onFailure { failed(a, it) }
-                }
+                if (UpdateInstaller.authorized() || a.packageManager.canRequestPackageInstalls()) install(a)
+                else requestAndroidInstall(a)
             }.setNegativeButton("Skip", null).show()
+    }
+
+    internal fun requestAndroidInstall(a: Activity) {
+        prefs(a).edit().putBoolean("permission", true).apply()
+        runCatching {
+            a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
+        }.onFailure { failed(a, it) }
     }
 
     private fun install(a: Activity) = PlaybackInstaller.install(a)

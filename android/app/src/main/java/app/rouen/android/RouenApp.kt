@@ -10,6 +10,7 @@ class RouenApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLog.start(this)
+        UpdateInstaller.start(this)
         PlaybackSetup.warm(this)
         if (PlaybackBridge.standalone) ResumeTrace.restore(this)
         PageImages.start(this)   // The car can start the service without opening the WebView.

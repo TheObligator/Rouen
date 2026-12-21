@@ -130,6 +130,9 @@ kotlin {
 }
 
 dependencies {
+    // Both packages compile the UI sources. Only the main app registers for Shizuku access.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    if (!playerOnly) implementation("dev.rikka.shizuku:provider:13.1.5")
     // Window insets (the bars keep Rouen's colour, the page stays clear of them).
     implementation("androidx.core:core:1.13.1")
     // The back button on Android 13 and later (predictive back), through ComponentActivity.

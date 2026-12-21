@@ -59,6 +59,7 @@ object AppUpdate {
             .put("latest", r?.version ?: JSONObject.NULL)
             .put("available", r != null && compare(r.version, current) > 0)
             .put("busy", busy || looking)
+            .put("installer", UpdateInstaller.method())
             .put("error", error ?: JSONObject.NULL)
             .toString()
     }
@@ -104,20 +105,33 @@ object AppUpdate {
         work.execute {
             val result = runCatching {
                 dest.parentFile?.listFiles()?.forEach { if (it != dest) it.delete() }   // only the newest is kept
-                if (!(dest.exists() && (r.sha256.isEmpty() || sha256(dest) == r.sha256))) {
+                if (!dest.exists() || sha256(dest) != r.sha256) {
                     fetch(r.url, dest)
-                    if (r.sha256.isNotEmpty() && sha256(dest) != r.sha256) {
+                    if (sha256(dest) != r.sha256) {
                         dest.delete()
                         throw IOException("the download was damaged — try again")
                     }
                 }
+                UpdateApk.verify(activity, dest, false, r.version)
+                UpdateInstaller.install(activity.applicationContext, dest, false) { !gone(activity) }
             }
             main.post {
                 busy = false
-                result.onFailure { error = "Couldn't download the update: ${it.message ?: "no answer"}"; AppLog.line("UPDATE", error ?: "", anomaly = true) }
-                result.onSuccess { AppLog.line("UPDATE", "${r.version} downloaded and checked; handed to Android's installer") }
+                result.onFailure {
+                    error = "Couldn't prepare the update: ${it.message ?: "no answer"}"
+                }.onSuccess {
+                    when (it) {
+                        UpdateInstaller.Result.UNAVAILABLE -> if (!gone(activity)) {
+                            AppLog.line("UPDATE", "Opening Android installer for ${r.version}")
+                            handOver(activity, dest)
+                        }
+                        UpdateInstaller.Result.FAILED -> error = "Android declined the update through Shizuku."
+                        UpdateInstaller.Result.UNKNOWN -> error = "Installation unconfirmed. Check the installed version before retrying."
+                        else -> Unit // Activity closed or the app was replaced.
+                    }
+                }
+                error?.let { AppLog.line("UPDATE", it, anomaly = true) }
                 tell()
-                if (result.isSuccess && !gone(activity)) handOver(activity, dest)
             }
         }
     }
@@ -159,8 +173,9 @@ object AppUpdate {
             val j = JSONObject(c.inputStream.bufferedReader().readText())
             val v = j.optString("version").trim()
             val u = j.optString("url").trim()
-            if (v.isEmpty() || !u.startsWith("https://")) return null
-            return Release(v, u, j.optString("sha256").trim().lowercase())
+            val digest = j.optString("sha256").trim().lowercase()
+            if (!UpdateApk.validFeed(v, u, digest)) throw IOException("Unrecognized Rouen release")
+            return Release(v, u, digest)
         } catch (e: org.json.JSONException) {
             throw IOException("an answer that is not the app's", e)
         } finally {
