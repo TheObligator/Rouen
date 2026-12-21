@@ -36,6 +36,45 @@ class ContinuousOutputTest {
         }
     }
 
+    // A byte-perfect stream can still stutter if the renderer waits for half
+    // the output buffer to drain between bursts. Count distinct refill windows
+    // after startup, allowing occasional scheduling jitter on a busy emulator.
+    @Test fun sustainedOpusPlaybackRefillsTheDeviceRegularly() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val context = test.targetContext
+        org.junit.Assume.assumeTrue(test.context.assets.list("")?.contains("first.ogg") == true)
+        val file = File(context.cacheDir, "steady.ogg")
+        test.context.assets.open("first.ogg").use { file.writeBytes(it.readBytes()) }
+        val windows = mutableSetOf<Long>()
+        var start = -1L
+        val output = ContinuousOutput {
+            val now = SystemClock.elapsedRealtime()
+            if (start < 0) start = now
+            val elapsed = now - start
+            if (elapsed in 500L until 2500L) windows.add(elapsed / 50)
+        }
+        lateinit var player: ExoPlayer
+        test.runOnMainSync {
+            player = output.build(context)
+            player.volume = 0f
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            player.prepare()
+            player.play()
+        }
+        try {
+            val deadline = SystemClock.elapsedRealtime() + 6000
+            var position = 0L
+            while (position < 2600 && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(50)
+                test.runOnMainSync { position = player.currentPosition }
+            }
+            assertTrue("Opus playback stopped at $position ms", position >= 2600)
+        } finally {
+            test.runOnMainSync { output.release(player); output.close() }
+        }
+        assertTrue("Audio reached the sink in only ${windows.size}/40 windows", windows.size >= 25)
+    }
+
     private fun exercise(codec: String) {
         val test = InstrumentationRegistry.getInstrumentation()
         val context = test.targetContext

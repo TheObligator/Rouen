@@ -1748,7 +1748,7 @@ this." Asked, they chose:
   Only user-initiated setup and manual installs may open installer UI.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t58 companion (201001158) aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t59 companion (201001159) refills audio regularly during playback and aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -2079,6 +2079,8 @@ Opt-in playback logging records output timing, minimum playing reserve, handoff 
 ### Continuous Android audio output (2.1.1-t56)
 
 Keep one media session player and one focus owner across decoder changes. Decode a bounded window of the incoming source silently. Compare actual decoded samples off the playback thread, then refine a unique overlap at the original sample rate. For compatible PCM, keep the physical output running and start at the frame following the last one submitted, including any partly written buffer. Translate presentation times and the output clock in opposite directions. Never mix unrelated tracks. Retain the verified local file through a weak match. Let complete files reach the album boundary. A user pause, seek, skip, a replaced session or a changed queue entry invalidates speculative work.
+
+From t59 the shared output requests Media3's regular refill cadence during playback. A decoder may hand off a partly written packet, so Android's full track capacity cannot tell it how long it can safely sleep. Keep fast preparation of the standby decoder and the same hardware buffer size. Exercise sustained local Opus playback as well as transitions in the encoded handoff test.
 
 Start looking for a verified backup when a live read stalls with little audio left. Cancel the backup on recovery. Keep nudging the original live reader while cached audio plays. An ordinary network reconnect stays below the decoder and continues at the exact byte offset of the same stream. A rewritten resume file has different headers and page numbers and must use decoded alignment. Physical route changes, missing audio and incompatible formats may still require a break.
 

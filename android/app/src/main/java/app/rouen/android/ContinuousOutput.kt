@@ -281,9 +281,10 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
             true
         }
 
-        override fun getAudioTrackBufferSizeUs(): Long = synchronized(lock) {
-            if (selected && queue.isEmpty()) device.audioTrackBufferSizeUs else C.TIME_UNSET
-        }
+        // We can accept a packet before AudioTrack finishes writing it. Its
+        // capacity is an unsafe scheduling hint here. Use Media3's regular
+        // refill interval while playing and keep standby preparation dynamic.
+        override fun getAudioTrackBufferSizeUs(): Long = C.TIME_UNSET
         override fun getCurrentPositionUs(ended: Boolean): Long = synchronized(lock) {
             if (!selected || restart) return AudioSink.CURRENT_POSITION_NOT_SET
             val t = device.getCurrentPositionUs(ended)
