@@ -59,6 +59,7 @@ object AppLog {
         if (app != null) return
         app = c.applicationContext
         dir = File(c.filesDir, "applog")
+        ShareLog.clear(c)
         if (Prefs.logging(c)) begin(c)
         val before = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
@@ -267,6 +268,7 @@ object AppLog {
     }
 
     private fun deleteFiles() {
+        app?.let { ShareLog.clear(it) }
         io.execute {
             try { out?.close() } catch (e: IOException) { /* closing a file being deleted: nothing left to keep */ }
             out = null

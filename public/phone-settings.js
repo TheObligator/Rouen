@@ -272,12 +272,9 @@
   }
 
   // ---- Settings → Updates & Logging (§4.13): Mandarin's words, for Rouen ------------------------------------------------
-  const LOG_ON = "Logging is on. Use the app as you normally would — play, pause, skip, go out and come home — then tap Save log: " +
-    "the log is saved to Downloads/Rouen on this phone, for you to send. Switching logging off deletes it.";
+  const LOG_ON = "Logging is on. Use the app as usual, then save the log after the problem occurs. Switching logging off deletes the log on this phone.";
   const LOG_OFF = "Off: nothing is logged.";
-  const LOG_PRIVACY = "The log is made without personal data: no IP addresses (home, Tailscale or internet), no names of people " +
-    "or devices, nothing you play or search for, no files or folders, no account details. Before you send it, please look " +
-    "through it: what you send is your choice.";
+  const LOG_PRIVACY = "Rouen filters addresses, account details and listening history. Review the log before sharing it.";
   /** @type {HTMLElement | null} */
   let logPane = null;
   // On the Updates page since 2.0.9-t22 (the owner, 2026-12-12: "Move logging to the Updates settings page and rename it
@@ -309,12 +306,17 @@
             <button id="log-save" class="settings-update-btn" type="button">Save log</button>
           </div>
           <div class="settings-note hidden" id="log-saved"></div>
+          ${typeof bridge.loggingShare === "function" ? `<div class="settings-row">
+            <span class="settings-label">Review recent diagnostics</span>
+            <button id="log-share" class="settings-update-btn" type="button">Share log</button>
+          </div>` : ""}
           <div class="settings-row">
             <span class="settings-label">Empty the log</span>
             <button id="log-clear" class="settings-update-btn" type="button">Clear</button>
           </div>
         </div>`);
     logPane = /** @type {HTMLElement} */ (systemPane);
+    document.getElementById("log-share")?.addEventListener("click", () => ask(() => bridge.loggingShare()));
     const logOn = /** @type {HTMLInputElement} */ (document.getElementById("log-on"));
     logOn.addEventListener("change", () => { paintLog(ask(() => bridge.loggingUse(String(logOn.checked)))); });
     /** @type {HTMLButtonElement} */ (document.getElementById("log-save")).addEventListener("click", () => {

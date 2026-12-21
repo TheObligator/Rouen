@@ -852,6 +852,11 @@ on/off item. Save logs to phone. Look at how mandarin does this. I want this to 
   - the privacy note (Mandarin's words);
   - how much is logged and since when;
   - Save log, which says where the file went or why it could not;
+  - Share log (t60) previews recent redacted app and companion diagnostics. Only a
+    separate user action grants Android read access to a temporary text file or posts
+    this preview to the configured Rouen server. The server keeps one private copy in
+    data/playback-report/latest.txt for 24 hours, checks expiry on startup and returns
+    a receipt. There is no download route. No report is sent automatically.
   - Clear.
 - **The bridge:**
   - `logging()` answers `{on, about, saved, error}`;
@@ -1748,7 +1753,7 @@ this." Asked, they chose:
   Only user-initiated setup and manual installs may open installer UI.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t59 companion (201001159) refills audio regularly during playback and aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t60 companion (201001160) keeps the built-in forward available during playback and refills audio regularly during playback and aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -2036,6 +2041,22 @@ live clock even after a successful unpause partway through a song. Retry one sec
 the confirmed position for both a completed empty stream and the ordinary ten-second stall.
 Keep the normal retry budget. Discard the position on playback, buffer progress, a user seek,
 a conflicting position, a different song or a different session. Leave normal zone clocks alone.
+
+### Stalled resume and companion connectivity (2.1.1-t60)
+
+When a confirmed unpause yields only complete FLAC metadata for three seconds,
+allow one retry from the saved position with the usual one-second overlap. Require
+repeated zero-position, zero-buffer reports for the same active session and no
+decoded or encoded audio. Any audio input, transition, pause or seek disqualifies
+the fast path. An unfinished decoder alone still uses the ordinary stall window.
+Use worker evidence for the stream state and the app's confirmed position.
+
+While the companion uses the main app's Tailscale forward for playback, keep
+an unstable provider connection to the process serving that route. Give it up
+when playback or that route ends. The main app can still be replaced. State
+posts have a separate short timeout and keep only the newest pending sample.
+Opt-in playback diagnostics distinguish delays generating a report from delays
+in delivering it. They contain timings and counts, with no audio or tokens.
 
 ### Empty stream on car resume (2.1.1-t39)
 

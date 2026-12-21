@@ -246,3 +246,30 @@ test("a blocked phone waits for drain and is released if the session stops first
   s.close();
   await until(() => res.ended);
 });
+
+test("an 86-byte FLAC preamble left open by Roon is distinct from a slow decoder", async t => {
+  let now = 100;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "resume-header-"));
+  const seen = [];
+  const s = createSession({ ffmpeg: "ffmpeg", spawn: fakeSpawn(seen), now: () => now },
+    { n: 4, quality: "opus", file: path.join(dir, "s4.ogg") });
+  t.after(() => { s.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const input = s.add(() => {});
+  seen[1].child.stdin.unpipe(); // No decoded PCM while the source socket stays open.
+  const header = Buffer.alloc(86);
+  header.write("fLaC");
+  header[7] = 34;
+  header[42] = 0x84;
+  header[45] = 40;
+  input.feed(header.subarray(0, 42));
+  now += 4000;
+  assert.equal(s.headerStalled, false);
+  input.feed(header.subarray(42));
+  now += 2999;
+  assert.equal(s.headerStalled, false);
+  now++;
+  assert.equal(s.headerStalled, true);
+  input.feed(Buffer.from([0xff]));
+  now += 5000;
+  assert.equal(s.headerStalled, false);
+});

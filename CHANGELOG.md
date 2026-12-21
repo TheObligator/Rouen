@@ -6,6 +6,12 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t60] — 2026-12-20
+
+- Retry a confirmed resume sooner if Roon leaves the stream open with only FLAC metadata. Keep the saved position and cancel recovery when the listener changes tracks, seeks or pauses.
+- Keep the main app’s Tailscale connection available to Rouen Playback during streaming. Limit delays from stalled playback reports and log their timing when logging is enabled.
+- Add Share log in Updates & Logging. Review recent diagnostics before sharing through Android or sending the latest report to your Rouen server for 24 hours.
+
 ## [2.1.1-t59] — 2026-12-20
 
 - Reduce Android playback stutter when the phone is busy, even with a song buffered. Rouen and Rouen Playback now feed the audio output more frequently. A new Opus test checks refill timing during uninterrupted playback.

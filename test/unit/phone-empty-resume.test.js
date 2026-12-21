@@ -21,7 +21,8 @@ test("only a single completed segment with no PCM is empty", () => {
     assert.equal(emptyStart(rows), false);
 });
 
-for (const pinned of [true, false]) test("empty car resume over " + (pinned ? "legacy" : "current") + " worker IPC", async t => {
+for (const mode of ["legacy", "current", "header"]) test("empty car resume over " + mode + " worker IPC", async t => {
+  const pinned = mode === "legacy";
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dry-"));
   const id = "a".repeat(32);
   const device = { device_id: id, zone: "Rouen Test", online: true };
@@ -37,6 +38,10 @@ for (const pinned of [true, false]) test("empty car resume over " + (pinned ? "l
     }
     assert.equal(req.url, "/api/phone/state");
     if (current) res.setHeader("x-rouen-current", "1");
+    if (mode === "header") {
+      res.setHeader("x-rouen-empty", "0");
+      return send({ ok: true, playout: { headerStalled: true } });
+    }
     if (!pinned) res.setHeader("x-rouen-empty", "1");
     send({ ok: true });
   });
@@ -47,6 +52,11 @@ for (const pinned of [true, false]) test("empty car resume over " + (pinned ? "l
   const actions = [];
   const zone = { display_name: device.zone, zone_id: "phone", state: "playing", is_seek_allowed: true,
     now_playing: { queue_item_id: 123, three_line: { line1: "Song" }, length: 700, seek_position: 306.119 } };
+  if (mode === "header") {
+    zone.outputs = [{ output_id: "speaker" }];
+    require("../../lib/zone-resume").changed({ ...zone, state: "paused" }, zone, Date.now() - 3000);
+    zone.now_playing.seek_position = 0;
+  }
   const client = connectPlayer(app, dir, { host: () => "", zones: () => ({ phone: zone }),
     media: { settings: () => ({}), transport: { seek: (...args) => actions.push(args.slice(0, 3)) } },
     control: (...args) => actions.push(args.slice(0, 2)) }, false);
@@ -61,6 +71,10 @@ for (const pinned of [true, false]) test("empty car resume over " + (pinned ? "l
     let result;
     await state({ method: "POST", body: { device_id: id, session: 7, state: "buffering", position: 0, buffered: 0 } },
       { set() { return this; }, status(code) { assert.equal(code, 200); return this; }, json(data) { result = data; } });
+    if (mode === "header") {
+      assert.equal(result.playout.headerStalled, true);
+      delete result.playout;
+    }
     return result;
   }
   current = false;

@@ -105,3 +105,22 @@ test("in an app without logging (a bridge with no logging()): no Logging, and th
   assert.equal(r.block, false);
   assert.deepEqual(r.title, ["Updates", "Updates"]);
 });
+
+test("Share log requires support and a tap, and is hidden while logging is off", () => {
+  const stub = FETCH + BRIDGE + 'window.RouenPhone.loggingShare = () => { window.__asked.push("share"); return "{}"; };';
+  const r = harness.renderPage({ stub, driver: `
+    const button = document.getElementById("log-share");
+    T("off", !!button?.closest("#log-kept.hidden"));
+    const toggle = document.getElementById("log-on");
+    toggle.click();
+    T("ready", !!button && !button.disabled && !button.closest("#log-kept.hidden"));
+    T("before", window.__asked.slice());
+    button?.click();
+    T("after", window.__asked.slice());
+  `, name: "phone-share-log" });
+  harness.assertNoPageError(assert, r);
+  assert.equal(r.off, true);
+  assert.equal(r.ready, true);
+  assert.deepEqual(r.before, ["use true"]);
+  assert.deepEqual(r.after, ["use true", "share"]);
+});

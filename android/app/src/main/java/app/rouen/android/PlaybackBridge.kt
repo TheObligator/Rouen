@@ -27,10 +27,12 @@ class PlaybackBridge : ContentProvider() {
         // a provider serving a visible UI as bound-top, even with a foreground service.
         private fun command(c: Context, method: String, data: Bundle): String? {
             // An old Binder can look alive while Android has frozen the idle player.
-            // Keep it awake just for this read, which never requests audio focus.
-            if (method == "installState") return c.contentResolver.acquireUnstableContentProviderClient(ENGINE)?.use {
-                val live = it.call("endpoint", null, Bundle())?.getBinder("endpoint") ?: return@use null
-                transact(live, method, data)
+            // Keep it awake for maintenance and diagnostics, which never request audio focus.
+            if (method == "installState" || method == "resumeTrace" || method == "resumeLogging") {
+                return c.contentResolver.acquireUnstableContentProviderClient(ENGINE)?.use {
+                    val live = it.call("endpoint", null, Bundle())?.getBinder("endpoint") ?: return@use null
+                    transact(live, method, data)
+                }
             }
             val binder = endpoint?.takeIf { it.isBinderAlive } ?: c.contentResolver
                 .acquireUnstableContentProviderClient(ENGINE)?.use {

@@ -41,7 +41,7 @@ import java.lang.ref.WeakReference
  *   RouenPhone.tailscaleLook()   look again (the page tells itself so, through __rouenPhoneChanged)
  *   RouenPhone.tailscaleSignIn() / tailscaleSignOut() / tailscaleUse("true"|"false")
  *   RouenPhone.logging()         the app's log ([AppLog], §4.13): {"on", "about", "saving", "saved", "error"}
- *   RouenPhone.loggingUse("true"|"false") / loggingSave() / loggingClear()
+ *   RouenPhone.loggingUse("true"|"false") / loggingSave() / loggingShare() / loggingClear()
  *   RouenPhone.appUpdateCheck()  look for a newer app; appUpdateInstall() fetch and install it.
  *                                Both answer at once; the page hears the outcome through
  *                                `window.__rouenPhoneChanged()`.
@@ -93,7 +93,6 @@ class RouenPhone(context: Context) {
     /** The origin ("host:port") of the page now in the WebView. */
     @Volatile var origin: String? = null
 
-    /** The settings as the page last had them ([signature]; null: it has not asked yet). */
     @Volatile private var lastSent: String? = null
 
     // Zone discovery calls this every four seconds. It needs no storage or download settings.
@@ -217,13 +216,14 @@ class RouenPhone(context: Context) {
         return loggingJson()
     }
 
-    /** Save to Downloads/Rouen: answers at once; the outcome comes through window.__rouenPhoneChanged. */
-    @JavascriptInterface
-    fun loggingSave(): String {
+    @JavascriptInterface fun loggingShare(): String = exportLog(true)
+    @JavascriptInterface fun loggingSave(): String = exportLog(false)
+    private fun exportLog(share: Boolean): String {
         if (!allowed()) return refused()
         val a = activity?.get() ?: return JSONObject().put("error", "the app is not on screen").toString()
-        val base = Away.active(c)?.base?.let { PageRelay.loginBase(it) }
-        main.post { AppLog.save(a, base) }
+        main.post {
+            if (share) ShareLog.preview(a) else AppLog.save(a, Away.active(c)?.base?.let { PageRelay.loginBase(it) })
+        }
         return loggingJson()
     }
 

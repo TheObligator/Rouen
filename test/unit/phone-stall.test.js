@@ -13,9 +13,9 @@ function setup() {
     media: { settings: () => ({}), transport: { seek: (...args) => actions.push(args.slice(0, 3)) } },
     control: (id, op) => actions.push([id, op]),
   }, () => time, () => {});
-  return { actions, zone, song, report(at, patch = {}, empty = false) {
+  return { actions, zone, song, report(at, patch = {}, empty = false, headers = false) {
     time = at;
-    observe({ session: 1, position: 50000, buffered: 50000, state: "buffering", ...patch }, empty);
+    observe({ session: 1, position: 50000, buffered: 50000, state: "buffering", ...patch }, empty, headers);
   } };
 }
 
@@ -136,5 +136,29 @@ test("a new play or a different queue item or output cannot borrow an earlier po
     f.report(0, zero);
     f.report(10000, zero);
     assert.deepEqual(f.actions, [["phone", "absolute", 0]]);
+  }
+});
+
+test("an open FLAC header without frames can recover a confirmed resume before the 10s deadline", () => {
+  const f = unpause();
+  for (const at of [500, 1500, 2500]) f.report(at, zero);
+  assert.deepEqual(f.actions, []);
+  f.report(3500, zero, false, true);
+  f.report(4500, zero, false, true);
+  assert.deepEqual(f.actions, [["phone", "absolute", 77]]);
+});
+
+test("header-only input cannot fast seek a fresh start, pause, changed song, progress or replacement", () => {
+  for (const event of ["fresh", "pause", "changed", "progress", "session", "seek", "stale"]) {
+    const f = event === "fresh" ? setup() : unpause();
+    f.report(500, zero);
+    if (event === "pause") f.zone.state = "paused";
+    if (event === "changed") f.song.queue_item_id++;
+    if (event === "progress") f.report(1500, { ...zero, buffered: 200 });
+    if (event === "seek") require("../../lib/zone-resume").cancel(f.zone);
+    if (event === "session") f.report(1500, { ...zero, session: 2 });
+    f.report(3500, zero, false, event !== "stale");
+    f.report(4500, zero, false, event !== "stale");
+    assert.deepEqual(f.actions, [], event);
   }
 });

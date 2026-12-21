@@ -75,9 +75,8 @@ class PhoneLink(
     }
     /** The quality the last hello asked for (null: none yet). */
     @Volatile private var sentQuality: String? = null
-    private val pending = AtomicReference<PhoneFrames.Report?>(null)
     private val pendingSeek = AtomicReference<JSONObject?>(null)
-    private val reports: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-state").apply { isDaemon = true } }
+    private val reports = PhoneReports.forRoute(api.base, host as? android.content.Context)
     // Keep transport serialized. A library setting or seek must not occupy its queue.
     private val settings: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-media").apply { isDaemon = true } }
     private val controls: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-control").apply { isDaemon = true } }
@@ -127,7 +126,7 @@ class PhoneLink(
         nowThread.interrupt()
         watch.close()
         covers.shutdownNow()
-        reports.shutdownNow()
+        reports.close()
         settings.shutdownNow()
         controls.shutdownNow()
         housekeeping.shutdownNow()
@@ -147,21 +146,22 @@ class PhoneLink(
                 "buffered to ${state.optLong("buffered")} ms" + (state.optString("error").takeIf { it.isNotEmpty() }?.let { " — $it" } ?: ""),
                 anomaly = state.has("error"))
         }
-        pending.set(PhoneFrames.Report(state, registration.get(), sampleToken(), epoch))
-        submit(reports) {
-            val (body, token, sample, worker) = pending.getAndSet(null) ?: return@submit
-            if (token != registration.get() || worker != epoch) return@submit
+        val report = PhoneFrames.Report(state, registration.get(), sampleToken(), epoch)
+        val phase = state.optString("state")
+        reports.offer(phase == "playing" || phase == "buffering") { timeout ->
+            val (body, token, sample, worker) = report
+            if (!running || token != registration.get() || worker != epoch) return@offer
             val cursor = after
             identify(body).put("after", cursor).put("events", body.optString("state") == "playing")
             if (worker.isNotBlank()) body.put("epoch", worker)
-            val r = api.post("/api/phone/state", body, REQUEST_MS)
-            if (token != registration.get() || !running) return@submit
+            val r = api.post("/api/phone/state", body, timeout)
+            if (token != registration.get() || !running) return@offer
             if (r.code == 200) {
                 contact = SystemClock.elapsedRealtime()
                 val reply = r.json()
-                if (reply == null || (reply.has("epoch") && reply.optString("epoch") != epoch)) return@submit
+                if (reply == null || (reply.has("epoch") && reply.optString("epoch") != epoch)) return@offer
                 if (reply.has("commands")) take(reply, token)
-                if (token != registration.get() || sample != sampleToken()) return@submit
+                if (token != registration.get() || sample != sampleToken()) return@offer
                 reply.optJSONObject("playout")?.let { host.onPlayout(this, body.optString("session"), it) }
                 // The ack is a command cursor, never proof the new audio is playing.
                 // Keep the separate watch for paused phones, pinned workers and failed posts.
