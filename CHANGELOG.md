@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t61] — 2026-12-20
+
+- Android keeps cached audio playing while Roon advances from zero before a delayed resume seek. Preserve the listening position if the clip ends during that wait.
+
 ## [2.1.1-t60] — 2026-12-20
 
 - Retry a confirmed resume sooner if Roon leaves the stream open with only FLAC metadata. Keep the saved position and cancel recovery when the listener changes tracks, seeks or pauses.

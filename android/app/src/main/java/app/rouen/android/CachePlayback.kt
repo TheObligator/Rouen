@@ -7,6 +7,13 @@ internal object CachePlayback {
     fun stillStalled(active: Boolean, sameRequest: Boolean, sameSong: Boolean, moved: Long, drift: Long) =
         active && sameRequest && sameSong && moved == 0L && drift in -1000L..1000L
 
+    // A restore can report a moving clock before Roon applies the saved seek.
+    fun awaitingSeek(saved: Long, remote: Long, elapsed: Long) =
+        saved > 2000 && remote >= 0 && remote < elapsed + 2000 && saved - remote > 2000
+
+    fun restoreOffset(saved: Long, played: Long, streamOrigin: Long, base: Long) =
+        maxOf(base, saved + played.coerceAtLeast(0L) - streamOrigin)
+
     fun keepLocal(trackLeft: Long, fileLeft: Long, matched: Boolean, liveReady: Boolean): Boolean {
         if (fileLeft <= 0) return false
         if (!matched || !liveReady) return true

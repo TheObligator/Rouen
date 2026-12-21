@@ -34,6 +34,7 @@ internal class LiveStart(
     private var song: LastTrack? = null
     private var matched = false
     private var origin = 0L
+    private var began = 0L
     private var waitingForSeek = false
 
     private var correction = 0L
@@ -96,7 +97,11 @@ internal class LiveStart(
     fun pause(played: Long) {
         val cmd = pending ?: return
         val base = cmd.optLong("position", 0L).coerceAtLeast(0L)
-        val position = if (matched) base + (played + origin).coerceAtLeast(0L) else base
+        val position = when {
+            matched -> base + (played + origin).coerceAtLeast(0L)
+            waitingForSeek -> CachePlayback.restoreOffset(requireNotNull(song).position, played, sessionOrigin(), base)
+            else -> base
+        }
         val next = warming
         if (matched && next != null && next.playbackState == Player.STATE_READY &&
             played + origin >= 0 && next.currentPosition <= position + 40 && next.bufferedPosition > position) {
@@ -129,7 +134,8 @@ internal class LiveStart(
         }
         // A restore can first open at zero, then seek the saved track.
         // Do not advance the transient stream using the local clip's clock.
-        waitingForSeek = expected.position > 2000 && track.position < 2000 && !matched
+        waitingForSeek = !matched && CachePlayback.awaitingSeek(
+            expected.position, track.position, SystemClock.elapsedRealtime() - began)
         conflict = !matched && !waitingForSeek && kotlin.math.abs(expected.position - track.position) > 2000
         if (!matched && kotlin.math.abs(expected.position - track.position) <= 2000) {
             matched = true
@@ -148,7 +154,7 @@ internal class LiveStart(
         conflict = false
         waitingForSeek = false
         origin = 0
-        val began = SystemClock.elapsedRealtime()
+        began = SystemClock.elapsedRealtime()
         val base = cmd.optLong("position", 0L).coerceAtLeast(0L)
         if (retained == null) {
             val item = MediaItem.Builder().setMediaId("rouen-session-${cmd.opt("session")}").setUri(url).build()
@@ -201,8 +207,14 @@ internal class LiveStart(
             if (!local.playWhenReady || local.playerError != null || local.playbackState == Player.STATE_ENDED ||
                 (!keep && (failed || (!ready && elapsed >= deadline) || (!matched && elapsed > 3500)))) {
                 val play = local.playWhenReady
+                val position = when {
+                    matched -> at
+                    waitingForSeek -> CachePlayback.restoreOffset(track.position, played, sessionOrigin(), base)
+                    else -> base
+                }
+                ResumeTrace.record("cache fallback matched=$matched waitingForSeek=$waitingForSeek position=$position played=$played")
                 cancel()
-                fallback(JSONObject(cmd.toString()).put("play",play).put("position",if (matched) at else base))
+                fallback(JSONObject(cmd.toString()).put("play", play).put("position", position))
                 return
             }
             if (failed && !empty && elapsed >= retryAt) {

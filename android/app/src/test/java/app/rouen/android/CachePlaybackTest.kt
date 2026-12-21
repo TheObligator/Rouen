@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CachePlaybackTest {
+    @Test fun movingStartupClockDoesNotInterruptCachedAudio() {
+        assertTrue(CachePlayback.awaitingSeek(112955, 0, 0))
+        assertTrue(CachePlayback.awaitingSeek(112955, 4200, 3900))
+        assertTrue(CachePlayback.awaitingSeek(112955, 7000, 8000))
+        assertFalse(CachePlayback.awaitingSeek(112955, 112000, 4100))
+        assertFalse(CachePlayback.awaitingSeek(112955, 58000, 4100))
+        assertFalse(CachePlayback.awaitingSeek(0, 0, 0))
+    }
+
+    @Test fun exhaustedClipContinuesFromHeardPositionWithinStream() {
+        assertEquals(132927L, CachePlayback.restoreOffset(112955, 19972, 0, 0))
+        assertEquals(19972L, CachePlayback.restoreOffset(112955, 19972, 112955, 0))
+        assertEquals(500L, CachePlayback.restoreOffset(112955, 0, 113000, 500))
+    }
+
     @Test fun completedLookupCannotOverridePauseTrackChangeSeekOrRecovery() {
         assertTrue(CachePlayback.stillStalled(true,true,true,0,500))
         assertFalse(CachePlayback.stillStalled(false,true,true,0,0))
