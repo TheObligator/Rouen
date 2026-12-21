@@ -22,7 +22,6 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.SilenceMediaSource
 import java.util.concurrent.Executors
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaConstants
@@ -202,9 +201,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
         }
         displayed = track
-        p.playWhenReady = false
-        p.setMediaSource(SilenceMediaSource(maxOf(track.length, track.position + 1000L) * 1000L), track.position)
-        p.prepare()
+        p.preparePreview(track)
         loadCached(p, track, server)
     }
 
@@ -1452,7 +1449,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 preloadedSession = null
                 sessionIsOpen = true
                 // Keep the session metadata visible while the silent preview gives way to real audio.
-                if (!continuingPreview) roon?.clearNow()
+                if (!continuingPreview) roon?.clearNow(keepDisplay = true)
                 val item = MediaItem.Builder().setUri(url).setMediaId("rouen-session-$session").build()
                 setStream(p, item, lead)
                 link?.streamOpened()
@@ -1493,18 +1490,23 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 pausedHere = null
                 preloadedSession = null
                 cache.pause(p, roon, session)
-                p.stop()
-                p.clearMediaItems()
-                report()
+                val track = Prefs.lastTrack(this)
+                val server = Prefs.server(this)
+                // End the worker session before replacing its source. An empty Media3
+                // timeline between stop and open dismisses Now Playing in the car.
+                report(stopped = true)
                 openDecoder(null)
                 sessionIsOpen = false
-                Prefs.lastTrack(this)?.let { track ->
-                    val server = Prefs.server(this) ?: return@let
+                if (track != null && server != null) {
                     preparePrevious(p, track, server)
                     roon?.setNow(RoonPlayer.Now(track.title, track.artist, track.album,
-                        TrackProgress(track.length, track.position), null, imageKey = track.image))
+                        TrackProgress(track.length, track.position), null, imageKey = track.image, occurrence = track.occurrence))
                     requestPreview()
-                } ?: roon?.clearNow()
+                } else {
+                    p.stop()
+                    p.clearMediaItems()
+                    roon?.clearNow()
+                }
             }
             // Roon's volume for the phone's zone is not applied (v1.9.72-t74; the owner, 2026-11-02): the phone plays at
             // full gain and its own volume keys are the volume (MainActivity). Roon's zone is best set to Fixed volume.
@@ -1546,10 +1548,19 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         lastActive = SystemClock.elapsedRealtime()
     }
 
-    private fun report() {
+    private fun report(stopped: Boolean = false) {
         val p = exo ?: return
         val s = session ?: return
-        if (p.playWhenReady && p.currentPosition < handoffFloor && SystemClock.elapsedRealtime() < floorUntil) return
+        if (stopped) {
+            link?.report(JSONObject().put("session", s).put("position", playback.stream(p.currentPosition))
+                .put("buffered", playback.stream(p.bufferedPosition)).put("state", "stopped"))
+            return
+        }
+        if (p.currentPosition < handoffFloor && (!p.playWhenReady || SystemClock.elapsedRealtime() < floorUntil)) {
+            if (!p.playWhenReady) link?.report(JSONObject().put("session", s).put("position", playback.stream(handoffFloor))
+                .put("buffered", playback.stream(p.bufferedPosition)).put("state", "paused"))
+            return
+        }
         handoffFloor = 0
         val state = when (p.playbackState) {
             Player.STATE_IDLE -> "stopped"

@@ -226,11 +226,16 @@ class RoonPlayer private constructor(
         return changed
     }
 
-    /** Nothing to show: the session has ended (main thread). */
-    fun clearNow() {
+    // Retire the old actions immediately. A replacement stream can keep the
+    // current title and item visible until its first metadata sample arrives.
+    fun clearNow(keepDisplay: Boolean = false) {
         if (now == null && metadata == null) return
         latestSample = null
         now = null
+        if (keepDisplay) {
+            notifyControls()
+            return
+        }
         metadata = null
         songItem = null
         notifyControls()

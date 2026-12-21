@@ -27,6 +27,64 @@ class ContinuousOutputTest {
         return MediaItem.fromUri(Uri.fromFile(file))
     }
 
+    @Test fun ambiguousClipEndKeepsTheFirstLiveFrames() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val context = test.targetContext
+        val duration = 15927L
+        val clip = wav(ByteArray(duration.toInt() * 96), File(context.cacheDir, "tail.wav"))
+        // Each millisecond has its own marker. There is no correlatable overlap.
+        val markers = ByteBuffer.allocate(48000 * 96).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(48000) { ms -> repeat(48) { markers.putShort(ms.toShort()) } }
+        val stream = wav(markers.array(), File(context.cacheDir, "live.wav"))
+        val rendered = ByteArrayOutputStream()
+        val output = ContinuousOutput { rendered.write(ByteArray(it.remaining()).also(it::get)) }
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        lateinit var local: ExoPlayer
+        lateinit var remote: ExoPlayer
+        lateinit var live: LiveStart
+        var fallback = false
+        test.runOnMainSync {
+            local = output.build(context)
+            remote = output.build(context)
+            local.volume = 0f
+            remote.volume = 0f
+            val song = LastTrack("One", "Artist", "Album", 525000, 525000 - duration)
+            live = LiveStart(android.os.Handler(android.os.Looper.getMainLooper()), ResumeBuffer(),
+                { output }, worker, { remote }, { player, item, at ->
+                    val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
+                    player.setMediaSource(StartupSource(source.createMediaSource(item)), at)
+                }, { player, _, _, _ -> output.activate(player); player.play() },
+                {}, {}, {}, { _, _, _, _ -> }, { fallback = true })
+            local.setMediaItem(clip)
+            local.prepare()
+            local.play()
+            live.begin(local, 0, duration, song, org.json.JSONObject().put("session", 1),
+                stream.localConfiguration!!.uri.toString())
+            live.confirm(song)
+        }
+        try {
+            val limit = SystemClock.elapsedRealtime() + duration + 6000
+            val cut = duration.toInt() * 96
+            while (rendered.size() < cut + 96000 && SystemClock.elapsedRealtime() < limit) SystemClock.sleep(50)
+            test.runOnMainSync {
+                assertFalse(fallback)
+                assertTrue("Live clock ${remote.currentPosition}", remote.currentPosition in duration..duration + 2000)
+            }
+            val audio = rendered.toByteArray()
+            assertTrue("Output stopped at ${audio.size / 96} ms", audio.size >= cut + 96000)
+            assertArrayEquals(markers.array().copyOfRange(cut, cut + 96000), audio.copyOfRange(cut, cut + 96000))
+        } finally {
+            test.runOnMainSync {
+                val pending = live.owns(1)
+                live.cancel()
+                if (!pending) output.release(remote)
+                output.release(local)
+                output.close()
+            }
+            worker.shutdownNow()
+        }
+    }
+
     @Test fun twoRealDecodersSubmitEveryFrameOnce() {
         exercise("wav")
         val assets = InstrumentationRegistry.getInstrumentation().context.assets

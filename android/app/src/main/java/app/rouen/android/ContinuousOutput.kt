@@ -115,6 +115,17 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
         }
     }
 
+    // A growing source cannot rewind samples already read by the silent renderer.
+    // Slide its decoded window instead of flushing up to five seconds on each seek.
+    fun discardBefore(player: ExoPlayer, positionMs: Long): Boolean {
+        val input = inputs[player] ?: return false
+        synchronized(lock) {
+            if (input === active || input.config?.layout == null) return false
+            input.trimBefore(positionMs * 1000L)
+            return true
+        }
+    }
+
     internal fun diagnostic(player: ExoPlayer) = synchronized(lock) {
         inputs[player]?.let { "${it.config?.layout} frames=${it.frames} queued=${it.queue.size} end=${it.draining} v=${it.version}" }
     }
@@ -155,6 +166,7 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
         var total = 0L
         var frames = 0
         var draining = false
+        private var discardUs = Long.MIN_VALUE
         var restart = false
         private var applied: Config? = null
         var rebind = false
@@ -169,6 +181,7 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
             history.clear()
             queue.clear()
             total = 0
+            discardUs = Long.MIN_VALUE
             frames = 0
             shift = 0
             draining = false
@@ -186,6 +199,23 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
                 left -= h.frames
             }
             frames -= count
+        }
+
+        // Timestamps include the renderer offset. Keep a partial packet when
+        // the cut falls between its frames, even if it has yet to be decoded.
+        fun trimBefore(positionUs: Long) {
+            discardUs = positionUs
+            while (queue.isNotEmpty()) {
+                val block = queue.first()
+                val layout = block.config.layout ?: return
+                val delta = discardUs - (block.time - offset)
+                if (delta <= 0) break
+                val count = (delta * layout.rate / 1000000.0).roundToLong().coerceAtMost(block.frames.toLong())
+                if (count == 0L) break
+                drop(count.toInt(), layout)
+                version++
+            }
+            if (queue.isNotEmpty()) discardUs = Long.MIN_VALUE
         }
 
         fun keepConfiguration() { applied = config }
@@ -271,6 +301,13 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
             val bytes = ByteArray(data.remaining())
             data.get(bytes)
             val block = Block(ByteBuffer.wrap(bytes), time, bytes.size / layout.stride, checkNotNull(config))
+            if (discardUs != Long.MIN_VALUE) {
+                queue.addLast(block)
+                frames += block.frames
+                trimBefore(discardUs)
+                if (selected) deliver()
+                return true
+            }
             if (selected) {
                 send(block)
                 drain()

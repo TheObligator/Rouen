@@ -59,7 +59,7 @@ internal class LiveStart(
         }
         val offset = songs.bufferedNext(sessionId(), sessionOrigin(), next.currentPosition, next.bufferedPosition)
             ?: return false
-        next.seekTo(offset)
+        if (output().discardBefore(next, offset)) cmd.put("joinedAt", offset) else next.seekTo(offset)
         handOver(next, cmd.put("play", true), (offset - cmd.optLong("position") - origin).coerceAtLeast(0L))
         return true
     }
@@ -105,7 +105,7 @@ internal class LiveStart(
         val next = warming
         if (matched && next != null && next.playbackState == Player.STATE_READY &&
             played + origin >= 0 && next.currentPosition <= position + 40 && next.bufferedPosition > position) {
-            next.seekTo(position)
+            if (output().discardBefore(next, position)) cmd.put("joinedAt", position) else next.seekTo(position)
             handOver(next, cmd.put("play", false), played)
             return
         }
@@ -182,7 +182,10 @@ internal class LiveStart(
         fun check() {
             if (warming !== next) return
             val elapsed = SystemClock.elapsedRealtime() - began
-            val played = (local.currentPosition - start).coerceAtLeast(0L)
+            // The final renderer clock can advance past the last decoded frame.
+            val end = if (local.duration > 0) local.duration else duration
+            val cursor = if (local.playbackState == Player.STATE_ENDED && end > 0) end else local.currentPosition
+            val played = (cursor - start).coerceAtLeast(0L)
             val offset = ResumeAlignment.target(played, origin)
             val at = base + (offset ?: 0L)
             // An early recovery seek closes the empty stream just before opening
@@ -190,7 +193,7 @@ internal class LiveStart(
             val empty = next.playerError?.cause is java.io.FileNotFoundException
             if (empty && emptySince == null) emptySince = elapsed
             val failed = next.playerError != null && (!empty || elapsed - (emptySince ?: elapsed) >= 2000L)
-            val fileLeft = (if (local.duration > 0) local.duration else duration) - local.currentPosition
+            val fileLeft = end - cursor
             remaining = track.length - track.position - played
             if (matched && local.playWhenReady && local.playbackState == Player.STATE_ENDED &&
                 remaining <= 350 && cmd.has("queued") && next.mediaItemCount > 1 &&
@@ -198,7 +201,8 @@ internal class LiveStart(
                 next.duration > 0 && kotlin.math.abs(next.duration - at) <= 350 && advance(next, cmd)) return
             if (matched && local.playWhenReady && local.playbackState == Player.STATE_ENDED &&
                 next.playbackState == Player.STATE_READY && offset != null && next.bufferedPosition + 250 >= at) {
-                if (kotlin.math.abs(next.currentPosition - at) > 40) next.seekTo(at)
+                if (output().discardBefore(next, at)) cmd.put("joinedAt", at)
+                else if (kotlin.math.abs(next.currentPosition - at) > 40) next.seekTo(at)
                 handOver(next, cmd, played)
                 return
             }
@@ -276,7 +280,7 @@ internal class LiveStart(
                 val distance = at - next.currentPosition
                 if (!checkingPcm && elapsed >= cursorAt && next.bufferedPosition > at + 350 &&
                     distance > (if (keep && fileLeft > 4500) 15000 else 2200)) {
-                    next.seekTo(at - 1300)
+                    if (!output().discardBefore(next, at - 1300)) next.seekTo(at - 1300)
                     cursorAt = elapsed + 800
                 } else if (local.isPlaying && (!keep || nearEnd) && !checkingPcm &&
                     elapsed >= probeAt && next.bufferedPosition >= at + minOf(1400L, maxOf(300L, fileLeft - 150))) {

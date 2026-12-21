@@ -1,7 +1,18 @@
 package app.rouen.android
 
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.SilenceMediaSource
 import org.json.JSONObject
 import kotlin.math.roundToLong
+
+/** Replace in place so car controllers always see a current item between Roon streams. */
+@UnstableApi
+internal fun ExoPlayer.preparePreview(track: LastTrack) {
+    playWhenReady = false
+    setMediaSource(SilenceMediaSource(maxOf(track.length, track.position + 1000L) * 1000L), track.position)
+    prepare()
+}
 
 /** Metadata for an idle phone. The server validates the original selection again on Play. */
 internal class ResumePreview private constructor(

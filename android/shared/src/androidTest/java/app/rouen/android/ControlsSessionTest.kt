@@ -25,6 +25,51 @@ import java.util.concurrent.TimeUnit
 
 /** Drive the same platform media session that car hosts see, without a Roon server or real audio. */
 class ControlsSessionTest {
+    @Test fun replacingRoonStreamKeepsTheSongInTheCarSession() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        runner.runOnMainSync {
+            val inner = ExoPlayer.Builder(context).build()
+            val player = RoonPlayer(inner) {}
+            val session = MediaSession.Builder(context, player).build()
+            try {
+                val car = MediaController(context, session.platformToken)
+                fun open(id: Int) {
+                    val source = SilenceMediaSource(180000000L)
+                    source.updateMediaItem(source.mediaItem.buildUpon().setMediaId("rouen-session-$id").build())
+                    inner.setMediaSource(source)
+                    inner.prepare()
+                }
+                open(1)
+                val current = RoonPlayer.Now("Song", "Band", "Album", TrackProgress(180000, 43000), null)
+                player.setNow(current)
+                val titles = mutableListOf<String?>()
+                val states = mutableListOf<Int>()
+                player.addListener(object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        assertFalse(player.currentTimeline.isEmpty)
+                        assertNotNull(player.currentMediaItem)
+                        states.add(player.playbackState)
+                        titles.add(player.mediaMetadata.title?.toString())
+                    }
+                })
+                inner.preparePreview(LastTrack("Song", "Band", "Album", 180000, 43000))
+                player.setNow(current)
+                assertFalse(inner.playWhenReady)
+                open(2)
+                player.clearNow(keepDisplay = true)
+                assertFalse(player.albumReady)
+                open(3)
+                assertEquals("Song", car.metadata!!.getString(MediaMetadata.METADATA_KEY_TITLE))
+                player.setNow(current.copy(title = "Next"))
+                assertTrue(states.isNotEmpty())
+                assertFalse(states.contains(Player.STATE_IDLE))
+                assertTrue(titles.all { it == "Song" || it == "Next" })
+                assertEquals("Next", car.metadata!!.getString(MediaMetadata.METADATA_KEY_TITLE))
+            } finally { session.release(); inner.release() }
+        }
+    }
+
     @Test fun repeatedRecordingChangesOccurrenceOnlyAtTheAudibleBoundary() {
         val runner = InstrumentationRegistry.getInstrumentation()
         val context = runner.targetContext

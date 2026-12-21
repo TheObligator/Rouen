@@ -1678,6 +1678,9 @@ this." Asked, they chose:
 
 - **The session.** The player service is a Media3 `MediaLibraryService`, and its session is a `MediaLibrarySession`
   whose callback is `CarLibrary.kt`. The tree, as data, is `CarTree.kt` (JVM-tested).
+- **Stream replacement (2.1.1-t62).** A worker stop with a saved song replaces the stream directly
+  with its paused preview. Keep the session timeline populated and the song visible through a seek
+  or skip. Retire the old controls while awaiting new metadata. Clear the queue on a stop with no preview.
 - **Streamed song changes (2.1.1-t34).** Watch the phone zone for a confirmed track change even when
   Roon resets the clock before changing the title. A change within one stream updates the media ID,
   timeline, metadata and position together. Keep the same decoder and buffer. A progress sample or
@@ -1753,7 +1756,7 @@ this." Asked, they chose:
   Only user-initiated setup and manual installs may open installer UI.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t61 companion (201001161) protects cached playback during delayed restore seeks, keeps the built-in forward available during playback, refills audio regularly and aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t62 companion (201001162) retains decoded audio during cached handoffs, protects cached playback during delayed restore seeks, keeps the built-in forward available during playback, refills audio regularly and aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -2102,6 +2105,8 @@ Opt-in playback logging records output timing, minimum playing reserve, handoff 
 Keep one media session player and one focus owner across decoder changes. Decode a bounded window of the incoming source silently. Compare actual decoded samples off the playback thread, then refine a unique overlap at the original sample rate. For compatible PCM, keep the physical output running and start at the frame following the last one submitted, including any partly written buffer. Translate presentation times and the output clock in opposite directions. Never mix unrelated tracks. Retain the verified local file through a weak match. Let complete files reach the album boundary. A user pause, seek, skip, a replaced session or a changed queue entry invalidates speculative work.
 
 From t59 the shared output requests Media3's regular refill cadence during playback. A decoder may hand off a partly written packet, so Android's full track capacity cannot tell it how long it can safely sleep. Keep fast preparation of the standby decoder and the same hardware buffer size. Exercise sustained local Opus playback as well as transitions in the encoded handoff test.
+
+From t62, move the standby decoder’s window by discarding only PCM frames before the requested position. A forward-only stream has already consumed the encoded packets behind that window. Repeated seeks flush those decoded frames and can skip into the next song. When no unique match is available, trim to the existing clock target as the clip ends. Keep a partial packet and apply the same cutoff to incoming frames if decoding is still catching up.
 
 Start looking for a verified backup when a live read stalls with little audio left. Cancel the backup on recovery. Keep nudging the original live reader while cached audio plays. An ordinary network reconnect stays below the decoder and continues at the exact byte offset of the same stream. A rewritten resume file has different headers and page numbers and must use decoded alignment. Physical route changes, missing audio and incompatible formats may still require a break.
 

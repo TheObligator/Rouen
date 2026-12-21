@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t62] — 2026-12-20
+
+- Fix an Android playback skip near the end of a song. When a cached clip ends, Rouen keeps the live audio it has already decoded so the switch preserves the next song’s opening.
+- Keep the current song visible to Android Auto while Roon replaces a stream after a skip or seek.
+
 ## [2.1.1-t61] — 2026-12-20
 
 - Android keeps cached audio playing while Roon advances from zero before a delayed resume seek. Preserve the listening position if the clip ends during that wait.
