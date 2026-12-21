@@ -1357,6 +1357,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             if (staging && live.confirmed() && !cmd.optBoolean("preparedFallback")) cancelResume()
             live.cancel()
             staging = false
+            // A flush of the old stream must leave the pending cache join intact.
+            if (op == "stop" && offlineTap && CachePlayback.pendingJoin(
+                    session == null && displayed != null, SystemClock.elapsedRealtime(), pendingPlayUntil)) return
             offlineTap = false
         }
         if (!LocalQueue.roonMay(op, local.on, replay)) {

@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t63] — 2026-12-21
+
+- Keep reconnecting to Roon when Android starts a cached song offline and the server clears its old stream during startup.
+
 ## [2.1.1-t62] — 2026-12-20
 
 - Fix an Android playback skip near the end of a song. When a cached clip ends, Rouen keeps the live audio it has already decoded so the switch preserves the next song’s opening.

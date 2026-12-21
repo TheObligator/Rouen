@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CachePlaybackTest {
+    @Test fun oldStreamStopOnlySparesPendingPreviewBeforeDeadline() {
+        assertTrue(CachePlayback.pendingJoin(true, 800, 15000))
+        assertFalse(CachePlayback.pendingJoin(false, 800, 15000))
+        assertFalse(CachePlayback.pendingJoin(true, 15000, 15000))
+        assertFalse(CachePlayback.pendingJoin(true, 800, 0))
+    }
+
     @Test fun movingStartupClockDoesNotInterruptCachedAudio() {
         assertTrue(CachePlayback.awaitingSeek(112955, 0, 0))
         assertTrue(CachePlayback.awaitingSeek(112955, 4200, 3900))

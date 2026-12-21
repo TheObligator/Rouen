@@ -3,6 +3,8 @@ package app.rouen.android
 /** Cache decisions never authorize a new Play. A timer limits how long an
  * unanswered tap may start sound, independently of a song already playing. */
 internal object CachePlayback {
+    fun pendingJoin(previewOnly: Boolean, now: Long, deadline: Long) = previewOnly && now < deadline
+
     fun expire(now: Long, until: Long, audible: Boolean) = !audible && until in 1..now
     fun stillStalled(active: Boolean, sameRequest: Boolean, sameSong: Boolean, moved: Long, drift: Long) =
         active && sameRequest && sameSong && moved == 0L && drift in -1000L..1000L
