@@ -330,3 +330,31 @@ test("a clean 7.55s fragment of a 116s song cannot advance the queue", async t =
   assert.equal(p.playout(1).end, null);
   assert.equal(p.canRecover(1), true);
 });
+
+test("a truncated start preloads once across a seek and trims the repeated 550 ms", async t => {
+  const seeks = [];
+  const zone = { zone_id: "z", state: "playing", is_seek_allowed: true,
+    now_playing: { length: 116, seek_position: 0, three_line: { line1: "Song" } } };
+  const recovery = { zone: () => zone, media: { settings: () => ({}),
+    transport: { seek: (...args) => seeks.push(args.slice(0, 3)) } } };
+  const { core, p, sent } = await setup(t, { "/a": flac(44100, 16, 7550),
+    "/b": flac(44100, 16, 20000) }, "opus", { recovery });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.done);
+  const report = { session: 1, position: 100, buffered: 7300, state: "playing", coreRemaining: 116000 };
+  p.report(report);
+  p.report(report);
+  assert.deepEqual(seeks, [["z", "absolute", 7]]);
+  core.send("strm", strm({ cmd: "q" }));
+  core.send("strm", strm({ cmd: "q" }));
+  core.send("strm", req("/b", core.streamPort));
+  await core.waitFor(() => p.session(2)?.timeline()[0]?.done);
+  assert.equal(p.session(2).timeline()[0].length, 19450);
+  assert.deepEqual(sent.map(c => c.op), ["open", "preload"]);
+  assert.equal(p.info().session, 1);
+  p.report({ ...report, session: 2, coreRemaining: 109000 });
+  assert.equal(p.info().session, 2);
+  assert.equal(count(core, "STMu"), 0);
+});

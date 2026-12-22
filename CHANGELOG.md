@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t68] — 2026-12-22
+
+- Preload a continuation while a truncated song opening still plays, retaining the phone buffer across the recovery seek and trimming overlapping audio.
+
 ## [2.1.1-t67] — 2026-12-22
 
 - Hold a short first stream when Roon still expects substantially more audio and retry on buffering. Start Opus encoding sooner.
