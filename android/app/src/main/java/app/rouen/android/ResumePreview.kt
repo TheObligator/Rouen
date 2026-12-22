@@ -28,6 +28,11 @@ internal class ResumePreview private constructor(
     fun acceptsPlay(displayed: LastTrack?, now: Long, until: Long) =
         now < until && (fromHome || track().matches(displayed))
 
+    // Allow one refresh interval plus network slack for an already prepared recording.
+    fun canStartDuringRefresh(displayed: LastTrack?, confirmedAt: Long?, now: Long) =
+        confirmedAt != null && now - confirmedAt in 0L..30_000L &&
+            track().sameOccurrence(displayed) && positionMs == displayed?.position
+
     companion object {
         private fun JSONObject.millis(key: String) =
             ((optDouble(key, 0.0).takeIf { it.isFinite() } ?: 0.0).coerceIn(0.0, 86400.0) * 1000).roundToLong()

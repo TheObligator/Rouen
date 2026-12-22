@@ -19,6 +19,16 @@ class ResumePreviewTest {
         "kind":"play_now","preview":true,"now_playing":{"line1":"North","line2":"Band",
         "line3":"Night","seek_position":92,"length":245,"image_key":"art"}}}""")
 
+    @Test fun onlyFreshMatchingAudioCanStartDuringRefresh() {
+        val item = ResumePreview.read(reply())!!
+        val song = item.track()
+        assertTrue(item.canStartDuringRefresh(song, 1000, 16000))
+        assertFalse(item.canStartDuringRefresh(song, null, 16000))
+        assertFalse(item.canStartDuringRefresh(song, 1000, 31001))
+        assertFalse(item.canStartDuringRefresh(song.copy(position = 0), 1000, 16000))
+        assertFalse(item.canStartDuringRefresh(song.copy(title = "West"), 1000, 16000))
+    }
+
     @Test fun fractionalPauseSurvivesBothServerResponses() {
         val data = reply()
         data.getJSONObject("preview").getJSONObject("now_playing").put("seek_position", 92.875)

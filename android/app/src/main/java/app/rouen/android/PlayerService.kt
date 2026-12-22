@@ -302,7 +302,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     }
 
     private val artworkWork = Executors.newSingleThreadExecutor()
-    private val previewWork = Executors.newSingleThreadExecutor()
+    private val previewWork = Executors.newFixedThreadPool(2) // One refresh and one interactive restore.
+    private var confirmedAt: Long? = null
     private var preview: ResumePreview? = null
     private var previewUntil = 0L
     private var openingUntil = 0L
@@ -444,11 +445,13 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                     }
                     cancelResume()
                 }
+                confirmedAt = if (prior == null || item.track().sameOccurrence(prior.track())) now else null
                 if (pendingPlayUntil == 0L && prior?.request?.optInt("offset") == item.request.optInt("offset") &&
                     prior.title == item.title && prior.album == item.album && prior.artist == item.artist && prior.positionMs == item.positionMs) return@post
                 if (pendingPlayUntil > SystemClock.elapsedRealtime() && Away.active(this)?.reach != Way.Reach.YES) return@post
                 AppLog.line("PLAYER", "Resume position confirmed at ${item.positionMs} ms")
                 preview = item
+                confirmedAt = now
                 val track = item.track()
                 Prefs.remember(this, a.server, track)
                 cacheLater(a, track)
@@ -767,7 +770,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 // Android 15 requires foreground playback before an asynchronous file load requests focus.
                 mediaSession?.let { session -> runCatching { onUpdateNotification(session, true) } }
                 // A cached clip is ready to use, but it may belong to the previous trip.
-                if (preview == null || checking || Away.active(this)?.reach != Way.Reach.YES) {
+                val confirmed = preview
+                val readyCache = player?.currentMediaItem?.mediaId == "cached-start" &&
+                    player.playbackState == Player.STATE_READY && player.playerError == null
+                if (confirmed == null || Away.active(this)?.reach != Way.Reach.YES ||
+                    (checking && !(readyCache && confirmed.canStartDuringRefresh(displayed, confirmedAt, SystemClock.elapsedRealtime())))) {
                     if (pendingPlayUntil <= SystemClock.elapsedRealtime()) triedResume = false
                     ResumeTrace.record("await server selection")
                     pendingPlayUntil = SystemClock.elapsedRealtime() + 15000L
