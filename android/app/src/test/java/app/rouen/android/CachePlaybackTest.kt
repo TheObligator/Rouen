@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CachePlaybackTest {
+    @Test fun lostPlayRequiresSameIdleQueueAndOnlyRetriesOnce() {
+        val retry = CachedPlayRetry()
+        val song = LastTrack("Sky", "Artist", "Album", 191000, 39293, occurrence = "1")
+        retry.arm(song, 0)
+        assertTrue(retry.take(4200, song))
+        assertFalse(retry.take(4300, song))
+        for (other in listOf(null, song.copy(occurrence = "2"), song.copy(position = 0))) {
+            retry.arm(song, 0)
+            assertFalse(retry.take(4200, other))
+        }
+        retry.arm(song, 0)
+        assertFalse(retry.take(15000, song))
+        retry.arm(song, 0)
+        retry.cancel()
+        assertFalse(retry.take(4200, song))
+    }
+
     @Test fun oldStreamStopOnlySparesPendingPreviewBeforeDeadline() {
         assertTrue(CachePlayback.pendingJoin(true, 800, 15000))
         assertFalse(CachePlayback.pendingJoin(false, 800, 15000))

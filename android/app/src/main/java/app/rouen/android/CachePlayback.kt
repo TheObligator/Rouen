@@ -24,3 +24,23 @@ internal object CachePlayback {
         return trackLeft > 0 && fileLeft + 500 >= trackLeft
     }
 }
+
+// One opportunity per tap, consumed by the first successful session check.
+internal class CachedPlayRetry {
+    private var track: LastTrack? = null
+    private var deadline = 0L
+
+    fun arm(item: LastTrack?, now: Long) {
+        track = item
+        deadline = now + 15_000L
+    }
+
+    fun cancel() { track = null }
+
+    fun take(now: Long, paused: LastTrack?): Boolean {
+        val original = track ?: return false
+        cancel()
+        return now < deadline && paused != null && original.sameOccurrence(paused) &&
+            ResumeStart.replayMatches(original, paused)
+    }
+}

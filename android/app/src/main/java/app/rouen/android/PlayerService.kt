@@ -170,6 +170,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     }
     @Volatile private var attempt = 0L
     private fun cancelResume() {
+        lostCachedPlay = false
+        cachedRetry.cancel()
         offlineTap = false
         attempt++
         pendingPlayUntil = 0
@@ -244,6 +246,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private var cachedStart = 0L
     private fun playingCache() = session == null && !local.on && displayed != null &&
         exo?.currentMediaItem?.mediaId == "cached-start" && exo?.isPlaying == true
+    private val cachedRetry = CachedPlayRetry()
     private var offlineTap = false
     private var loadingTrack: LastTrack? = null
     private val resetStarting = Runnable { roon?.starting(false) }
@@ -725,6 +728,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             attempt++
             pendingPlayUntil = 0
         } else if (reconnect.pending || openingUntil > SystemClock.elapsedRealtime()) return
+        lostCachedPlay = false
+        cachedRetry.cancel()
         if (op == "next" || op == "previous") {
             skip(op)
             return
@@ -818,7 +823,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             if (SystemClock.elapsedRealtime() >= openingUntil) {
                 openingUntil = SystemClock.elapsedRealtime() + if (saved.live) 5000L else 20_000L
                 if (player != null) displayed?.let { playCached(player, it, openingUntil) }
-                if (saved.live) link?.control("play") else resumeSaved(saved)
+                if (saved.live) {
+                    cachedRetry.arm(saved.track(), SystemClock.elapsedRealtime())
+                    link?.control("play")
+                } else resumeSaved(saved)
             }
             return
         }
@@ -1177,6 +1185,18 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         Prefs.setRoonZone(this, answer.optString("zone_name"))
         main.post {
             if (destroyed || source !== link) return@post
+            val zone = answer.optJSONObject("zone")
+            if (lostCachedPlay) {
+                lostCachedPlay = false
+                val paused = ResumePreview.fromZone(zone)?.track()
+                val now = SystemClock.elapsedRealtime()
+                if (cachedRetry.take(now, paused) && answer.optJSONObject("open") == null &&
+                    !staging && playingCache() && paused?.sameOccurrence(displayed) == true) {
+                    ResumeTrace.record("Retry cached Play after confirming idle queue")
+                    openingUntil = now + 5000L
+                    source.control("play")
+                }
+            }
             val epoch = answer.optString("epoch")
             if (staging && (epoch != workerEpoch || answer.optJSONObject("open") == null)) {
                 live.cancel()
@@ -1210,11 +1230,14 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     override fun onUnreachable() = Away.trouble(this)
 
+    private var lostCachedPlay = false
+
     override fun onControlLost(source: PhoneLink, op: String, disconnected: Boolean) {
         main.post {
             if (link !== source) return@post
             if (op == "play") {
                 if (disconnected && (playingCache() || (session != null && exo?.isPlaying == true))) {
+                    lostCachedPlay = playingCache() && !staging
                     ResumeTrace.record("play reply lost while audio is running")
                     link?.verifySession()
                     return@post
@@ -1358,6 +1381,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             return
         }
         if (op == "open" || op == "stop") {
+            cachedRetry.cancel()
             if (op == "open" && preloadedSession != null && cmd.opt("session") == preloadedSession)
                 crossedItem = true
             else clearCandidate()
