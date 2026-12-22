@@ -284,7 +284,7 @@ internal class LiveStart(
                     cursorAt = elapsed + 800
                 } else if (local.isPlaying && (!keep || nearEnd) && !checkingPcm &&
                     elapsed >= probeAt && next.bufferedPosition >= at + minOf(1400L, maxOf(300L, fileLeft - 150))) {
-                    val probe = output().probe(local, next)
+                    val probe = output().probe(local, next, requireStarted = true)
                     if (probe != null) {
                         val ticket = generation
                         checkingPcm = true
@@ -292,15 +292,32 @@ internal class LiveStart(
                         work.execute {
                             val match = probe()
                             main.post {
-                                checkingPcm = false
-                                if (ticket != generation || warming !== next || !local.isPlaying ||
-                                    next.playbackState != Player.STATE_READY || !matched) return@post
-                                val delta = match?.commit() ?: return@post
-                                val heard = (local.currentPosition - start).coerceAtLeast(0)
-                                val liveAt = (local.currentPosition + delta).coerceAtLeast(0)
-                                correction += liveAt - (base + heard + origin)
-                                ResumeTrace.record("PCM joined cache to live at $liveAt ms")
-                                handOver(next, cmd.put("joinedAt", liveAt), heard)
+                                fun valid() = ticket == generation && warming === next && local.isPlaying &&
+                                    next.playbackState == Player.STATE_READY && matched
+                                if (match == null || !valid()) {
+                                    checkingPcm = false
+                                    return@post
+                                }
+                                // Only start a verified overlap. An ambiguous clip must keep
+                                // the silent decoder parked for the end-of-file fallback.
+                                next.play()
+                                output().afterPlaybackCommands {
+                                    main.post {
+                                        checkingPcm = false
+                                        if (warming === next) {
+                                            val delta = if (valid() && next.isPlaying) match.commit() else null
+                                            if (delta == null) {
+                                                next.pause()
+                                            } else {
+                                                val heard = (local.currentPosition - start).coerceAtLeast(0)
+                                                val liveAt = (local.currentPosition + delta).coerceAtLeast(0)
+                                                correction += liveAt - (base + heard + origin)
+                                                ResumeTrace.record("PCM joined cache to live at $liveAt ms")
+                                                handOver(next, cmd.put("joinedAt", liveAt), heard)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

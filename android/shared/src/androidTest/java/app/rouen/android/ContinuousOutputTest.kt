@@ -182,7 +182,7 @@ class ContinuousOutputTest {
                 var probe: (() -> ContinuousOutput.Match?)? = null
                 test.runOnMainSync {
                     if (!joined && a.currentPosition > 300 && b.playbackState == Player.STATE_READY)
-                        probe = output.probe(a, b)
+                        probe = output.probe(a, b, requireStarted = true)
                     position = if (joined) b.currentPosition else a.currentPosition
                     error = "$codec a=${a.playbackState} b=${b.playbackState} ${a.playerError} ${b.playerError} pos=$position"
                 }
@@ -190,11 +190,16 @@ class ContinuousOutputTest {
                 val match = probe?.invoke()
                 if (match != null) matches++
                 if (match != null) test.runOnMainSync {
+                    if (!b.playWhenReady) {
+                        assertNull(match.commit())
+                        b.play()
+                        return@runOnMainSync
+                    }
                     val delta = match.commit()
                     if (delta != null) {
                         assertTrue("Bad clock mapping $delta", delta in -24L..-20L)
                         joined = true
-                        b.play()
+                        assertTrue(b.isPlaying)
                         wrapper.follow(b, a.currentPosition + delta)
                         a.pause()
                     }
@@ -331,7 +336,7 @@ class ContinuousOutputTest {
         val live = LiveStart(main, ResumeBuffer(), { output }, work, {
             output.build(context).also { it.volume = 0f }
         }, { player, item, at -> player.setMediaItem(item, at) }, { next, cmd, _, _ ->
-            joined = cached.isPlaying && cmd.has("joinedAt")
+            joined = cached.isPlaying && next.isPlaying && cmd.has("joinedAt")
             output.activate(next)
             next.play()
             active = next

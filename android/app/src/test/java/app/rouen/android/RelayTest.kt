@@ -63,9 +63,9 @@ class RelayTest {
     @Test fun `a connection is joined to the way in use, and a new one to the way switched to - the page keeps its address`() {
         val home = upstream("home"); val engine = upstream("engine")
         val way = AtomicReference<InetSocketAddress?>(addr(home))
-        val port = freePort()
-        val relay = Relay(port, { way.get() }).also { open += AutoCloseable { it.stop() } }
+        val relay = Relay(0, { way.get() }).also { open += AutoCloseable { it.stop() } }
         assertTrue(relay.start())
+        val port = relay.listeningPort
         assertEquals("home:hello", ask(port, "hello"))
         way.set(addr(engine))   // the Wi-Fi gone: the built-in Tailscale
         assertEquals("engine:again", ask(port, "again"))
@@ -76,17 +76,17 @@ class RelayTest {
     @Test fun `with no way yet a connection waits for one, rather than failing`() {
         val engine = upstream("engine")
         val way = AtomicReference<InetSocketAddress?>(null)
-        val port = freePort()
-        val relay = Relay(port, { way.get() }, waitMs = 5000).also { open += AutoCloseable { it.stop() } }
+        val relay = Relay(0, { way.get() }, waitMs = 5000).also { open += AutoCloseable { it.stop() } }
         assertTrue(relay.start())
+        val port = relay.listeningPort
         thread(isDaemon = true) { Thread.sleep(400); way.set(addr(engine)) }   // the engine up a moment later
         assertEquals("engine:wait", ask(port, "wait"))
     }
 
     @Test fun `no way within the wait - closed, not left hanging`() {
-        val port = freePort()
-        val relay = Relay(port, { null }, waitMs = 300).also { open += AutoCloseable { it.stop() } }
+        val relay = Relay(0, { null }, waitMs = 300).also { open += AutoCloseable { it.stop() } }
         assertTrue(relay.start())
+        val port = relay.listeningPort
         val t0 = System.nanoTime()
         assertClosed(port, "anyone")
         assertTrue("closed after the wait", (System.nanoTime() - t0) / 1_000_000 in 250..4000)
@@ -95,10 +95,10 @@ class RelayTest {
     @Test fun `a way that doesn't answer - the connection closed, and the way looked at again`() {
         val gone = freePort()   // nothing listens there
         val looked = AtomicInteger()
-        val port = freePort()
-        val relay = Relay(port, { InetSocketAddress("127.0.0.1", gone) }, connectMs = 1000, unreached = { looked.incrementAndGet() })
+        val relay = Relay(0, { InetSocketAddress("127.0.0.1", gone) }, connectMs = 1000, unreached = { looked.incrementAndGet() })
             .also { open += AutoCloseable { it.stop() } }
         assertTrue(relay.start())
+        val port = relay.listeningPort
         assertClosed(port, "hello")
         // The relay closes the page's connection and then tells unreached, so the page can see the close a moment
         // before the count goes up: wait for it, with a limit. Reading it at once failed on dev's runner (2.0.9's
@@ -126,14 +126,14 @@ class RelayTest {
         val home = upstream("home")
         val way = AtomicReference<InetSocketAddress?>(null)
         val offline = java.util.concurrent.atomic.AtomicBoolean(true)
-        val port = freePort()
-        val relay = Relay(port, { if (offline.get()) null else way.get() }, waitMs = 300, local = { s ->
+        val relay = Relay(0, { if (offline.get()) null else way.get() }, waitMs = 300, local = { s ->
             if (!offline.get()) false else {
                 s.use { val line = it.getInputStream().bufferedReader().readLine(); it.getOutputStream().write("app:$line\n".toByteArray()); it.getOutputStream().flush() }
                 true
             }
         }).also { open += AutoCloseable { it.stop() } }
         assertTrue(relay.start())
+        val port = relay.listeningPort
         assertEquals("app:hello", ask(port, "hello"))
         offline.set(false); way.set(addr(home))
         assertEquals("home:back", ask(port, "back"))
@@ -153,9 +153,9 @@ class RelayTest {
         Thread.setDefaultUncaughtExceptionHandler { t, e -> if (t.name == "relay") escaped += e else before?.uncaughtException(t, e) }
         open += AutoCloseable { Thread.setDefaultUncaughtExceptionHandler(before) }
         val way = AtomicReference<InetSocketAddress?>(null)
-        val port = freePort()
-        val relay = Relay(port, { way.get() }, waitMs = 10_000).also { open += AutoCloseable { it.stop() } }
+        val relay = Relay(0, { way.get() }, waitMs = 10_000).also { open += AutoCloseable { it.stop() } }
         assertTrue(relay.start())
+        val port = relay.listeningPort
         repeat(3) {
             way.set(null)   // the joins held until the way comes, so they all start together on closed connections
             val gone = (1..150).map { Socket("127.0.0.1", port).apply { setSoLinger(true, 0) } }

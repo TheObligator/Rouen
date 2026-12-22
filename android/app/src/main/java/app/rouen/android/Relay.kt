@@ -36,6 +36,8 @@ class Relay(
     private val pool: ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, "relay").apply { isDaemon = true } }
     private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
 
+    internal val listeningPort: Int get() = checkNotNull(server).localPort
+
     /** Listening. */
     fun running(): Boolean = server?.isClosed == false
 

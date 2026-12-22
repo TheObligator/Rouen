@@ -75,7 +75,10 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
     /** Snapshot immutable blocks, then do all correlation outside the lock
      * on the file executor. A seek or new stream invalidates the result. */
     class Match internal constructor(internal val commit: () -> Long?)
-    fun probe(from: ExoPlayer, to: ExoPlayer): (() -> Match?)? {
+    // Queue behind ExoPlayer's play command on the shared playback looper.
+    fun afterPlaybackCommands(action: () -> Unit) { handler.post { action() } }
+
+    fun probe(from: ExoPlayer, to: ExoPlayer, requireStarted: Boolean = false): (() -> Match?)? {
         val a = inputs[from] ?: return null
         val b = inputs[to] ?: return null
         synchronized(lock) {
@@ -96,7 +99,7 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
                     Match {
                         synchronized(lock) {
                             val trim = cut + a.total - submitted
-                            if (active !== a || a.version != oldVersion || b.version != newVersion ||
+                            if ((requireStarted && !b.started) || active !== a || a.version != oldVersion || b.version != newVersion ||
                                 a.draining || trim !in 0..(b.frames - rate / 8).toLong()) null
                             else {
                                 val end = a.history.last()
@@ -165,6 +168,7 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
         var version = 0L
         var total = 0L
         var frames = 0
+        var started = false
         var draining = false
         private var discardUs = Long.MIN_VALUE
         var restart = false
@@ -340,14 +344,16 @@ internal class ContinuousOutput(private val monitor: ((ByteBuffer) -> Unit)? = n
             }
         }
         override fun play() = synchronized(lock) {
+            started = true
             if (selected) { bind(); device.play() }
         }
-        override fun pause() = synchronized(lock) { if (selected) device.pause() }
+        override fun pause() = synchronized(lock) { started = false; if (selected) device.pause() }
         override fun flush() = synchronized(lock) {
             clear()
             if (selected) { pending = null; device.flush() }
         }
         override fun reset() = synchronized(lock) {
+            started = false
             clear()
             if (selected) { pending = null; device.reset() }
         }

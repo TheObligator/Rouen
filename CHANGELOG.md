@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t64] — 2026-12-21
+
+- Start the Android live decoder silently and wait for its audio renderer before switching from cached playback.
+
 ## [2.1.1-t63] — 2026-12-21
 
 - Keep reconnecting to Roon when Android starts a cached song offline and the server clears its old stream during startup.
