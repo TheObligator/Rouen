@@ -314,3 +314,19 @@ test("a finished segment flushes its last audio when the Core sends stops withou
   assert.equal(sent.at(-1).session, 2);
   assert.equal(count(core, "STMu"), 1);
 });
+
+test("a clean 7.55s fragment of a 116s song cannot advance the queue", async t => {
+  const { core, p } = await setup(t, { "/a": flac(44100, 16, 7550) });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.done);
+  p.report({ session: 1, position: 0, state: "playing", coreRemaining: 116000 });
+  await core.waitFor(() => count(core, "STMs") === 1);
+  p.report({ session: 1, position: 7500, state: "buffering", coreRemaining: 108500 });
+  p.report({ session: 1, position: 7550, state: "ended" });
+  await sleep(300);
+  assert.equal(count(core, "STMu"), 0);
+  assert.equal(p.playout(1).end, null);
+  assert.equal(p.canRecover(1), true);
+});

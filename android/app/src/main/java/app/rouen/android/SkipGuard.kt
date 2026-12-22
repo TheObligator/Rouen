@@ -14,7 +14,11 @@ internal class SkipGuard {
 
     fun begin(op: String, track: String?, session: Any?, now: Long): Request? {
         val old = pending
-        if (old != null && old.op == op && now - old.started < (if (old.accepted) 30000L else 12000L)) return null
+        // Previous can restart the current song. Let a second press go back
+        // once the replacement stream opens, even before audio is audible.
+        val restarted = op == "previous" && old?.op == op && old.accepted &&
+            track != null && track == old.track && session != null && old.session != null && session != old.session
+        if (!restarted && old != null && old.op == op && now - old.started < (if (old.accepted) 30000L else 12000L)) return null
         clear()
         return Request(op, track, session, now).also { pending = it }
     }

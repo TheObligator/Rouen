@@ -12,6 +12,7 @@ const { emptyStart } = require("../../lib/phone/stall");
 test("only a single completed segment with no PCM is empty", () => {
   const empty = { done: true, length: 0 };
   assert.equal(emptyStart([empty]), true);
+  assert.equal(emptyStart([{ done: true, length: 3590 }], { failed: false, bytes: 0 }), true);
   const open = [{ done: false, length: 0 }];
   assert.equal(emptyStart(open, { failed: true, bytes: 0 }), true);
   assert.equal(emptyStart(open, { failed: false, bytes: 0 }), false);

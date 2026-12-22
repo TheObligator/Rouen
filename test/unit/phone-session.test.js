@@ -26,7 +26,7 @@ test("Opus: two of Roon's streams become one, in order, the second held until th
   const seen = [];
   const s = createSession({ ffmpeg: "ffmpeg", spawn: fakeSpawn(seen) }, { n: 1, quality: "opus", file: path.join(dir, "s1.ogg") });
   const enc = seen[0].args.join(" ");
-  assert.match(enc, /-f f32le -ar 48000 -ac 2 -i pipe:0 -c:a libopus -b:a 256k -vbr on -f ogg -page_duration 100000 -flush_packets 1 pipe:1/);
+  assert.match(enc, /-f f32le -ar 48000 -ac 2 -probesize 32 -analyzeduration 1 -i pipe:0 -c:a libopus -b:a 256k -vbr on -f ogg -page_duration 100000 -flush_packets 1 pipe:1/);
   const a = s.add(() => {}), b = s.add(() => {});
   assert.match(seen[1].args.join(" "), /-f flac -i pipe:0 -af aresample=resampler=soxr:precision=28:osr=48000 -ac 2 -f f32le pipe:1/);
   // The second arrives first and all at once; it must wait for the first.

@@ -11,6 +11,18 @@ class SkipGuardTest {
         assertSame(pending, guard.playing("b", 26))
     }
 
+    @Test fun previousDuringBufferingRequiresAnAcceptedSameTrackRestart() {
+        val first = guard.begin("previous", "b", 1, 0)!!
+        assertNull(guard.begin("previous", "b", 2, 500))
+        first.accepted = true
+        assertNull(guard.begin("previous", "b", 1, 820))
+        assertNull(guard.begin("previous", "a", 2, 850))
+        assertNull(guard.begin("previous", null, 2, 900))
+        assertNotNull(guard.begin("previous", "b", 2, 945))
+        assertTrue(first.cancelled)
+        assertNull(guard.begin("previous", "b", 2, 1000))
+    }
+
     private val guard = SkipGuard()
 
     @Test fun repeatedTapWhileWaitingDoesNotSkipTheFollowingSong() {

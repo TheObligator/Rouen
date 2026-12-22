@@ -162,7 +162,7 @@ test("the routes: refusals, the session sent, Roon's metadata, and the phone's b
   assert.equal((await call("POST", "/api/phone/state", { body: { device_id: ID, session: 1, position: -1, state: "playing" } })).code, 400);
   assert.equal((await call("POST", "/api/phone/state", { body: { device_id: ID, session: 1, position: 5, state: "dancing" } })).code, 400);
   assert.deepEqual((await call("POST", "/api/phone/state", { body: { device_id: ID, session: 1, position: 5, state: "playing" } })).body, { ok: true });
-  assert.deepEqual(P.made[0].reports, [{ session: 1, position: 5, state: "playing" }]);
+  assert.deepEqual(P.made[0].reports, [{ coreRemaining: 288000, session: 1, position: 5, state: "playing" }]);
   const audio = await call("GET", "/api/phone/audio", { query: { device_id: ID, session: "1" } });
   assert.equal(audio.headers["Content-Type"], "audio/ogg");
   assert.equal(audio.body, "OggS");
