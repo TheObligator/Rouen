@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CachePlaybackTest {
+    @Test fun onlyBridgeReportedEmptyStreamsWhileCacheIsAudible() {
+        assertTrue(CachePlayback.bridgeStop(true, false, true))
+        assertFalse(CachePlayback.bridgeStop(false, false, true))
+        assertFalse(CachePlayback.bridgeStop(true, true, true))
+        assertFalse(CachePlayback.bridgeStop(true, false, false))
+    }
+
     @Test fun lostPlayRequiresSameIdleQueueAndOnlyRetriesOnce() {
         val retry = CachedPlayRetry()
         val song = LastTrack("Sky", "Artist", "Album", 191000, 39293, occurrence = "1")

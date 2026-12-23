@@ -41,6 +41,9 @@ internal class LiveStart(
     private var conflict = false
     private var remaining = Long.MAX_VALUE
 
+    var reportedEmpty = false
+        private set
+
     fun confirmed() = pending != null && matched && (warming?.bufferedPosition ?: 0L) > 0
     fun hasReserve() = confirmed() && (warming?.totalBufferedDuration ?: 0L) >= 30000
 
@@ -84,6 +87,7 @@ internal class LiveStart(
     }
 
     fun cancel() {
+        reportedEmpty = false
         invalidateMatch()
         val old = warming
         warming = null
@@ -228,6 +232,7 @@ internal class LiveStart(
             }
             if (elapsed >= nextReport && next.playbackState == Player.STATE_BUFFERING &&
                 ResumeStart.waitingForAudio(matched, local.isPlaying, base + cmd.optLong("origin"), next.bufferedPosition)) {
+                reportedEmpty = true
                 buffering(cmd)
                 nextReport = elapsed + 1000L
             }

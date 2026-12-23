@@ -1385,6 +1385,19 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             if (op == "open" && preloadedSession != null && cmd.opt("session") == preloadedSession)
                 crossedItem = true
             else clearCandidate()
+            // A header-only retry arrives as stop then open. Keep the clip clock
+            // running so the replacement can align to the audible position.
+            if (op == "stop" && staging &&
+                CachePlayback.bridgeStop(live.reportedEmpty, live.confirmed(), playingCache())) {
+                val request = attempt
+                val clip = displayed
+                ResumeTrace.record("holding cached audio for empty stream retry")
+                main.postDelayed({
+                    if (!destroyed && attempt == request && !staging && session == null &&
+                        displayed === clip && exo === p && !local.on) p.pause()
+                }, 500L)
+                openingUntil = maxOf(openingUntil, SystemClock.elapsedRealtime() + 500L)
+            }
             if (staging && live.confirmed() && !cmd.optBoolean("preparedFallback")) cancelResume()
             live.cancel()
             staging = false
