@@ -51,7 +51,7 @@
     else art.style.visibility = "hidden";
     const tx = document.createElement("div"); tx.className = "q-text";
     const tt = document.createElement("div"); tt.className = "q-title";  tt.textContent = it.title || "";
-    const ts = document.createElement("div"); ts.className = "q-sub";    ts.textContent = it.subtitle || "";
+    const ts = document.createElement("div"); ts.className = "q-sub";    ts.textContent = [it.subtitle, i === 0 && it.album].filter(Boolean).join(" · ");
     tx.appendChild(tt); tx.appendChild(ts);
     const len = document.createElement("span"); len.className = "q-len";
     if (it.length) len.textContent = W.fmtDuration(it.length);

@@ -155,7 +155,7 @@ test("the foot of Shelf is a fixed, flat mini transport (v1.9.3)", { skip: !harn
     assert.equal(r.np, false);
   });
   await t.test("what is playing, and where, as the remote's bar shows it", () => {
-    assert.deepEqual(r.lines, { zone: "Living Room", title: "Teardrop", artist: "Massive Attack" });
+    assert.deepEqual(r.lines, { zone: "Living Room", title: "Teardrop", artist: "Massive Attack · Mezzanine" });
     assert.deepEqual(r.pp, { label: "Pause", pause: true, play: false });
     assert.ok(r.progress >= 19 && r.progress < 25, "position line at " + r.progress + "%, wanted 60 s of 300");
   });

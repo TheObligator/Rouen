@@ -68,7 +68,7 @@
       if (firstNowPlaying && ready && (Date.now() - readyAt > 15000 || h.ways.idleAt() > readyAt)) firstNowPlaying = false;
       $("#mt-zone").textContent = zoneName || (zone || zoneList.length ? "Choose a zone" : "No zones found");
       $("#mt-title").textContent = np ? (np.line1 || "") : (zone ? "Nothing playing" : "");
-      $("#mt-artist").textContent = np ? (np.line2 || "") : "";
+      $("#mt-artist").textContent = np ? [np.line2, np.line3].filter(Boolean).join(" · ") : "";
       paintTransport(zone, np);
       const key = np && np.image_key ? np.image_key : null;
       if (key !== npArtKey) {

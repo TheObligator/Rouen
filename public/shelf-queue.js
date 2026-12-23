@@ -109,7 +109,7 @@
         const art = it.image_key ? `<img src="${imageUrl(it.image_key, 120)}" alt="" loading="lazy">` : "";
         const len = Number(it.length) > 0 ? fmtLen(it.length) : "";
         li.innerHTML = `<button class="q-item" type="button"><span class="q-art">${art}</span>`
-          + `<span class="q-text"><span class="q-t">${esc(it.title || "")}</span><span class="q-a">${esc(it.subtitle || "")}</span></span>`
+          + `<span class="q-text"><span class="q-t">${esc(it.title || "")}</span><span class="q-a">${esc([it.subtitle, now && it.album].filter(Boolean).join(" · "))}</span></span>`
           + `<span class="q-len">${len}</span></button>`
           + (now ? "" : `<button class="act primary q-go" type="button">${PLAY_SVG}Play from here</button>`);
         frag.appendChild(li);

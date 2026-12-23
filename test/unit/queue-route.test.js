@@ -64,7 +64,7 @@ test("through your server first (2.0.10-t8): its items as rows, no Core needed, 
     one_line: { line1: "Counterpart - Big Big Train" }, three_line: { line1: "Counterpart", line2: "Big Big Train", line3: "Album" } }] }));
   const a = await r.call({ zone: "z1" });
   assert.equal(a.status, 200);
-  assert.deepEqual(a.body, { items: [{ queue_item_id: 216, title: "Counterpart", subtitle: "Big Big Train", image_key: "img", length: 245 }], history: [] });
+  assert.deepEqual(a.body, { items: [{ queue_item_id: 216, title: "Counterpart", subtitle: "Big Big Train", album: "Album", image_key: "img", length: 245 }], history: [] });
   assert.deepEqual(r.asked, [["z1", 100]]);
   assert.deepEqual(r.logged, []);
 });

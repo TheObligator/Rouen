@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t71] — 2026-12-22
+
+- Show the album after the artist on the current queue track and in Shelf’s mini player when available.
+
 ## [2.1.1-t70] — 2026-12-22
 
 - After a stationary phone pause of 30 seconds, request the saved position before Play on seekable songs. While Android plays cached audio, check for a stalled FLAC header after 1.5 seconds.
