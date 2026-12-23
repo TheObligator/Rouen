@@ -95,3 +95,23 @@ for (const mode of ["legacy", "current", "header"]) test("empty car resume over 
   assert.deepEqual(actions, [["phone", "absolute", 305]]);
   if (!pinned) assert.equal(snapshots, 0);
 });
+
+test("only an audible cache with zero live progress enables the shorter header timeout", () => {
+  const handlers = {};
+  let reported, clock;
+  const devices = {
+    superseded: () => false,
+    report(id, state) { reported = state; return true; },
+    playout(id, session, cached) { clock = cached; },
+  };
+  require("../../lib/phone/routes").mountPhone({ get() {}, post(path, fn) { handlers[path] = fn; } },
+    { devices, onReport() {} });
+  for (const patch of [{}, { cachedAudio: false }, { cachedAudio: "true" }, { state: "playing" },
+    { position: 10 }, { buffered: 100 }, { cachedAudio: undefined }]) {
+    const body = { device_id: "a".repeat(32), session: 1, position: 0, buffered: 0,
+      state: "buffering", cachedAudio: true, ...patch };
+    handlers["/api/phone/state"]({ body }, { json() {} });
+    assert.equal(reported.cachedAudio === true, !Object.keys(patch).length);
+    assert.equal(clock, reported.cachedAudio === true);
+  }
+});

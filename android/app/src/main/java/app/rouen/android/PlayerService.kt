@@ -996,7 +996,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             link?.report(JSONObject().put("session", cmd.opt("session")).put("position", position).put("state", "playing"))
         }, { cmd ->
             link?.report(JSONObject().put("session", cmd.opt("session")).put("position", 0L)
-                .put("buffered", 0L).put("state", "buffering"))
+                .put("buffered", 0L).put("state", "buffering").put("cachedAudio", true))
         }, { cmd, at, left, available ->
             val position = cmd.optLong("origin") + at
             val report = JSONObject().put("session", cmd.opt("session")).put("position", position)

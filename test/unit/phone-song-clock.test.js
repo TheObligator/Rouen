@@ -176,3 +176,46 @@ test("the final phone report can land while the native zone still shows playing"
   f.report(111157, "paused");
   assert.equal(phoneNow(paused).seek, 119.157);
 });
+
+test("a long stationary pause requests the saved position before Play even without a phone clock", t => {
+  const f = fixture(t);
+  f.zone("paused", 101);
+  t.mock.timers.tick(29999);
+  f.control("play");
+  assert.deepEqual(f.actions, [["p", "play"]]);
+  f.zone("paused", 101);
+  t.mock.timers.tick(1);
+  f.control("play");
+  f.control("play");
+  assert.deepEqual(f.actions, [["p", "play"], ["p", "absolute", 101]]);
+  f.handlers.finish(null);
+  assert.deepEqual(f.actions.at(-1), ["p", "play"]);
+});
+
+test("a cold seek never overrides a new pause, queue change or manual seek", t => {
+  for (const action of ["pause", "queue", "seek", "playing", "refused"]) {
+    const f = fixture(t);
+    f.zone("paused", 101);
+    t.mock.timers.tick(31000);
+    f.control("play");
+    if (action === "pause") f.control("pause");
+    if (action === "queue") f.zone("paused", 101, { queue_item_id: 43 });
+    if (action === "seek") f.zone("paused", 50);
+    if (action === "playing") f.zone("playing", 101);
+    f.handlers.finish(action === "refused" ? "unsupported" : null);
+    assert.equal(f.actions.some(a => a[1] === "play"), action === "refused", action);
+  }
+});
+
+test("changed positions, unseekable tracks and song boundaries keep ordinary Play", t => {
+  for (const reason of ["moved", "unseekable", "start", "end", "changed"]) {
+    const f = fixture(t);
+    const z = f.zone("paused", reason === "start" ? 0 : reason === "end" ? 221 : 101);
+    t.mock.timers.tick(60000);
+    if (reason === "moved") f.zone("paused", 118);
+    if (reason === "changed") f.zone("paused", 101, { queue_item_id: 43 });
+    if (reason === "unseekable") z.is_seek_allowed = false;
+    f.control("play");
+    assert.deepEqual(f.actions, [["p", "play"]], reason);
+  }
+});
