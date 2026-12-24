@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t73] — 2026-12-23
+
+- Give Android Auto and other media displays that support wrapping better places to break artist and album names. Short credits stay together where space permits.
+
 ## [2.1.1-t72] — 2026-12-23
 
 - Include the album alongside the artist in Android Auto playback metadata for streamed and downloaded songs.
