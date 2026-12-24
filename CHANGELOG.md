@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t72] — 2026-12-23
+
+- Include the album alongside the artist in Android Auto playback metadata for streamed and downloaded songs.
+
 ## [2.1.1-t71] — 2026-12-22
 
 - Show the album after the artist on the current queue track and in Shelf’s mini player when available.

@@ -199,7 +199,7 @@ class LocalPlay(
         // PlayerService's ResolvingDataSource rebases to the address in use and gives the login cookie. A downloaded
         // album's are files in its folder, with its cover.jpg as artwork.
         return a.tracks.filter { it.n in ns }.map { t ->
-            val md = MediaMetadata.Builder().setTitle(t.title).setArtist(a.artist).setAlbumTitle(a.title)
+            val md = MediaMetadata.Builder().setTitle(t.title).songCredit(a.artist, a.title)
             if (cover != null) md.setArtworkData(cover, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
             val uri = if (a.stream != null) Uri.parse(a.stream + "&n=" + t.n) else if (PlaybackBridge.standalone && !a.key.startsWith("auto_"))
                 Uri.parse("content://${PlaybackBridge.LIBRARY}/${a.key}/${t.n}")

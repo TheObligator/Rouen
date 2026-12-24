@@ -127,7 +127,7 @@ class CarLibrary(
         }
         val md = player.mediaMetadata
         val title = md.albumTitle?.toString().orEmpty()
-        val artist = md.artist?.toString().orEmpty()
+        val artist = md.songArtist?.toString().orEmpty()
         val song = md.title?.toString().orEmpty()
         val key = if (local.on) local.state().optString("key") else null
         if (key != null && action == "skip") {

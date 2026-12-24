@@ -124,7 +124,7 @@ abstract class CarControls : MediaLibrarySession.Callback {
             "remove" -> if (albumState == AlbumState.UNKNOWN) return false
         }
         val md = p.mediaMetadata
-        return !md.albumTitle.isNullOrBlank() && !md.artist.isNullOrBlank()
+        return !md.albumTitle.isNullOrBlank() && !md.songArtist.isNullOrBlank()
     }
 
     private var detachListener: (() -> Unit)? = null
@@ -185,8 +185,8 @@ abstract class CarControls : MediaLibrarySession.Callback {
                 if (!active || session.player !== player) return
                 val md = player.mediaMetadata
                 val r = player as? RoonPlayer
-                val key = if (r?.albumReady == true && !md.albumTitle.isNullOrBlank() && !md.artist.isNullOrBlank())
-                    Triple(md.albumTitle.toString(), md.artist.toString(), r.local) else null
+                val key = if (r?.albumReady == true && !md.albumTitle.isNullOrBlank() && !md.songArtist.isNullOrBlank())
+                    Triple(md.albumTitle.toString(), md.songArtist.toString(), r.local) else null
                 if (identity != key) {
                     identity = key
                     cancelRetry()

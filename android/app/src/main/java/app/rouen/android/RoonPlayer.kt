@@ -172,7 +172,7 @@ class RoonPlayer private constructor(
             (stream.mediaId == "cached-start" || stream.mediaId.startsWith("rouen-session-")) &&
             (songItem == null || !n.sameSong(now))
         if (transition) {
-            val info = MediaMetadata.Builder().setTitle(n.title).setArtist(n.artist).setAlbumTitle(n.album).build()
+            val info = MediaMetadata.Builder().setTitle(n.title).songCredit(n.artist, n.album).build()
             val id = if (stream.mediaId == "cached-start") stream.mediaId else "${stream.mediaId}/song/${++songNumber}"
             songItem = MediaItem.Builder().setMediaId(id)
                 .setMediaMetadata(info).build()
@@ -215,8 +215,7 @@ class RoonPlayer private constructor(
     private fun publish(n: Now, transition: Boolean = false): Boolean {
         val md = MediaMetadata.Builder()
             .setTitle(n.title.ifEmpty { null })
-            .setArtist(if (starting) "Starting playback…" else unreachable ?: n.artist.ifEmpty { null })
-            .setAlbumTitle(n.album.ifEmpty { null })
+            .songCredit(n.artist, n.album, if (starting) "Starting playback…" else unreachable)
             .setDurationMs(n.progress.durationMs.takeIf { it > 0 })
             .setArtworkData(n.art, if (n.art != null) MediaMetadata.PICTURE_TYPE_FRONT_COVER else null)
             .build()
