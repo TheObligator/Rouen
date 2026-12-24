@@ -74,6 +74,27 @@ test("THE one for the owner's rule: sent, not seen — play, pause, stop, volume
   assert.deepEqual([...SAFE].sort(), ["mute", "pause", "play", "settings", "stop", "volume"]);
 });
 
+test("phone Play goes out once while Roon is still opening a suspended stream", async () => {
+  const why = "The zone didn't show it within 3 s.";
+  const slow = rig({ native: { seen: false, why } });
+  const play = (t, cb) => t.control("phone", "play", cb, "phone");
+  const result = await slow.call(play);
+  assert.deepEqual(slow.asked, [["command", "phone", "play"]]);
+  assert.deepEqual(slow.official, []);
+  assert.deepEqual(result, { err: null, via: { via: "roon", why } });
+
+  // A verified later retry from the phone is a new request.
+  await slow.call(play);
+  assert.equal(slow.asked.length, 2);
+  assert.deepEqual(slow.official, []);
+  await slow.call((t, cb) => t.control("phone", "pause", cb, "phone"));
+  assert.deepEqual(slow.official, [["control", "phone", "pause"]]);
+
+  const offline = rig({ native: { notSent: "Native mode is off." } });
+  assert.equal((await offline.call(play)).err, null);
+  assert.deepEqual(offline.official, [["control", "phone", "play"]]);
+});
+
 test("not paired: said, nothing sent", async () => {
   const w = rig({ unpaired: true, native: { notSent: "Native mode is off." } });
   assert.deepEqual(await w.call((t, cb) => t.control("z1", "pause", cb)), { err: "Not paired with Roon Core", via: { via: "official" } });

@@ -11496,7 +11496,7 @@ const devicesFirst = createDevicesFirst({ official: () => (core ? core.services.
 function devicesTransferFirst() { return devicesFirst; }
 // Each phone has a Roon zone, with built-in Tailscale for use away from home (dev/design/android-app.md §4.10).
 const away = mountAway(app, { idleMs: () => core ? zoneLive.idleMs() : null, root: __dirname, port: PORT, version: pkg.version, ffmpeg: WFD.ffmpegPath, host: roonCoreHost,
-  zones: () => zones, control: (zoneId, op, done) => { if (op === "pause" || op === "stop") continueListening().cancel(zoneId); nativeFirst.control(zoneId, op, (err) => done(err || null)); },
+  zones: () => zones, control: (zoneId, op, done) => { if (op === "pause" || op === "stop") continueListening().cancel(zoneId); nativeFirst.control(zoneId, op, (err) => done(err || null), "phone"); },
   transfer: radioTransfer.transfer,
   media: { transport: nativeFirst, settings: zoneSettings, applyAccepted: applyAcceptedZoneSettings },
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
