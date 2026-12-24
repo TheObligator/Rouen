@@ -195,7 +195,7 @@ object PlaybackSetup {
 
     // Keep the installed companion in step even on future UI-only releases.
     internal fun needsResumeUpdate(installedVersion: Long) =
-        installedVersion < 201001173L
+        installedVersion < 201001174L
 
     fun needsResumeUpdate(c: Context) = android.os.Build.VERSION.SDK_INT >= 29 && runCatching {
         needsResumeUpdate(c.packageManager.getPackageInfo(PlaybackBridge.PLAYER, 0).longVersionCode)

@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t74] — 2026-12-23
+
+- Recover when Android plays a cached song but Roon stays paused after flushing its old stream. Retry Play once after verifying the same queue item and position.
+- Include media controls, audio focus changes and outgoing pause requests in shared Android playback logs so a pause near a track change can be traced to its source.
+
 ## [2.1.1-t73] — 2026-12-23
 
 - Give Android Auto and other media displays that support wrapping better places to break artist and album names. Short credits stay together where space permits.

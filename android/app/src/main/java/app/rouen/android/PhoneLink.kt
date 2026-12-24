@@ -267,6 +267,7 @@ class PhoneLink(
     /** One of the phone's own buttons, asked of Roon: play, pause, playpause, stop. */
     fun control(op: String) {
         if (!running) return
+        if (op == "pause" || op == "stop") ResumeTrace.record("Phone sending $op to Roon")
         AppLog.line("LINK", "the phone's button: $op, asked of Roon")
         submit(controls) {
             val body = identify().put("op", op)

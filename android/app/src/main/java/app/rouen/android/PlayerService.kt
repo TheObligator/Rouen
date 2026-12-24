@@ -170,7 +170,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     }
     @Volatile private var attempt = 0L
     private fun cancelResume() {
-        lostCachedPlay = false
+        confirmCachedPlay = false
         cachedRetry.cancel()
         offlineTap = false
         attempt++
@@ -717,6 +717,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     /** One of the phone's own buttons: asked of Roon, or, while Rouen can't be reached, said so (§4.15). */
     private fun ask(op: String) {
+        if (op == "pause" || op == "stop") {
+            val controller = mediaSession?.controllerForCurrentRequest?.packageName
+            ResumeTrace.record("Media session $op controller=${controller ?: "unknown"}")
+        }
         val waiting = roon?.isStarting == true
         if (op != "play") {
             focus.cancelInterruption()
@@ -728,7 +732,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             attempt++
             pendingPlayUntil = 0
         } else if (reconnect.pending || openingUntil > SystemClock.elapsedRealtime()) return
-        lostCachedPlay = false
+        confirmCachedPlay = false
         cachedRetry.cancel()
         if (op == "next" || op == "previous") {
             skip(op)
@@ -1186,8 +1190,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         main.post {
             if (destroyed || source !== link) return@post
             val zone = answer.optJSONObject("zone")
-            if (lostCachedPlay) {
-                lostCachedPlay = false
+            if (confirmCachedPlay) {
+                confirmCachedPlay = false
                 val paused = ResumePreview.fromZone(zone)?.track()
                 val now = SystemClock.elapsedRealtime()
                 if (cachedRetry.take(now, paused) && answer.optJSONObject("open") == null &&
@@ -1230,14 +1234,14 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     override fun onUnreachable() = Away.trouble(this)
 
-    private var lostCachedPlay = false
+    private var confirmCachedPlay = false
 
     override fun onControlLost(source: PhoneLink, op: String, disconnected: Boolean) {
         main.post {
             if (link !== source) return@post
             if (op == "play") {
                 if (disconnected && (playingCache() || (session != null && exo?.isPlaying == true))) {
-                    lostCachedPlay = playingCache() && !staging
+                    confirmCachedPlay = playingCache() && !staging
                     ResumeTrace.record("play reply lost while audio is running")
                     link?.verifySession()
                     return@post
@@ -1381,7 +1385,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             return
         }
         if (op == "open" || op == "stop") {
-            cachedRetry.cancel()
+            if (op == "stop") cachedRetry.workerStop(!staging && playingCache(), SystemClock.elapsedRealtime(), openingUntil)
+            else cachedRetry.cancel()
             if (op == "open" && preloadedSession != null && cmd.opt("session") == preloadedSession)
                 crossedItem = true
             else clearCandidate()
@@ -1726,7 +1731,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                     cancelResume()
                     showStarting(false)
                 } else if (until in 1..now && !offlineTap) {
-                    // Keep the original audio running. Ask for session state, never replay a lost command.
+                    // A successful Play response can still leave Roon paused after a flush.
+                    // Only the verified idle queue in onHello can authorize one retry.
+                    if (cachedRetry.needsCheck(now) && playingCache()) confirmCachedPlay = true
                     openingUntil = 0
                     pendingPlayUntil = 0
                     link?.verifySession()

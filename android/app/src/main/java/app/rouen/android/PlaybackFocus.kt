@@ -37,6 +37,7 @@ internal class PlaybackFocus(context: Context, private val main: Handler,
             .setOnAudioFocusChangeListener({ change ->
                 val player = current()
                 if (held === request && player != null) {
+                    ResumeTrace.record("Audio focus change=$change")
                     when (change) {
                         AudioManager.AUDIOFOCUS_LOSS -> { abandon(); lost() }
                         AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (player.playWhenReady) {
@@ -51,7 +52,10 @@ internal class PlaybackFocus(context: Context, private val main: Handler,
                 }
             }, main).build()
         if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) held = request
-        else lost()
+        else {
+            ResumeTrace.record("Audio focus denied")
+            lost()
+        }
     }
 
     fun cancelInterruption() {

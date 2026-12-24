@@ -28,6 +28,25 @@ class CachePlaybackTest {
         assertFalse(retry.take(4200, song))
     }
 
+    @Test fun suspendedResumeSurvivesTwoFlushesUntilVerifiedOnce() {
+        val retry = CachedPlayRetry()
+        val song = LastTrack("Sky", "Artist", "Album", 306000, 109000, occurrence = "1")
+        retry.arm(song, 0)
+        assertFalse(retry.needsCheck(2000))
+        retry.workerStop(true, 2537, 5000)
+        retry.workerStop(true, 3907, 5000)
+        assertTrue(retry.needsCheck(5100))
+        assertTrue(retry.take(5200, song))
+        assertFalse(retry.needsCheck(5300))
+        assertFalse(retry.take(5300, song))
+        for ((audible, at) in listOf(false to 2500L, true to 5000L)) {
+            retry.arm(song, 0)
+            retry.workerStop(audible, at, 5000)
+            assertFalse(retry.needsCheck(5100))
+            assertFalse(retry.take(5200, song))
+        }
+    }
+
     @Test fun oldStreamStopOnlySparesPendingPreviewBeforeDeadline() {
         assertTrue(CachePlayback.pendingJoin(true, 800, 15000))
         assertFalse(CachePlayback.pendingJoin(false, 800, 15000))
