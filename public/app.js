@@ -9068,7 +9068,7 @@
   // not be treated as news.
   let npPrevSrv = null;
   function npPlaying() {
-    return !!currentZone && (currentZone.state === "playing" || currentZone.state === "loading");
+    return currentZone?.state === "playing";
   }
   // Current position: the base, plus real time since it was taken.
   function npNow() {
@@ -9328,7 +9328,7 @@
     const srvMoved = npPrevSrv === null || srv !== npPrevSrv;
     npPrevSrv = srv;
 
-    if (npLen !== prevLen || stateChanged) npSetBase(srv);
+    if (npLen !== prevLen || stateChanged || (zone.state === "loading" && Date.now() >= npSeekHold)) npSetBase(srv);
     else if (srvMoved && Date.now() >= npSeekHold && Math.abs(srv - npNow()) > 3) npSetBase(srv);
     paintBarProgress();
 

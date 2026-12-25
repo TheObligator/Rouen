@@ -121,7 +121,7 @@
   }
   /** @param {any} zone */
   function confirmed(zone) {
-    if (pending && (zone?.zone_id !== pending.id || (pending.cancel ? zone.state === "paused" : zone.state === "playing"))) clear();
+    if (pending && (zone?.zone_id !== pending.id || (pending.cancel ? ["paused","stopped"].includes(zone.state) : zone.state === "playing"))) clear();
   }
 
   /** @param {any} zone @param {string} command @param {() => Promise<void>} refresh */
@@ -130,7 +130,7 @@
     const id = zone.zone_id;
     const toggle = command === "playpause" || command === "play";
     if (zone.resume && !toggle) return;
-    const cancel = toggle && pending?.id === id;
+    const cancel = (toggle && pending?.id === id) || (command === "playpause" && zone.state === "loading");
     if (cancel && pending?.cancel) return;
     const resume = !!zone.resume && !cancel;
     const opening = toggle && (cancel || command === "play" || zone.state !== "playing");
