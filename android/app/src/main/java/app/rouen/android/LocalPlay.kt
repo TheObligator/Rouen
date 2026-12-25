@@ -123,7 +123,7 @@ class LocalPlay(
         if (op == "play" || op == "playpause" && !p.isPlaying) PlayerService.current?.beforeAudio()
         when (op) {
             "play" -> p.play()
-            "pause" -> p.pause()
+            "pause" -> { roon()?.cancelLocalResume?.invoke(); p.pause() }
             "playpause" -> if (p.isPlaying) p.pause() else p.play()
             "next" -> if (p.hasNextMediaItem()) p.seekToNextMediaItem()
             "previous" -> if (p.currentPosition > 3_000 || !p.hasPreviousMediaItem()) p.seekTo(0L) else p.seekToPreviousMediaItem()

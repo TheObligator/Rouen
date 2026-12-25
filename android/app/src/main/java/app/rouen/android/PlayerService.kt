@@ -576,6 +576,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             if (it.optString("op") == "seek") { cover.cancel(); live.invalidateMatch() }
             link?.media(it)
         }) { op -> ask(op) }
+        r.cancelLocalResume = { focus.cancelInterruption() }
         roon = r
         Prefs.lastTrack(this)?.let {
             val sample = RoonPlayer.Now(it.title, it.artist, it.album, TrackProgress(it.length, it.position), null, imageKey = it.image)

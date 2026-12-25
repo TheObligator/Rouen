@@ -260,9 +260,13 @@ class RoonPlayer private constructor(
     // ---- The buttons: asked of Roon --------------------------------------------------------
 
     override fun play() = if (local) super.play() else ask("play")
-    override fun pause() = if (local) super.pause() else ask("pause")
+    internal var cancelLocalResume: () -> Unit = {}
+    override fun pause() = if (local) { cancelLocalResume(); super.pause() } else ask("pause")
     override fun setPlayWhenReady(playWhenReady: Boolean) =
-        if (local) super.setPlayWhenReady(playWhenReady) else ask(if (playWhenReady) "play" else "pause")
+        if (local) {
+            if (!playWhenReady) cancelLocalResume()
+            super.setPlayWhenReady(playWhenReady)
+        } else ask(if (playWhenReady) "play" else "pause")
     override fun stop() = if (local) super.stop() else ask("stop")
     override fun seekToNext() = if (local) super.seekToNext() else ask("next")
     override fun seekToNextMediaItem() = if (local) super.seekToNextMediaItem() else ask("next")

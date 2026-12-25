@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t76] — 2026-12-25
+
+- Android Playback pauses for brief notification and navigation interruptions and resumes the same track when Android returns audio focus. An explicit pause or stop cancels the resume.
+
 ## [2.1.1-t75] — 2026-12-23
 
 - Prevent a duplicate Play when Roon takes more than three seconds to reopen a phone stream. A second Play during startup could leave the song paused while Android played its cached copy.
