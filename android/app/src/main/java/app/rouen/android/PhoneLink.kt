@@ -102,7 +102,7 @@ class PhoneLink(
             if (!canResume() || !valid()) { done(false, true); return@submit }
             val body = identify().put("title",track.title).put("artist",track.artist).put("album",track.album)
                 .put("image",track.image).put("position",track.position)
-            val reply = runCatching { api.post("/api/phone/resume-play", body, 20000) }.getOrNull()
+            val reply = runCatching { reports.withForward { api.post("/api/phone/resume-play", body, 20000) } }.getOrNull()
             val verdict = ResumeReply.read(reply)
             done(verdict == ResumeReply.ACCEPTED, verdict == ResumeReply.REFRESH)
         }
@@ -250,7 +250,9 @@ class PhoneLink(
                 host.onUnreachable()
                 submit(catchups) {
                     val ask = identify().put("op", "outcome").put("operation", request.operation)
-                    val reply = runCatching { api.post("/api/phone/control", ask, 2000).json() }.getOrNull()
+                    val reply = runCatching {
+                        reports.withForward { api.post("/api/phone/control", ask, 2000).json() }
+                    }.onFailure { ResumeTrace.record("Skip outcome check failed: ${it.javaClass.simpleName}") }.getOrNull()
                     val outcome = reply?.optString("outcome") ?: "unknown"
                     ResumeTrace.record("Skip ${request.operation} resolved as $outcome")
                     if (running && !request.cancelled) {
@@ -299,7 +301,8 @@ class PhoneLink(
         try {
             pool.execute {
                 try {
-                    job()
+                    if (pool !== controls) job()
+                    else if (running) reports.withForward { if (running) job() }
                 } catch (e: IOException) {
                     Log.w(TAG, "Rouen unreachable: ${e.message}")
                 }
@@ -315,7 +318,7 @@ class PhoneLink(
         if (!running) return false
         val q = quality()
         val body = helloBody(identify(), name, q, verify)
-        val r = api.post("/api/phone/hello", body, REQUEST_MS)
+        val r = reports.withForward { api.post("/api/phone/hello", body, REQUEST_MS) }
         if (r.code == 410 && running) { stop(); host.onReplaced(this); return false }
         if (r.code != 200) {
             Log.i(TAG, "hello: HTTP ${r.code}" + if (r.code == 401) " (not logged in yet)" else "")

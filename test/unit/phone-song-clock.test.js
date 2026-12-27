@@ -12,7 +12,7 @@ const song = { three_line: { line1: "The City", line2: "The 1975", line3: "Delux
   length: 222, queue_item_id: 42 };
 function fixture(t) {
   t.mock.timers.reset();
-  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000000 });
   const zones = createZoneLive({});
   const devices = createDevices({ host: () => "", makePlayer: () => assert.fail() });
   function mirror(owner = link) {
@@ -217,5 +217,24 @@ test("changed positions, unseekable tracks and song boundaries keep ordinary Pla
     if (reason === "unseekable") z.is_seek_allowed = false;
     f.control("play");
     assert.deepEqual(f.actions, [["p", "play"]], reason);
+  }
+});
+
+test("an unanswered resume seek permits one Play only while the same pause still owns it", t => {
+  for (const action of ["idle", "pause", "next", "queue", "replaced"]) {
+    const f = fixture(t);
+    f.zone("paused", 101);
+    t.mock.timers.tick(31000);
+    const reply = f.control("play");
+    if (action === "pause" || action === "next") f.control(action);
+    if (action === "queue") f.zone("paused", 101, { queue_item_id: 43 });
+    if (action === "replaced") f.mirror("c".repeat(32));
+    t.mock.timers.tick(1500);
+    assert.equal(f.actions.filter(a => a[1] === "play").length, action === "idle" ? 1 : 0, action);
+    assert.equal(reply.code || 200, action === "idle" ? 200 : 410);
+    const answer = reply.body;
+    f.handlers.finish(null);
+    assert.equal(reply.body, answer);
+    assert.equal(f.actions.filter(a => a[1] === "play").length, action === "idle" ? 1 : 0);
   }
 });

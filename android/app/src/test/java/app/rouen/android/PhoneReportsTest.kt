@@ -6,6 +6,23 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class PhoneReportsTest {
+    @Test fun pausedControlsHoldAnIndependentForwardUntilSuccessOrFailure() {
+        var held = 0
+        val channel = PhoneReports({ held++; AutoCloseable { held-- } }, { 0L }, {})
+        try {
+            assertEquals(1, channel.withForward { held })
+            assertEquals(0, held)
+            val failure = runCatching {
+                channel.withForward { assertEquals(1, held); throw java.net.SocketTimeoutException() }
+            }
+            assertTrue(failure.exceptionOrNull() is java.net.SocketTimeoutException)
+            assertEquals(0, held)
+            assertEquals(42, PhoneReports(null).withForward { 42 })
+        } finally {
+            channel.close()
+        }
+    }
+
     @Test fun blockedReportKeepsOnlyNewestAndReleasesTheForwardAfterPause() {
         val first = CountDownLatch(1)
         val unblock = CountDownLatch(1)

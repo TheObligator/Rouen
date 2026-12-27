@@ -7,7 +7,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** One in flight, one replaceable sample. Only this worker owns the forward
+/** One in flight, one replaceable sample. Only this worker owns the state-report forward
  * reference. Never hold the player's main thread while waking another package. */
 internal class PhoneReports(
     private val acquire: (() -> AutoCloseable?)?,
@@ -21,6 +21,17 @@ internal class PhoneReports(
     private var expiry: ScheduledFuture<*>? = null
     private var pending: Runnable? = null
     private var last: Long? = null
+
+    // Controls run off the main thread, often after pause released the state lease.
+    // A concurrent pause or report failure must not release this request's reference.
+    fun <T> withForward(send: () -> T): T {
+        val lease = runCatching { acquire?.invoke() }.getOrNull() ?: return send()
+        try {
+            return send()
+        } finally {
+            runCatching { lease.close() }.onFailure { trace("Control forward close ${it.javaClass.simpleName}") }
+        }
+    }
 
     @Synchronized fun offer(active: Boolean, send: (Int) -> Unit) {
         if (worker.isShutdown) return
