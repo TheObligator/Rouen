@@ -50,7 +50,8 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001175L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001176L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001177L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(201001178L))
+        assertTrue(PlaybackSetup.needsResumeUpdate(201001178L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(201001179L))
         if (BuildConfig.VERSION_CODE >= 201001174) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }

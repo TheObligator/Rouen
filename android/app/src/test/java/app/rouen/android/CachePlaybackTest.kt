@@ -28,11 +28,26 @@ class CachePlaybackTest {
         assertFalse(retry.take(4200, song))
     }
 
+    @Test fun focusLossAcrossDeadlineWithoutWorkerStop() {
+        val retry = CachedPlayRetry()
+        val song = LastTrack("Sky", "Artist", "Album", 369000, 71864, occurrence = "1")
+        retry.arm(song, 0)
+        assertTrue(retry.deferCheck(true, 5000))
+        assertFalse(retry.deferCheck(false, 9191))
+        assertTrue(retry.needsCheck(9191))
+        assertTrue(retry.take(9400, song))
+        assertFalse(retry.take(9500, song))
+        retry.arm(song, 0)
+        retry.cancel()
+        assertFalse(retry.deferCheck(true, 5000))
+        assertFalse(retry.take(9400, song))
+    }
+
     @Test fun suspendedResumeSurvivesTwoFlushesUntilVerifiedOnce() {
         val retry = CachedPlayRetry()
         val song = LastTrack("Sky", "Artist", "Album", 306000, 109000, occurrence = "1")
         retry.arm(song, 0)
-        assertFalse(retry.needsCheck(2000))
+        assertTrue(retry.needsCheck(2000))
         retry.workerStop(true, 2537, 5000)
         retry.workerStop(true, 3907, 5000)
         assertTrue(retry.needsCheck(5100))

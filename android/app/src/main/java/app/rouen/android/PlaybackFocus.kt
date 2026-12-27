@@ -15,6 +15,8 @@ internal class PlaybackFocus(context: Context, private val main: Handler,
     private val interruption = FocusInterruption<Player>()
     private var held: AudioFocusRequest? = null
 
+    fun interrupted(p: Player) = interruption.matches(p, p.currentMediaItemIndex)
+
     fun abandon() {
         interruption.clear()
         val prior = held ?: return

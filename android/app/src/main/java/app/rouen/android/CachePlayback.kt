@@ -33,10 +33,7 @@ internal class CachedPlayRetry {
     private var track: LastTrack? = null
     private var deadline = 0L
 
-    private var flushed = false
-
     fun arm(item: LastTrack?, now: Long) {
-        flushed = false
         track = item
         deadline = now + 15_000L
     }
@@ -44,13 +41,14 @@ internal class CachedPlayRetry {
     // Roon flushes the suspended decoder while opening. A flush during
     // audible startup is provisional until the session check answers.
     fun workerStop(audible: Boolean, now: Long, openingUntil: Long) {
-        if (audible && now < openingUntil && track != null) flushed = true
-        else cancel()
+        if (!audible || now >= openingUntil) cancel()
     }
 
-    fun needsCheck(now: Long) = flushed && now < deadline
+    fun needsCheck(now: Long) = track != null && now < deadline
 
-    fun cancel() { track = null; flushed = false }
+    fun deferCheck(interrupted: Boolean, now: Long) = interrupted && needsCheck(now)
+
+    fun cancel() { track = null }
 
     fun take(now: Long, paused: LastTrack?): Boolean {
         val original = track ?: return false

@@ -276,6 +276,7 @@ class PhoneLink(
             try {
                 var r = api.post("/api/phone/control", body, REQUEST_MS)
                 if (r.code == 409 && hello()) r = api.post("/api/phone/control", body, REQUEST_MS)
+                if (op == "play") ResumeTrace.record("Play HTTP ${r.code}")
                 if (r.code != 200) {
                     Log.w(TAG, "control $op: HTTP ${r.code}")
                     AppLog.line("LINK", "Roon refused $op: HTTP ${r.code}", anomaly = true)

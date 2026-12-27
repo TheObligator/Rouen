@@ -246,6 +246,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private var cachedStart = 0L
     private fun playingCache() = session == null && !local.on && displayed != null &&
         exo?.currentMediaItem?.mediaId == "cached-start" && exo?.isPlaying == true
+    private fun interruptedCache() = session == null && !local.on && displayed != null &&
+        exo?.let { it.currentMediaItem?.mediaId == "cached-start" && focus.interrupted(it) } == true
     private val cachedRetry = CachedPlayRetry()
     private var offlineTap = false
     private var loadingTrack: LastTrack? = null
@@ -828,6 +830,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             if (SystemClock.elapsedRealtime() >= openingUntil) {
                 openingUntil = SystemClock.elapsedRealtime() + if (saved.live) 5000L else 20_000L
                 if (player != null) displayed?.let { playCached(player, it, openingUntil) }
+                ResumeTrace.record("cached resume live=${saved.live}")
                 if (saved.live) {
                     cachedRetry.arm(saved.track(), SystemClock.elapsedRealtime())
                     link?.control("play")
@@ -1195,7 +1198,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 confirmCachedPlay = false
                 val paused = ResumePreview.fromZone(zone)?.track()
                 val now = SystemClock.elapsedRealtime()
-                if (cachedRetry.take(now, paused) && answer.optJSONObject("open") == null &&
+                if (cachedRetry.deferCheck(interruptedCache(), now)) {
+                    // Focus changed during verification. Get a fresh answer when audio returns.
+                    openingUntil = now
+                } else if (cachedRetry.take(now, paused) && answer.optJSONObject("open") == null &&
                     !staging && playingCache() && paused?.sameOccurrence(displayed) == true) {
                     ResumeTrace.record("Retry cached Play after confirming idle queue")
                     openingUntil = now + 5000L
@@ -1241,12 +1247,17 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         main.post {
             if (link !== source) return@post
             if (op == "play") {
+                if (disconnected && cachedRetry.deferCheck(interruptedCache(), SystemClock.elapsedRealtime())) {
+                    openingUntil = SystemClock.elapsedRealtime()
+                    return@post
+                }
                 if (disconnected && (playingCache() || (session != null && exo?.isPlaying == true))) {
                     confirmCachedPlay = playingCache() && !staging
                     ResumeTrace.record("play reply lost while audio is running")
                     link?.verifySession()
                     return@post
                 }
+                focus.cancelInterruption()
                 cancelResume()
                 live.cancel(); staging = false
                 if (session != null || exo?.currentMediaItem?.mediaId == "cached-start") exo?.pause()
@@ -1728,10 +1739,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             }
             if (session == null && !staging && !local.on) {
                 val until = maxOf(pendingPlayUntil, openingUntil)
-                if (CachePlayback.expire(now, until, playingCache())) {
+                val deferred = until in 1..now && cachedRetry.deferCheck(interruptedCache(), now)
+                if (!deferred && CachePlayback.expire(now, until, playingCache())) {
                     cancelResume()
                     showStarting(false)
-                } else if (until in 1..now && !offlineTap) {
+                } else if (!deferred && until in 1..now && !offlineTap) {
                     // A successful Play response can still leave Roon paused after a flush.
                     // Only the verified idle queue in onHello can authorize one retry.
                     if (cachedRetry.needsCheck(now) && playingCache()) confirmCachedPlay = true
