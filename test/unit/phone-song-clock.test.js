@@ -177,57 +177,42 @@ test("the final phone report can land while the native zone still shows playing"
   assert.equal(phoneNow(paused).seek, 119.157);
 });
 
-test("a long stationary pause requests the saved position before Play even without a phone clock", t => {
-  const f = fixture(t);
-  f.zone("paused", 101);
-  t.mock.timers.tick(29999);
-  f.control("play");
-  assert.deepEqual(f.actions, [["p", "play"]]);
-  f.zone("paused", 101);
-  t.mock.timers.tick(1);
-  f.control("play");
-  f.control("play");
-  assert.deepEqual(f.actions, [["p", "play"], ["p", "absolute", 101]]);
-  f.handlers.finish(null);
-  assert.deepEqual(f.actions.at(-1), ["p", "play"]);
-});
-
-test("a cold seek never overrides a new pause, queue change or manual seek", t => {
-  for (const action of ["pause", "queue", "seek", "playing", "refused"]) {
+test("a long pause sends Play alone when Roon already holds the position (2.1.1-t80)", t => {
+  // Seek immediately before Play froze the owner's Core for 13 and 6 minutes on 2026-12-26, both times to the
+  // very second it had saved.
+  for (const wait of [1000, 31000, 3600000]) {
     const f = fixture(t);
     f.zone("paused", 101);
-    t.mock.timers.tick(31000);
+    t.mock.timers.tick(wait);
     f.control("play");
-    if (action === "pause") f.control("pause");
-    if (action === "queue") f.zone("paused", 101, { queue_item_id: 43 });
-    if (action === "seek") f.zone("paused", 50);
-    if (action === "playing") f.zone("playing", 101);
-    f.handlers.finish(action === "refused" ? "unsupported" : null);
-    assert.equal(f.actions.some(a => a[1] === "play"), action === "refused", action);
+    assert.deepEqual(f.actions, [["p", "play"]], wait + " ms");
   }
 });
 
-test("changed positions, unseekable tracks and song boundaries keep ordinary Play", t => {
-  for (const reason of ["moved", "unseekable", "start", "end", "changed"]) {
+test("a drift correction never overrides a new pause, queue change or manual seek", t => {
+  for (const action of ["pause", "queue", "seek", "playing", "refused"]) {
     const f = fixture(t);
-    const z = f.zone("paused", reason === "start" ? 0 : reason === "end" ? 221 : 101);
-    t.mock.timers.tick(60000);
-    if (reason === "moved") f.zone("paused", 118);
-    if (reason === "changed") f.zone("paused", 101, { queue_item_id: 43 });
-    if (reason === "unseekable") z.is_seek_allowed = false;
+    f.pause();
+    t.mock.timers.tick(31000);
     f.control("play");
-    assert.deepEqual(f.actions, [["p", "play"]], reason);
+    assert.deepEqual(f.actions, [["p", "absolute", 119]]);
+    if (action === "pause") f.control("pause");
+    if (action === "queue") f.zone("paused", 123, { queue_item_id: 43 });
+    if (action === "seek") f.zone("paused", 50);
+    if (action === "playing") f.zone("playing", 119);
+    f.handlers.finish(action === "refused" ? "unsupported" : null);
+    assert.equal(f.actions.some(a => a[1] === "play"), action === "refused", action);
   }
 });
 
 test("an unanswered resume seek permits one Play only while the same pause still owns it", t => {
   for (const action of ["idle", "pause", "next", "queue", "replaced"]) {
     const f = fixture(t);
-    f.zone("paused", 101);
+    f.pause();
     t.mock.timers.tick(31000);
     const reply = f.control("play");
     if (action === "pause" || action === "next") f.control(action);
-    if (action === "queue") f.zone("paused", 101, { queue_item_id: 43 });
+    if (action === "queue") f.zone("paused", 123, { queue_item_id: 43 });
     if (action === "replaced") f.mirror("c".repeat(32));
     t.mock.timers.tick(1500);
     assert.equal(f.actions.filter(a => a[1] === "play").length, action === "idle" ? 1 : 0, action);

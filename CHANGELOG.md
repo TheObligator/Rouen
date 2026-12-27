@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t80] — 2026-12-26
+
+- Resuming on a phone after a long pause sends Play alone when Roon already holds the right position. Since t70 Rouen asked Roon to seek to that same position first. On 2026-12-26 Roon twice left its previous phone stream half closed after a pause, and that seek followed by Play then hung the zone for 13 and 6 minutes. In the owner's logs the seek did not reduce resumes that open without audio, the reason it was added. A drift of two seconds or more is still corrected before Play. The class of error: a precautionary command to the Core with no check that it helped.
+
 ## [2.1.1-t79] — 2026-12-26
 
 - Android Playback preserves the cached resume check across brief audio interruptions. If no live stream opens, it can retry Play once after confirming Roon is still idle on the same queue item, even without a decoder flush.

@@ -2031,7 +2031,11 @@ of owner, session, recording, output or queue entry, and explicit seeks. When pa
 only while Roon retains its original pause value. On explicit phone Play after the stream
 has had time to close, reconcile a two-to-six second discrepancy with one guarded absolute
 seek before Play. Never seek on a timer, a reconnect, or Pause. Keep Roon's position when
-no matching playback sample exists. In phone diagnostics, `player.device.position` remains
+no matching playback sample exists. Never seek to the position Roon already holds
+(2.1.1-t80, undoing t70): when a suspend leaves the old stream undisposed, a seek right
+before Play can hang the Core's zone for minutes. On the owner's Core both such resumes
+hung, six of seven plain Plays started within a second, and the seventh fell in an outage
+of the whole Core. In phone diagnostics, `player.device.position` remains
 session elapsed milliseconds. An optional `player.song_clock` gives the matching session,
 `origin_ms`, `position_ms` within the song and `roon_ms` from the zone for comparison.
 
