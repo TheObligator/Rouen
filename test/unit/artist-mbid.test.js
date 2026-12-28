@@ -79,3 +79,10 @@ test("the wall display's photos: a busy site is asked again, an answer is kept",
   await F.fetchArtistPhotos("Low");
   assert.deepEqual(cache.get("low"), [], "none there is an answer");
 });
+
+test("an artist's tags are asked for by id, and a failure is thrown to the screen", async () => {
+  const { mbid, asked } = fixture([{ id: "s1", tags: [] }, new Error("HTTP 503")]);
+  assert.deepEqual(await mbid.tags("s1"), { id: "s1", tags: [] });
+  assert.match(asked[0], /\/artist\/s1\?inc=tags&fmt=json$/);
+  await assert.rejects(() => mbid.tags("s1"), /503/);
+});

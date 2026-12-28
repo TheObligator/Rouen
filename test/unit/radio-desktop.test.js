@@ -25,7 +25,7 @@ function rig(ids = ["pc"], start = playing("pc")) {
     cancel: t => timers.delete(t),
   });
   const live = createZoneLive({ hooks: {
-    added: z => desktop.observe(z, true), changed: z => desktop.observe(z),
+    added: z => desktop.observe(z, true), changed: z => desktop.observe(z), ticked: z => desktop.moved(z),
     removed: desktop.clear, reset: desktop.reset,
   } });
   live.official("Subscribed", {zones:[start, empty("phone"), empty("office")]});
@@ -115,4 +115,13 @@ test("Rouen-initiated moves are handled only once", () => {
   w.flush(3000);
   assert.deepEqual(w.saved,[["phone"]]);
   assert.deepEqual(w.resumed,[]);
+});
+
+test("a song well under way is followed when each position comes in a zone object of its own (2.1.1-t82)", () => {
+  // The server's own zones are read anew at every push (lib/zone-live.js), not moved in place as the SDK's are.
+  const w = rig(["pc"], playing("pc", 10));
+  w.desktop.moved(playing("pc", 90));
+  w.push(empty("pc"), playing("phone", 91));
+  w.flush();
+  assert.deepEqual(w.saved, [["phone"]]);
 });

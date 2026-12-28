@@ -172,3 +172,40 @@ test("a waiting pick is given the first album found, not kept for the shelf to f
   const f = fixture({ d: { resolve: async name => (n++ ? new Promise(() => {}) : { title: "First", artist: name, service: "tidal" }) } });
   assert.equal((await f.stock.take("z", tune)).title, "First");
 });
+
+test("a background look that finds nothing says why, once until it changes", async () => {
+  const f = fixture();
+  const again = async () => { f.state.at += RETRY_MS; f.stock.prepare("z"); await settle(); };
+  f.state.ready = false;
+  await again(); await again();
+  assert.deepEqual(f.logs, ["[radio] discovery not ready: Roon's streaming search is not ready"]);
+  f.state.ready = true;
+  f.d.seeds = () => [];
+  await again(); await again();
+  assert.match(f.logs.at(-1), /no track by an artist in your library has been played through lately/);
+  f.d.seeds = () => { throw new Error("no such table"); };
+  await again();
+  assert.match(f.logs.at(-1), /not ready: no such table/);
+  assert.equal(f.logs.length, 3);
+});
+
+test("the first track played through is looked from at the next one, without the wait of a look that asked a site", async () => {
+  const f = fixture();
+  let seeds = [];
+  f.d.seeds = () => seeds;
+  f.stock.prepare("z"); await settle();
+  assert.equal(f.calls.mbid, 0);
+  seeds = [{ name: "Mine" }];
+  f.state.at += LOOK_MS;
+  f.stock.prepare("z"); await settle();
+  assert.equal(f.calls.resolve.length, STOCK);
+});
+
+test("two zones with different reasons say each once", async () => {
+  const f = fixture({ d: { profile: z => (z === "guest" ? null : "1"), seeds: () => [] } });
+  for (let i = 0; i < 3; i++) {
+    f.state.at += RETRY_MS;
+    f.stock.prepare("guest"); f.stock.prepare("z"); await settle();
+  }
+  assert.equal(f.logs.length, 2);
+});

@@ -6,6 +6,15 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t82] — 2026-12-27
+
+- Songs you play count as played again. Rouen adds up listening time from the position Roon reports each second, but the zone feed passed that position to nothing, so songs were recorded as 0 seconds heard. On the owner's server none of 702 plays had counted. Everything that reads what you play was affected: play counts, Not played, Smart Picks, Discover, radio's Prefer music unheard for, and radio's new artist discovery, which had no artist to start from. Plays recorded before this update stay uncounted.
+- That is why t81 still offered no new artist: it fixed later steps this one never reached. The class of error: two modules tested apart, each with input the other never sends. They are now tested together.
+- Songs played on a phone count too. Roon moves on about 15 seconds before the phone finishes a song, so one shorter than 4:40 could never have reached the 95% a play needs.
+- Random Album Radio follows music moved to another zone from the Roon app when the song is well under way. It was comparing an old position.
+- New artist discovery also starts from artists whose songs you play through, not only albums played whole, and leaves out artists set to Never start from in Tune.
+- The log says why a background look for new artists finds nothing, each time the reason changes.
+
 ## [2.1.1-t81] — 2026-12-27
 
 - Random Album Radio's new artist discovery now plays. Set to 25% on the owner's server, it had never once offered an album in 49 picks. Each look had 4.5 seconds for everything, and MusicBrainz, which it asks first, often took longer or answered 503. One such answer was also remembered as "no such artist" until a restart, and nothing in the log said so. Rouen now finds up to three albums by new artists while music plays, keeps them ready across restarts, and asks again later when a site is busy. The log says when one is ready and why a pick fell back to the library.

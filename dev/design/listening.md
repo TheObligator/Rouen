@@ -49,7 +49,9 @@ position once a second: the report of a track's last second often never comes, s
 track first reported within two seconds of its start is heard from its start (its first report is often at 1 or 2;
 a track first seen later, as when Rouen starts mid-track, is credited only with what is seen). A length Roon sends
 only after the first report is taken when it comes. A track with no length from Roon (a radio stream, some live
-inputs) is never a track play. The row is still written when
+inputs) is never a track play. A phone asks for its next song about 15 seconds before the one it plays ends
+(`android-app.md` §4.1), and Roon then moves on or stops: a song the phone is playing out at that moment is credited
+with what was left of it, 16 seconds at most (2.1.1-t82; without it no song under 4:40 could count on a phone). The row is still written when
 the track starts, for Recently played and the queue history; it gains `heard` (seconds listened) and `played` (0 or
 1), written when the track ends: the next track, the same track starting again from its beginning once played through
 (repeat one: a play of its own, including when Roon goes through "loading" back to the start, or the track is taken
@@ -115,6 +117,7 @@ asks how often an album was played:
 | Album of the day's "played today" | any row by title today | an album play today |
 | Which album a shared track sits on (`playsForTrack`) | rows | **unchanged**: any row says where a track was played from |
 | The artists you play (the share card's and Discover's seeds) | rows by artist | track plays by artist |
+| Radio's new artist discovery (2.1.1-t82) | Smart Picks' seeds alone | those, then the library's artists by track plays (`lib/radio-seeds.js`) |
 | Listen later's "played through" | finished tracks (old rule) by title | an album play |
 | Smart Picks' seeds | rows by title, per album owned | album plays by album identity, per album owned, as before; `smart-picks.md` §3 replaces the rule itself in its own build |
 | The queue screen's played / skipped mark | the old rule | a track play (a stream with no length: 30 seconds, as before) |

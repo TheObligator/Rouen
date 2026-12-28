@@ -3080,8 +3080,9 @@ shortcuts, HQPlayer's zones, native transport's belief) reads what it always rea
 - The zones are the official feed's and the Transport's own list (when held whole); a zone goes when neither has it.
   Not the graph's every `Zone`: a zone remade is a new object with the same id and the old is never forgotten (§15.5).
 - The per-zone handling runs from hooks as it did from the official feed: a zone first seen (never a Radio start), a
-  zone changed in anything but its position, a zone gone. The position moves every second and is kept in the map
-  without a hook, as the official SDK's `zones_seek_changed` always was.
+  zone changed in anything but its position, a zone gone. The position moves every second; it is kept in the map, and
+  a hook of its own (`ticked`, 2.1.1-t82) gives it to the play recorder, which adds up what is heard from it
+  (`dev/design/listening.md` §3.1), and to radio's watch for music moved from the Roon app, which compares positions. Without one every track was recorded as 0 seconds heard.
 - An output whose `VolumeControlType` now says no volume has none, whatever the official zone last said.
 - The native connection gone: the official feed alone, exactly as before. A read of it failing keeps the last good
   read (no flapping between the two). Unpaired, the map empties and fills again at the server's next push, without

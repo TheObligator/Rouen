@@ -439,3 +439,14 @@ test("a phone stalled after unpause recovers at the confirmed track position eve
   live.detach();
   assert.deepEqual(actions, [[ZID, "absolute", 120]]);
 });
+
+test("the server's own position moving is told as a tick, never as a change (2.1.1-t82)", () => {
+  const g = server(), said = [];
+  const live = createZoneLive({ debounceMs: 0, hooks: { changed: () => said.push("changed"), ticked: (z) => said.push(z.now_playing.seek_position) } });
+  live.attach(g);
+  return new Promise((resolve) => {
+    g.get(10).fields[`x ${API}Zone::SeekPosition`] = 43;
+    for (const w of g.watchers) w(g.get(10), {}, 3);
+    setTimeout(() => { live.detach(); assert.deepEqual(said, [43]); resolve(); }, 20);
+  });
+});

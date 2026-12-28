@@ -111,7 +111,7 @@ The similar artists (ListenBrainz, by MusicBrainz ids), the ranking by distance 
 | **Adventure** | slider, 5 stops: Close … Far; Far by default (the owner, 2026-11-26) | how candidates are ranked: Close by similarity to the seeds; Far by distance (fewest seeds first, today's); between, the two blended. Famous candidates are never suggested at any stop. |
 | **Genres** | your top genres by listening (up to 10), each **Never / Less / As I listen / More** | the genre's share in §3.3 × 0 / 0.5 / 1 / 2 |
 | **Decades** | the decades you play, each Never / Less / As I listen / More | the same, for decades: a decade's seeds dealt that many times as often (Never: none) |
-| **Artists** | from each pick's "Because you play X": **More from X** / **Never start from X**; listed here to remove | More: X always among the seeds; Never: X never a seed (a "Not for me" on a pick is unchanged: that artist is never suggested) |
+| **Artists** | from each pick's "Because you play X": **More from X** / **Never start from X**; listed here to remove | More: X always among the seeds; Never: X never a seed, for radio's new artist discovery too (2.1.1-t82; a "Not for me" on a pick is unchanged: that artist is never suggested) |
 
 **Reset to "As I listen"** puts every control back. A change rebuilds today's picks, as Rebuild does. Three- and
 four-way chips rather than sliders for genres and decades: ten sliders do not fit a phone's width, and they promise

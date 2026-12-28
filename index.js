@@ -426,12 +426,13 @@ const zoneLive = createZoneLive({
       recordNpSample(z);   // /api/debug/zone-dump; no-op unless the track changed
       away.handover.pending.changed(z);
       desktopRadio.observe(z);
-      handleRadioZone(z); scrobbleUpdate(z);
+      scrobbleUpdate(z); handleRadioZone(z);   // the song just over counted first: radio's picks and its discovery read it
       continueListening().observe(z); phoneStartup.changed();
       eventsHub?.pushZone(z.zone_id);
       // Warm the NEXT track's waveform while this one plays (gated on the track changing inside wfPrefetchNext).
       wfPrefetchNext(z).catch(() => { /* best effort; the endpoint retries */ });
     },
+    ticked(z) { zoneTicked(z); },   // its position alone moved: what is heard is added up from it
     removed(zid) { zoneGone(zid); eventsHub?.pushZone(zid); },
   },
 });
@@ -967,16 +968,8 @@ let _radioMemory = null;
 function radioMemory() {
   if (_radioMemory) return _radioMemory;
   const file = path.join(LABELS_DB_DIR, "radio-played.json");
-  _radioMemory = require("./lib/radio-memory").createRadioMemory({
-    windowMs: 365 * tuning.DAY,
-    load: () => {
-      try {
-        const j = JSON.parse(fs.readFileSync(file, "utf8"));
-        return j && j.v === 1 ? (Array.isArray(j.recent) ? j : j.played) : null;
-      } catch { return null; } // A missing or unreadable history starts empty.
-    },
-    save: (played, recent) => writeJsonAtomic(file, { v: 1, played, recent }, "[radio]"),
-  });
+  _radioMemory = require("./lib/radio-memory").fileRadioMemory({ windowMs: 365 * tuning.DAY,
+    read: () => fs.readFileSync(file, "utf8"), write: (data) => writeJsonAtomic(file, data, "[radio]") });
   return _radioMemory;
 }
 // albumKey() is null for a title that reduces to nothing (all CJK, all
@@ -2020,7 +2013,7 @@ const listening = createListening({
   state: scrobbleState, history: zoneHistory, historyEntry, pushHistory,
   zoneName: (zid) => (zones[zid] && zones[zid].display_name) || zid,
   changed: () => playsChanged(), albumPlayed: (title, p) => listenLaterNoticePlay(title, p), whose: profiles.whose, playing: profiles.playing,
-  log: (msg) => console.log(msg), debug: (msg) => { if (DEBUG) console.log(msg); },
+  playingOut: (z, song) => phoneDevices().playingOut(z, zones, song), log: (msg) => console.log(msg), debug: (msg) => { if (DEBUG) console.log(msg); },
 });
 // Smart Picks. Declared here with the rest so they exist (as undefined) before
 // openLabelsDb runs — a bare assignment below a later `let` is the startup
@@ -10911,11 +10904,10 @@ const albumDiscovery = require("./lib/radio-discovery").createDiscovery({
   blocks: () => loadPersistedSettings().radioBlocks || [], save: radioBlocks => savePersistedSettings({ radioBlocks }),
   key: radioAlbumKey, memory: radioMemory, tune: radioMix.read, zone: id => zones[id],
   profile: id => profiles.picksOf(profiles.whose(id) || GUEST), ready: () => albumIndex.albums.length && roonDirect.active() && smartPicksServiceReady(),
-  seeds: p => smartSeedsFor(new Set(), smartTune(p), p).seeds.filter(s => s.via !== "owned"), mbid: fetchArtistMbid, similar: smartSimilarRows, cachedSeed: name => artistMbid.cached(name) !== undefined,
-  flagged: require("./lib/radio-ai").artistScreen({ get: smartCacheGet, put: smartCacheSet, read: async id => {
-    await mbWait();
-    return httpJson("https://musicbrainz.org/ws/2/artist/" + encodeURIComponent(id) + "?inc=tags&fmt=json", { "User-Agent": MB_USER_AGENT }, 12000);
-  } }),
+  seeds: require("./lib/radio-seeds").createSeeds({ canon: canonArtist, library: linkableArtistSet, smart: p => smartSeedsFor(new Set(), smartTune(p), p).seeds,
+    never: p => new Set(smartTune(p).never.map(a => a.canon)),
+    played: (p, since, limit) => newRel.playedArtists(listening.playedArtistRows(since, profiles.who(p)), { split: shareLinks.primaryArtist, limit }) }), mbid: fetchArtistMbid, similar: smartSimilarRows, cachedSeed: name => artistMbid.cached(name) !== undefined,
+  flagged: require("./lib/radio-ai").artistScreen({ get: smartCacheGet, put: smartCacheSet, read: artistMbid.tags }),
   canon: canonArtist, excluded: smartBlockedSet, library: linkableArtistSet, resolve: name => pickAlbums.find(name, { radio: true }), room: () => roonDirect.finder?.room() ?? null,
   get: smartCacheGet, put: smartCacheSet, log: line => console.log(line),
   pool: async () => albumIndex.albums.length ? albumIndex.albums : (await pickRandomAlbums(1)).albums,
@@ -11087,7 +11079,6 @@ function handleRadioZone(z, isInitial, allowPlay) {
   zonePrevState[zid] = z.state;
 }
 
-// ---------------------------------------------------------------------------
 // Plays: every zone push recorded, and what counts as a play (lib/listening/, moved out of here in 2.0.6-t20).
 // ---------------------------------------------------------------------------
 // A library album's identity for its plays (lib/listening/listening.js).
@@ -11098,6 +11089,7 @@ function libraryVersionNow() { return albumIndex.builtAt; }
 // A play was recorded or finished, or an album played: Recently played, Not played and the play sorts all read them.
 function playsChanged() { playsVersion++; }
 function scrobbleUpdate(z) { listening.update(z); }
+function zoneTicked(z) { desktopRadio.moved(z); listening.update(z); }
 // A zone gone, or the Core: what was playing there is over, and counted as far as it was heard.
 function scrobbleZoneGone(zid) { listening.zoneGone(zid); profiles.forget(zid); }
 function scrobbleReset() { listening.reset(); }
