@@ -6,6 +6,17 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t84] — 2026-12-27
+
+- One module now decides every Play, Pause, skip and seek that Rouen sends Roon for a phone. Before, eleven places could each send their own, not knowing what another had just asked. That is how a second Play could leave a song paused while it opened (t75), and a seek just before Play could hang the phone's zone (t80).
+- One tap on Play reaches Roon as one Play, however slowly Roon opens the song. A second Play while it opens waits, and is sent only if the first one never starts.
+- A Pause cancels a Play wherever it is. If Roon starts that Play anyway, Rouen pauses it again. Pause all does the same.
+- Stall recovery, a saved queue and Random Album Radio no longer override what you just pressed.
+- The log numbers each command and says who asked for it and how it ended.
+- A server release now waits for every test and check. Since 2026-12-15 it had run a short list with 2 of the 15 phone test files. The class of error: a check that stopped running without anything failing.
+- The tests now include Roon misbehaving as it did in the shared logs: empty and cut-off songs, slow opens, repeated stops, and a zone that hangs. The file size limit covers the Android app's code too.
+- The Android app is unchanged and needs no update.
+
 ## [2.1.1-t83] — 2026-12-27
 
 - Android could repeat the first few seconds after resuming from cache. When the phone reconnected just as a stream opened, the server omitted its position of zero. The phone now gets that position so it can match the live stream to what you already heard.

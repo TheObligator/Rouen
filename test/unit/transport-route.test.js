@@ -74,25 +74,29 @@ test("THE one for the owner's rule: sent, not seen — play, pause, stop, volume
   assert.deepEqual([...SAFE].sort(), ["mute", "pause", "play", "settings", "stop", "volume"]);
 });
 
-test("phone Play goes out once while Roon is still opening a suspended stream", async () => {
+test("an owner of the zone decides what is sent again, and what is no longer to be sent at all", async () => {
   const why = "The zone didn't show it within 3 s.";
-  const slow = rig({ native: { seen: false, why } });
-  const play = (t, cb) => t.control("phone", "play", cb, "phone");
-  const result = await slow.call(play);
-  assert.deepEqual(slow.asked, [["command", "phone", "play"]]);
-  assert.deepEqual(slow.official, []);
-  assert.deepEqual(result, { err: null, via: { via: "roon", why } });
-
-  // A verified later retry from the phone is a new request.
-  await slow.call(play);
-  assert.equal(slow.asked.length, 2);
-  assert.deepEqual(slow.official, []);
-  await slow.call((t, cb) => t.control("phone", "pause", cb, "phone"));
-  assert.deepEqual(slow.official, [["control", "phone", "pause"]]);
-
-  const offline = rig({ native: { notSent: "Native mode is off." } });
-  assert.equal((await offline.call(play)).err, null);
-  assert.deepEqual(offline.official, [["control", "phone", "play"]]);
+  const by = (wanted, again) => ({ wanted: () => wanted, again: () => again });
+  // Sent and not seen: again only if it says so, and told apart from a refusal.
+  for (const op of ["play", "pause"]) {
+    const once = rig({ native: { seen: false, why } });
+    const r = await once.call((t, cb) => t.control("phone", op, cb, by(true, false)));
+    assert.deepEqual(once.official, []);
+    assert.match(r.err, /didn't send it again/);
+    assert.deepEqual(r.via, { via: "roon", unseen: why });
+    const again = rig({ native: { seen: false, why } });
+    assert.equal((await again.call((t, cb) => t.control("phone", op, cb, by(true, true)))).err, null);
+    assert.deepEqual(again.official, [["control", "phone", op]]);
+  }
+  // Not sent, and overtaken while it waited: the official API doesn't get it either.
+  for (const native of [{ notSent: "Its turn didn't come." }, "throw"]) {
+    const late = rig({ native });
+    assert.deepEqual(await late.call((t, cb) => t.control("phone", "play", cb, by(false, false))),
+      { err: null, via: { via: "roon", why: "A newer control followed it." } });
+    assert.deepEqual(late.official, []);
+    await late.call((t, cb) => t.seek("phone", "absolute", 5, cb, by(true, false)));
+    assert.deepEqual(late.official, [["seek", "phone", "absolute", 5]]);
+  }
 });
 
 test("not paired: said, nothing sent", async () => {

@@ -621,6 +621,54 @@ A phone that plays a few seconds and moves on is diagnosed from the trail, not g
 - `seek` takes absolute seconds, rounded and bounded to the track. Roon must allow seeking and report a duration.
   `shuffle` takes a boolean. `loop` takes `disabled`, `loop` or `loop_one`.
 
+### 4.10.1 One owner for the phone's commands (2.1.1-t84)
+
+The owner, 2026-12-27, after the resume builds of t66 to t83: "start with the safety net and Roon command owner stages".
+Eleven places could send Roon a Play, Pause, skip or seek for a phone's zone, each alone and two of them with a repeat of
+their own. A repeated Play (t75) and a seek just before Play (t80) both came from one of them not knowing what another had
+asked. `lib/phone/commands.js` is now the only way. It stands in front of the native-first transport (native-remote.md
+§14.3) with the same calls, so the page, the phone's buttons, stall recovery (§4.9), a cut-off song's continuation, a saved
+queue, the queue's handover and Random Album Radio all pass through it. It decides by the zone, not by who asks: any zone
+with a phone in it, grouped or not, is owned. Every other zone goes straight on, unchanged.
+
+- **A number and a reason.** Each command is logged with both, and with how it ended: `#12 play on Rouen Pixel (phone
+  button)`, then `#12 play: playing after 1745 ms`. Reasons: phone button, web page, queue handover, radio album skipped,
+  stall recovery, cut-off song, saved position, Random Album Radio. The last four are automatic.
+- **One in flight on a zone.** It holds the zone until Roon shows it or 8 seconds pass.
+  - A person's newer command takes over at once. A Pause never waits behind anything. Two taps on Next are two skips.
+  - A handover's pause counts as a person's: it follows arriving home or leaving.
+  - An automatic one never takes over. It waits when what is in flight is a Play it can follow. It is dropped when a Pause,
+    a skip or a seek has made it stale, when the song changes while it waits (Radio's Play is for whatever is queued, so
+    not that one), and when a newer command arrives. A seek that waited for a Play is dropped if the zone never played: a
+    seek at a zone that hangs is t80's fault again. A dropped recovery keeps its one retry.
+  - The page and the phone are not shown an error for a command that a newer one overtook.
+- **A Play joins a Play.** Asked again while the first is opening, Roon is sent nothing more. A Play that Roon was sent and
+  does not show playing is answered as sent and stays held, by the private protocol after 3 seconds and by the official
+  API at once: the slowest opening in the owner's logs took 6.2 seconds. It is let go when Roon shows it playing, when
+  Roon shows it loading and then paused (given up), or after 8 seconds.
+  - The app asks again by itself about 5 seconds after a Play that opened no live stream, or 12 when the answer was lost.
+    So a person's or the app's Play that joined one already answered is kept: if the first is let go without the zone
+    playing, on the same song and with nothing newer asked, it is sent then, once. Automatic Plays that join are not kept.
+- **A Pause or Stop cancels a Play**, at any stage: while the position is corrected first, while it waits its turn on the
+  private protocol, and before the fallback to the official API. It also stops a saved queue being restored there. Pause
+  all, and a new queue put on the zone, cancel what is on its way in the same way. The routes that put one on are
+  `PLAY_ROUTES` (`lib/profiles/routes.js`), the shortcuts, and Radio's album skip.
+- **The only repeats** are of a Pause or a Stop, once each, while it is still the newest:
+  - sent and not shown within 3 seconds: again, through the official API;
+  - Roon starts the Play it had just cancelled: again. While a stream opens Roon shows the zone paused all along, so seeing
+    it paused proves nothing. Any Pause, or Pause all, within 8 seconds of a Play that has not been seen playing watches
+    for this, whatever was asked between. Another song starting is not that Play and is left alone. The same song's Play
+    pressed in Roon's own app in those seconds is paused too, once.
+  - A Play, a skip and a seek are never repeated by Rouen. After a definite refusal whoever asked may ask again: the saved
+    queue once, on `SeekNotAllowed`, and Radio as `radioResumeMaxTries` allows. That is a new command, under these rules.
+- **The position first, then Play** (t78, t80): still only for a drift of 2 seconds or more, and still for 1.5 seconds at
+  most. The correction and its Play are one command, dropped together if the phone, the song or the position changes.
+- **Play/pause** is sent as the one it means. A Play on its way counts as playing, as the page and the phone show it.
+
+Not here: volume, shuffle and repeat (they undo nothing), and what the phone itself does with its cached audio. The phone
+app is unchanged and needs no update. Tests: `test/unit/phone-commands.test.js`, against the Roon of
+`test/lib/fake-roon-zone.js`; the wiring in `test/static/phone-command-owner.test.js`.
+
 ### 4.11 Streaming and download settings (v1.9.72-t9)
 
 The owner, 2026-10-29: "Also add to Rouen settings for downloads and streaming quality like Mandarin". Mandarin keeps

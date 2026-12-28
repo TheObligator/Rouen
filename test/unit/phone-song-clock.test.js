@@ -6,6 +6,7 @@ const { createDevices } = require("../../lib/phone/devices");
 const { mountPhone, phoneNow } = require("../../lib/phone/routes");
 const { createContinue } = require("../../lib/continue-listening");
 const { startup } = require("../../lib/phone/start");
+const { createPhoneCommands } = require("../../lib/phone/commands");
 
 const id = "a".repeat(32), link = "b".repeat(32);
 const song = { three_line: { line1: "The City", line2: "The 1975", line3: "Deluxe" },
@@ -33,13 +34,16 @@ function fixture(t) {
       { end: 499000, early: false, ...clock }, zones.map);
   }
   const actions = [], handlers = {};
-  const media = { settings: () => ({}), transport: { seek: (z, mode, seconds, done) => {
-    actions.push([z, mode, seconds]);
-    handlers.finish = done;
-  } } };
+  // The owner of the phone's commands as index.js has it, on a transport that only records.
+  const transport = createPhoneCommands({ control(z, op, done) { actions.push([z, op]); done(null); },
+    seek(z, mode, seconds, done) {
+      actions.push([z, mode, seconds]);
+      handlers.finish = done;
+    } }, { zones: () => zones.map, isPhone: () => true, log() {} });
+  const media = { settings: () => ({}), transport };
   mountPhone({ get() {}, post(path, fn) { handlers[path] = fn; } }, {
     devices, zones: () => zones.map, media,
-    control(z, op, done) { actions.push([z, op]); done(null); },
+    control: (z, op, done, fix) => transport.control(z, op, done, "phone", fix),
   });
   function control(op) {
     const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };

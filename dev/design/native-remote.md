@@ -1765,9 +1765,9 @@ One zone, **Stereo Fives** (a Sonos Five, `EndpointType` 10 Sonos, `VolumeContro
    from the official zone as today (it is right); they move native in a later build, once §14.2's stale-default
    problem is solved and proven.
 2. **When a native control isn't seen to take, the safe ones are sent again through the official API**: play,
-   pause, stop, volume, mute, shuffle, repeat, Radio. From 2.1.1-t75, phone Play falls back only if the native
-   request was never sent. Roon can report paused while opening a suspended stream and finish paused if a second
-   Play arrives during the open. Android checks the session and queue before retrying a cached resume.
+   pause, stop, volume, mute, shuffle, repeat, Radio. On a zone with a phone in it the phone's command owner decides instead
+   (2.1.1-t84, android-app.md §4.10.1): there only a pause or a stop goes again. Since 2.1.1-t75 a Play does not:
+   Roon can report paused while opening a suspended stream and finish paused if a second Play arrives during the open.
    **Next, previous and seek are only
    said**, never sent again, so a slow server can't skip two tracks. The play/pause *toggle* and a *relative* volume
    step are said only, too (this design's reading of the owner's rule, found while building and in review: sent

@@ -11,7 +11,7 @@ added to `package.json` — no new dependency, no new devDependency, no framewor
 ## Running
 
 Since v1.9.8 `npm test` runs `./test/run.sh`, and CI (`.github/workflows/checks.yml`) runs it
-on every branch push and pull request — the test image and the release need it green. The lint,
+on every push to `obligator` — the server release needs it green. The lint,
 type and file-length gates are separate: see `dev/quality.md`.
 
 ```bash
@@ -32,7 +32,7 @@ node --test test/unit/credits.test.js
 > `node --test <directory>` is **not** supported on every Node 22 build — it tries to
 > `require()` the directory. `run.sh` expands each suite to explicit files instead.
 
-Current state: **291 tests, all passing** (static 22, unit 157, dom 112).
+CI prints the current count.
 
 ---
 
@@ -91,6 +91,12 @@ for less benefit than (b).
 ---
 
 ## What is covered
+
+### The phone's zone, and a Roon that misbehaves
+
+`phone-commands.test.js` and `phone-misbehaviour.test.js` run against `test/lib/fake-roon-zone.js`,
+`test/lib/fake-squeeze-core.js` and the replayed logs of `test/fixtures/phone-logs/`. What each can do wrong, and the rule
+for adding to them, is in `dev/quality.md`, "The phone's tests".
 
 ### `test/unit/` — pure logic that has already caused bugs
 

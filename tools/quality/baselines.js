@@ -4,14 +4,18 @@
 // ---------------------------------------------------------------------------
 // Baseline guard (dev/quality.md, "Moving a baseline").
 //
-// The three baselines — file length, @ts-check exemptions and ESLint
-// suppressions — may only shrink. Each gate enforces that against the code,
+// The four baselines — file length, Kotlin file length, @ts-check exemptions
+// and ESLint suppressions — may only shrink. Each gate enforces that against the code,
 // but not against an edit to the baseline itself: a number raised by hand and
 // then "ratcheted", a file name added to the exemption list, or
 // `eslint --suppress-all` all left their gate green. This compares each
 // baseline with the one on the branch this work started from (the merge-base
 // with origin/dev, or with a pull request's base branch) and fails if any
 // allowance rose or appeared.
+//
+// A length baseline newer than that commit (Kotlin's, 2.1.1-t84) is compared
+// with the one it came in as, and could only come in recording files at the
+// size they already were.
 //
 //   node tools/quality/baselines.js          compare with origin/dev
 //   BASELINE_BASE=<ref> node …               compare with another ref
@@ -20,10 +24,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { countLines } = require("./length");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const FILES = {
   length: "tools/quality/length-baseline.json",
+  kotlin: "tools/quality/kotlin-length-baseline.json",
   ts: "tools/quality/ts-baseline.json",
   lint: "tools/lint/eslint-suppressions.json",
 };
@@ -32,7 +38,7 @@ const FILES = {
  * @typedef {Record<string, number>} LengthBaseline
  * @typedef {string[]} TsBaseline
  * @typedef {Record<string, Record<string, {count: number}>>} LintBaseline
- * @typedef {{length: LengthBaseline, ts: TsBaseline, lint: LintBaseline}} Baselines
+ * @typedef {{length: LengthBaseline, kotlin: LengthBaseline, ts: TsBaseline, lint: LintBaseline}} Baselines
  */
 
 /**
@@ -44,10 +50,12 @@ const FILES = {
  */
 function judge(base, head) {
   const failures = [];
-  for (const [file, n] of Object.entries(head.length)) {
-    const was = base.length[file];
-    if (was === undefined) failures.push(`${FILES.length}: ${file} was added (${n} lines). A new file must be under the limit, not baselined.`);
-    else if (n > was) failures.push(`${FILES.length}: ${file} raised from ${was} to ${n}. The allowance may only shrink.`);
+  for (const kind of /** @type {const} */ (["length", "kotlin"])) {
+    for (const [file, n] of Object.entries(head[kind])) {
+      const was = base[kind][file];
+      if (was === undefined) failures.push(`${FILES[kind]}: ${file} was added (${n} lines). A new file must be under the limit, not baselined.`);
+      else if (n > was) failures.push(`${FILES[kind]}: ${file} raised from ${was} to ${n}. The allowance may only shrink.`);
+    }
   }
   const wasExempt = new Set(base.ts);
   for (const file of head.ts) {
@@ -62,9 +70,10 @@ function judge(base, head) {
   return failures;
 }
 
-/** @param {string[]} args */
-function git(args) {
-  return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+/** @param {string[]} args @param {boolean} [trim] */
+function git(args, trim = true) {
+  const out = execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26 });
+  return trim ? out.trim() : out;
 }
 
 /** @param {string} ref */
@@ -99,6 +108,44 @@ function atCommit(commit, file, empty) {
   return JSON.parse(text);
 }
 
+/**
+ * What a length baseline added after the base commit may allow: each entry as
+ * it came in, and never more than the file already measured just before. So
+ * bringing a new kind of file under the limit cannot smuggle in an allowance.
+ * @param {string} file  the baseline
+ * @returns {LengthBaseline}
+ */
+function cameInAs(file) {
+  const added = git(["log", "--diff-filter=A", "--format=%H", "--", file]).split("\n").filter(Boolean).pop();
+  const entries = added ? atCommit(added, file, {}) : now(file);
+  const before = added ? `${added}^` : "HEAD";
+  /** @type {LengthBaseline} */
+  const allowed = {};
+  for (const [name, n] of Object.entries(entries)) {
+    let text;
+    try {
+      text = git(["show", `${before}:${name}`], false);
+    } catch (e) {
+      // Safe to swallow: a file that did not exist before the baseline gets no
+      // allowance, so its entry is reported as added.
+      continue;
+    }
+    allowed[name] = Math.min(/** @type {number} */ (n), countLines(text));
+  }
+  return allowed;
+}
+
+/** @param {string} commit @param {string} file */
+function existsAt(commit, file) {
+  try {
+    git(["cat-file", "-e", `${commit}:${file}`]);
+    return true;
+  } catch (e) {
+    // Safe to swallow: git answers a missing path with an error, and "not there" is the answer.
+    return false;
+  }
+}
+
 /** @param {string} file */
 function now(file) {
   return JSON.parse(fs.readFileSync(path.join(ROOT, file), "utf8"));
@@ -121,10 +168,11 @@ function main() {
   }
   const base = {
     length: atCommit(commit, FILES.length, {}),
+    kotlin: existsAt(commit, FILES.kotlin) ? atCommit(commit, FILES.kotlin, {}) : cameInAs(FILES.kotlin),
     ts: atCommit(commit, FILES.ts, []),
     lint: atCommit(commit, FILES.lint, {}),
   };
-  const head = { length: now(FILES.length), ts: now(FILES.ts), lint: now(FILES.lint) };
+  const head = { length: now(FILES.length), kotlin: now(FILES.kotlin), ts: now(FILES.ts), lint: now(FILES.lint) };
   const failures = judge(base, head);
   if (failures.length) {
     for (const f of failures) console.error(`[FAIL] ${f}`);

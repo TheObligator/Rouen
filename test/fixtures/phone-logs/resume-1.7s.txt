@@ -1,0 +1,9 @@
+# 2.1.1-t78, 2026-12-26. A resume after five minutes: Roon stops the old stream twice, then opens the new one.
+0 Pause reason=1 state=3
+8 Phone sending pause to Roon
+110 Worker pause
+5131 Worker stop
+314000 play open=false ready=true reserve=154700 preview=true checking=true
+315518 Worker stop
+315674 Worker stop
+315745 Worker open

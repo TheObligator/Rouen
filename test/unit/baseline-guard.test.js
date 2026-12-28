@@ -16,8 +16,8 @@ const guard = require("../../tools/quality/baselines.js");
 const ROOT = path.resolve(__dirname, "..", "..");
 const SCRIPT = path.join(ROOT, "tools/quality/baselines.js");
 
-/** @param {Partial<{length: object, ts: string[], lint: object}>} b */
-const B = (b) => ({ length: {}, ts: [], lint: {}, ...b });
+/** @param {Partial<{length: object, kotlin: object, ts: string[], lint: object}>} b */
+const B = (b) => ({ length: {}, kotlin: {}, ts: [], lint: {}, ...b });
 
 test("unchanged baselines pass", () => {
   const b = B({ length: { "index.js": 20301 }, ts: ["index.js"], lint: { "index.js": { "no-empty": { count: 10 } } } });
@@ -41,6 +41,43 @@ test("length: an added entry fails", () => {
 test("length: a shrunk or removed entry passes", () => {
   const base = B({ length: { "index.js": 20301, "public/app.js": 19300 } });
   assert.deepEqual(guard.judge(base, B({ length: { "index.js": 20000 } })), []);
+});
+
+test("Kotlin: its allowances are held to the same rule, and named by their own file", () => {
+  const f = guard.judge(B({ kotlin: { "PlayerService.kt": 1812 } }), B({ kotlin: { "PlayerService.kt": 1900, "New.kt": 600 } }));
+  assert.equal(f.length, 2);
+  assert.match(f[0], /kotlin-length-baseline\.json: PlayerService\.kt raised from 1812 to 1900/);
+  assert.match(f[1], /kotlin-length-baseline\.json: New\.kt was added/);
+});
+
+test("a length baseline newer than the base may only record what the files already measured", (t) => {
+  // A repository of its own, so the history is the test's: a big file, then the baseline that lists it.
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "baseline-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, BASELINE_BASE: "start", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  for (const k of Object.keys(env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE|PREFIX)$/.test(k)) delete env[k];
+  const git = (...a) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd: dir, encoding: "utf8", env });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const write = (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
+  const allow = (n) => write(guard.FILES.kotlin, JSON.stringify({ "Big.kt": n }));
+  const run = () => spawnSync(process.execPath, [path.join(dir, "tools/quality/baselines.js")], { cwd: dir, encoding: "utf8", env });
+  for (const f of ["baselines.js", "length.js"]) write("tools/quality/" + f, fs.readFileSync(path.join(ROOT, "tools/quality", f), "utf8"));
+  write(guard.FILES.length, "{}"); write(guard.FILES.ts, "[]"); write(guard.FILES.lint, "{}");
+  write("Big.kt", "x\n".repeat(600));
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "start"); git("tag", "start");
+
+  allow(601);
+  assert.match(run().stderr, /Big\.kt raised from 600 to 601/, "before it is committed");
+  allow(600);
+  assert.equal(run().status, 0, run().stderr);
+  git("add", "."); git("commit", "-qm", "the baseline");
+  assert.equal(run().status, 0, run().stderr);
+  // Later, with the base still before the baseline: the file grew and the allowance with it.
+  write("Big.kt", "x\n".repeat(700)); allow(700);
+  git("add", "."); git("commit", "-qm", "grown");
+  assert.match(run().stderr, /Big\.kt raised from 600 to 700/);
 });
 
 test("@ts-check: a module added to the exemptions fails", () => {
@@ -85,7 +122,7 @@ test("every failure is reported, not just the first", () => {
 
 test("the real baselines are in the shapes the guard reads", () => {
   const read = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, f), "utf8"));
-  const real = { length: read(guard.FILES.length), ts: read(guard.FILES.ts), lint: read(guard.FILES.lint) };
+  const real = { length: read(guard.FILES.length), kotlin: read(guard.FILES.kotlin), ts: read(guard.FILES.ts), lint: read(guard.FILES.lint) };
   assert.ok(Object.keys(real.length).length > 0 && real.ts.length > 0 && Object.keys(real.lint).length > 0);
   for (const rules of Object.values(real.lint)) {
     for (const r of Object.values(rules)) assert.equal(typeof r.count, "number");
@@ -109,8 +146,10 @@ test("the guard is part of the gates and CI gives it history to compare with", (
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.match(pkg.scripts.gates, /npm run baselines/);
   assert.equal(pkg.scripts.baselines, "node tools/quality/baselines.js");
-  const checks = fs.readFileSync(path.join(ROOT, ".github/upstream-workflows/checks.yml"), "utf8");
-  const gatesJob = checks.slice(checks.indexOf("  gates:"), checks.indexOf("  tests:"));
-  assert.match(gatesJob, /fetch-depth: 0/);
-  assert.match(gatesJob, /run: npm run baselines/);
+  for (const dir of ["workflows", "upstream-workflows"]) {
+    const checks = fs.readFileSync(path.join(ROOT, ".github", dir, "checks.yml"), "utf8");
+    const gatesJob = checks.slice(checks.indexOf("  gates:"), checks.indexOf("  tests:"));
+    assert.match(gatesJob, /fetch-depth: 0/, dir);
+    assert.match(gatesJob, /npm run baselines/, dir);
+  }
 });

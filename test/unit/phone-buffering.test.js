@@ -8,21 +8,12 @@ const path = require("node:path");
 const { createPhonePlayer } = require("../../lib/phone/player");
 const { createSession } = require("../../lib/phone/session");
 const { createStallRecovery } = require("../../lib/phone/stall");
-const { strm, createFakeCore } = require("../lib/fake-squeeze-core");
+const { strm, flac, createFakeCore } = require("../lib/fake-squeeze-core");
 const { fakeSpawn } = require("../lib/fake-ffmpeg");
 
 const ID = "0123456789abcdef0123456789abcdef";
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const req = (p, port) => strm({ format: "f", threshold: 1, port, request: "GET " + p + " HTTP/1.0\r\n\r\n" });
-
-function flac(rate, bits, ms) {
-  const h = Buffer.alloc(42);
-  h.write("fLaC", 0, "latin1");
-  h[4] = 0x80; h.writeUIntBE(34, 5, 3);
-  const s = h.subarray(8);
-  s[10] = rate >> 12; s[11] = (rate >> 4) & 0xff; s[12] = ((rate & 0x0f) << 4) | (1 << 1) | ((bits - 1) >> 4); s[13] = ((bits - 1) & 0x0f) << 4;
-  return Buffer.concat([h, Buffer.alloc(384 * ms - 42, 1)]);
-}
 
 async function setup(t, bodies, quality = "opus", options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phone-buf-"));

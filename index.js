@@ -138,6 +138,7 @@ const { mountAlbumCredits } = require("./lib/routes/album-credits");
 const { mountArtists } = require("./lib/routes/artists");
 const { mountZoneReads, zoneSettings } = require("./lib/routes/zones");
 const { createNativeFirst, mountTransport } = require("./lib/routes/transport");
+const { createPhoneCommands } = require("./lib/phone/commands");
 const { mountZoneSettings } = require("./lib/routes/zone-settings");
 const { mountAllZones } = require("./lib/routes/all-zones");
 const { mountShareSettings, enabledServices, enabledReviews } = require("./lib/routes/share-settings");
@@ -173,7 +174,7 @@ const AK = require("./lib/albumkeys");
 // built-in application credentials can actually sign with. See lib/qobuz-oauth.js
 // for why the ordinary username/password login can never produce one.
 const QOA = require("./lib/qobuz-oauth");
-const { radioDecision, radioResumeDecision, radioQueueFloor,
+const { radioDecision, radioQueueFloor,
         radioToTurnOff } = require("./lib/radio");
 const { createRadioGate } = require("./lib/radio-gate");
 const { historyEntry, pushHistory, recentHistory, sendOrderFor } = require("./lib/queue-history");
@@ -416,7 +417,7 @@ const zoneLive = createZoneLive({
       desktopRadio.observe(z, true);
       handleRadioZone(z, true); // isInitial=true: never auto-start on a zone first seen
       scrobbleUpdate(z);
-      continueListening().observe(z); phoneStartup.changed();
+      continueListening().observe(z); transportFirst().observe(z); phoneStartup.changed();
       eventsHub?.pushZone(z.zone_id);
     },
     changed(z) {
@@ -427,7 +428,7 @@ const zoneLive = createZoneLive({
       away.handover.pending.changed(z);
       desktopRadio.observe(z);
       scrobbleUpdate(z); handleRadioZone(z);   // the song just over counted first: radio's picks and its discovery read it
-      continueListening().observe(z); phoneStartup.changed();
+      continueListening().observe(z); transportFirst().observe(z); phoneStartup.changed();
       eventsHub?.pushZone(z.zone_id);
       // Warm the NEXT track's waveform while this one plays (gated on the track changing inside wfPrefetchNext).
       wfPrefetchNext(z).catch(() => { /* best effort; the endpoint retries */ });
@@ -6276,7 +6277,8 @@ app.use(express.json({ limit: "1mb" }));
 app.use(choices.guard);
 const phoneStartup = require("./lib/phone/start").startup({
   lookup:id => phoneDevices().zoneFor(id,zones), current:(id,link) => !phoneDevices().superseded(id,link),
-  preview:id => continueListening().preview(profiles.viewer()?.id,id), cancel:id => continueListening().cancel(id), play:id => away.handover.explicitPlay(id) });
+  preview:id => continueListening().preview(profiles.viewer()?.id,id), cancel:id => continueListening().cancel(id), play:id => away.handover.explicitPlay(id),
+  queued:id => transportFirst().newQueue(id), pausingAll:() => transportFirst().pausingAll() });
 app.use(profiles.middleware, phoneStartup.middleware, profiles.playStarts);
 app.use(radioPlays);
 // Every debug answer withheld before any route is mounted (lib/roon-direct/withhold.js, v1.9.70-t9): a probe's walk
@@ -10914,7 +10916,8 @@ const albumDiscovery = require("./lib/radio-discovery").createDiscovery({
   find: findSharedAlbum, recent: cutoff => labelsDb ? playedAlbumKeysSince(cutoff) : new Set(),
   genres: albumGenresBest, listenKey, queue: peekQueueRaw, active: id => radioZones.has(id),
   marks: roonDirect.marks, playAlbumByOffset, append: id => radioTopUp(id, "queue", true), remove: (zoneId, ids) => roonDirect.queueEdit?.edit({ zoneId, action: "remove", ids }),
-  transport: () => core.services.RoonApiTransport, byImage: (image, title) => albumIndex.albums.find(a => a.image_key === image && a.title === title),
+  transport: () => ({ play_from_here: (id, ...a) => { transportFirst().newQueue(id); core.services.RoonApiTransport.play_from_here(id, ...a); },
+    control: (id, op, done) => transportFirst().control(id, op, done, "skip") }), byImage: (image, title) => albumIndex.albums.find(a => a.image_key === image && a.title === title),
 });
 albumDiscovery.routes(app);
 
@@ -10977,6 +10980,9 @@ async function radioTopUp(zoneId, mode, explicit = false) {
   }
 }
 
+const resumeStranded = require("./lib/radio-resume").createRadioResume({ recheck: zid => radioGate.recheck(zid),
+  play: (zid, done) => transportFirst().control(zid, "play", done, "radio") });
+
 function handleRadioZone(z, isInitial, allowPlay) {
   if (!z || !radioZones.has(z.zone_id) || radioTransfer.pending(z.zone_id) || desktopRadio.waiting(z.zone_id) || recovery.busy(z.zone_id)) return;
 
@@ -11037,32 +11043,8 @@ function handleRadioZone(z, isInitial, allowPlay) {
     st.playAuthorized = true;
   }
 
-  // Did our append land in a queue Roon had already stopped? Then finish what
-  // we started — resume the queue, never replace it. Never on a reconnect
-  // snapshot: `isInitial` means these are zones as they already were, and
-  // starting music on the strength of a state we did not witness happen is
-  // exactly what that flag exists to prevent.
-  if (!isInitial && radioResumeDecision(z, true, st)) {
-    st.resumed = true;
-    st.resumeTries++;
-    console.log("[radio] resume -> " + zid + " (our append landed on a stopped zone, remaining=" +
-                z.queue_items_remaining + ", try " + st.resumeTries + ")");
-    const failed = (why) => {
-      console.error("[radio] resume failed -> " + zid + ": " + why);
-      // A transient refusal must not be terminal — that would leave exactly
-      // the silent-zone-with-a-full-queue this verb exists to clear.
-      // radioResumeMaxTries bounds the retries.
-      st.resumed = false;
-      radioGate.recheck(zid);
-    };
-    try {
-      transportFirst().control(zid, "play", (err) => {   // native first (§19.24)
-        if (err) failed(typeof err === "string" ? err : JSON.stringify(err));
-      });
-    } catch (e) {
-      failed(e.message);
-    }
-  }
+  // Did our append land in a queue Roon had already stopped? Then finish what we started (lib/radio-resume.js).
+  if (!isInitial) resumeStranded(z, st);
 
   const decision = radioDecision(z, true);
   if (decision === "queue") {
@@ -11452,7 +11434,9 @@ mountQueue(app, { core: () => core, native: () => roonDirect.queueRead, history:
 
 // Playing, seeking and volume (lib/routes/transport.js, moved out in v1.9.65): through your server itself with native
 // mode on, the official API otherwise and as the fallback (native-remote.md §14.3); /api/zone-settings below too.
-const nativeFirst = createNativeFirst({ official: () => (core ? core.services.RoonApiTransport : null), native: () => roonDirect.transport });
+// A phone's zone goes through the one owner of its commands (lib/phone/commands.js): nothing else may send to it.
+const nativeFirst = createPhoneCommands(createNativeFirst({ official: () => (core ? core.services.RoonApiTransport : null), native: () => roonDirect.transport }),
+  { zones: () => zones, isPhone: z => phoneDevices().containsPhone(z), paused: id => continueListening().cancel(id) });
 // Random Album Radio's own sends, written above it: native first as every transport control is (§19.24).
 function transportFirst() { return nativeFirst; }
 mountTransport(app, { connected: () => connection.reachable(), zones: () => zones, outputs: () => outputs, transport: nativeFirst });
@@ -11462,7 +11446,7 @@ const devicesFirst = createDevicesFirst({ official: () => (core ? core.services.
 function devicesTransferFirst() { return devicesFirst; }
 // Each phone has a Roon zone, with built-in Tailscale for use away from home (dev/design/android-app.md §4.10).
 const away = mountAway(app, { idleMs: () => core ? zoneLive.idleMs() : null, root: __dirname, port: PORT, version: pkg.version, ffmpeg: WFD.ffmpegPath, host: roonCoreHost,
-  zones: () => zones, control: (zoneId, op, done) => { if (op === "pause" || op === "stop") continueListening().cancel(zoneId); nativeFirst.control(zoneId, op, (err) => done(err || null), "phone"); },
+  zones: () => zones, control: (zoneId, op, done, why, fix) => nativeFirst.control(zoneId, op, (err) => done(err || null), why, fix),
   transfer: radioTransfer.transfer,
   media: { transport: nativeFirst, settings: zoneSettings, applyAccepted: applyAcceptedZoneSettings },
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
@@ -11483,7 +11467,7 @@ const recovery = require("./lib/continue-listening").createContinue({
   invoke: (a, index, t, id, kind, guard) => invokeTrackAction(a.offset, index, t.title, id, kind, null,
     {title:a.title, subtitle:a.subtitle}, guard),
   seek: (id, seconds) => new Promise((resolve, reject) => {
-    nativeFirst.seek(id, "absolute", seconds, err => err ? reject(new Error(typeof err === "string" ? err : err.message)) : resolve()); }),
+    nativeFirst.seek(id, "absolute", seconds, err => err ? reject(new Error(typeof err === "string" ? err : err.message)) : resolve(), "saved"); }),
 });
 setInterval(() => recovery.checkpoint(), 5000).unref();
 function continueListening() { return recovery; }

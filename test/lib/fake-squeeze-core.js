@@ -23,11 +23,27 @@ function strm(o) {
   return Buffer.concat([d, Buffer.from(o.request || "", "latin1")]);
 }
 
+/** A FLAC header (STREAMINFO, no length) and then `ms` of "sound" at Opus's 384 bytes a ms. */
+function flac(rate, bits, ms) {
+  const h = Buffer.alloc(42);
+  h.write("fLaC", 0, "latin1");
+  h[4] = 0x80; h.writeUIntBE(34, 5, 3);
+  const s = h.subarray(8);
+  s[10] = rate >> 12; s[11] = (rate >> 4) & 0xff; s[12] = ((rate & 0x0f) << 4) | (1 << 1) | ((bits - 1) >> 4); s[13] = ((bits - 1) & 0x0f) << 4;
+  return Buffer.concat([h, Buffer.alloc(Math.max(0, 384 * ms - 42), 1)]);
+}
+
 /** A server on a free port of its own; resolves with the port. */
 const listen = (server) => new Promise((resolve) => { server.listen(0, "127.0.0.1", () => resolve(server.address().port)); });
 
 /**
- * @param {Record<string, Buffer | { data: Buffer, hold: boolean }>} bodies  the audio for each request path
+ * What Roon has done to the owner's phone, on request (dev/quality.md, "The phone's tests"):
+ *   { data, hold: true }   the connection stays open and nothing more comes
+ *   { data, after: ms }    nothing at all for that long, then the audio: a slow open
+ *   { data, torn: true }   the connection breaks off instead of ending
+ *   an empty stream is flac(rate, bits, 0), a cut-off song a flac() shorter than the zone says
+ *   stops(times)           Roon's repeated stops, `times` ms apart
+ * @param {Record<string, Buffer | { data: Buffer, hold?: boolean, after?: number, torn?: boolean }>} bodies  the audio for each request path
  */
 async function createFakeCore(bodies) {
   /** Every player message, in order: { op, event (STAT's), payload }. */
@@ -65,7 +81,10 @@ async function createFakeCore(bodies) {
       const given = bodies[line.split(" ")[1]] || Buffer.alloc(0);
       const body = Buffer.isBuffer(given) ? given : given.data;
       const all = Buffer.concat([Buffer.from("HTTP/1.0 200 OK\r\nContent-Type: audio/L16\r\n\r\n", "latin1"), body]);
-      if (Buffer.isBuffer(given) || !given.hold) c.end(all); else { c.write(all); held.push(c); }
+      if (given.after) setTimeout(() => c.end(all), given.after);
+      else if (given.torn) c.write(all, () => c.resetAndDestroy());
+      else if (given.hold) { c.write(all); held.push(c); }
+      else c.end(all);
       note();
     });
     c.on("error", () => { /* as above */ });
@@ -79,6 +98,13 @@ async function createFakeCore(bodies) {
       const h = Buffer.alloc(2);
       h.writeUInt16BE(4 + data.length);
       player.write(Buffer.concat([h, Buffer.from(op, "latin1"), data]));
+    },
+    /** A strm that starts this path. @param {string} request */
+    open(request) { this.send("strm", strm({ format: "f", threshold: 1, port: streamPort, request: "GET " + request + " HTTP/1.0\r\n\r\n" })); },
+    /** One stop at once and one after each gap. @param {number[]} [gaps] */
+    async stops(gaps = []) {
+      this.send("strm", strm({ cmd: "q" }));
+      for (const gap of gaps) { await new Promise((r) => { setTimeout(r, gap); }); this.send("strm", strm({ cmd: "q" })); }
     },
     events: () => got.filter((m) => m.op === "STAT" && m.event !== "STMt").map((m) => m.event),
     /** Resolves once test() is true, or fails after ms. */
@@ -100,4 +126,4 @@ async function createFakeCore(bodies) {
   };
 }
 
-module.exports = { strm, createFakeCore };
+module.exports = { strm, flac, createFakeCore };

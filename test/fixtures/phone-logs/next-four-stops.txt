@@ -1,0 +1,8 @@
+# 2.1.1-t72, 2026-12-23. Next: Roon stops the stream four times over 0.6 s before it opens the next song.
+0 Dispatch [id] after 8 ms
+1943 Worker stop
+2031 next HTTP 200 after 2039 ms
+2072 Worker stop
+2329 Worker stop
+2515 Worker stop
+2591 Worker open

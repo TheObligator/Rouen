@@ -13,7 +13,7 @@ moves out of `CLAUDE.md` into a gate that runs on every commit and blocks a rele
 ## Principles
 
 1. **Gates run automatically.** Locally (pre-commit, ~10 s) and in CI (`checks.yml`), where a red
-   gate stops the test image and the release. A rule that lives only in a document is ignored in a
+   gate stops the release. A rule that lives only in a document is ignored in a
    long session.
 2. **Today's debt is recorded, not fixed all at once.** Every gate starts from a baseline of what
    already fails. New code must pass; the baseline may only shrink.
@@ -29,15 +29,39 @@ moves out of `CLAUDE.md` into a gate that runs on every commit and blocks a rele
 
 | Gate | Command | Catches | Starts as | Tightens to |
 |------|---------|---------|-----------|-------------|
-| **Tests that block** | `npm test` | Regressions | Static + unit + DOM suites in CI; the image and the release need them green | — |
-| **File length** | `npm run lines` | Files too big to reason about | No file over 500 lines; those already over are listed in `tools/quality/length-baseline.json` and may only shrink. The owner, 2026-10-14: up to 850 may stay; over 850 is brought under 850 as part of the work ("Splitting the monoliths") | Every file over 850 under it; then the baseline holds only 500–850 |
-| **Baselines** | `npm run baselines` | A baseline loosened by hand: an entry raised and then "ratcheted", a module added to the `@ts-check` exemptions, `eslint --suppress-all` | Each baseline compared with the merge-base of `origin/dev` (a pull request's base branch in CI); nothing may rise or appear | — |
+| **Tests that block** | `npm test` | Regressions | Static + unit + DOM suites in CI; the server release needs them green | — |
+| **File length** | `npm run lines` | Files too big to reason about | No file over 500 lines, Kotlin included (2.1.1-t84); those already over are listed in `tools/quality/length-baseline.json` and `kotlin-length-baseline.json` and may only shrink. The owner, 2026-10-14: up to 850 may stay; over 850 is brought under 850 as part of the work ("Splitting the monoliths") | Every file over 850 under it; then the baseline holds only 500–850 |
+| **Baselines** | `npm run baselines` | A baseline loosened by hand: an entry raised and then "ratcheted", a module added to the `@ts-check` exemptions, `eslint --suppress-all` | Each baseline compared with the merge-base of `origin/dev` (in this fork's CI, with the last server released); nothing may rise or appear | — |
 | **ESLint** | `npm run lint` | Undeclared names (the `DISCOGS_TOKEN` class), use before declaration (the v1.5.66 TDZ crash), silent `catch {}`, reading `.innerHTML` (v1.6.52), unreachable code, duplicate keys/cases, unused code | Today's 236 violations in `tools/lint/eslint-suppressions.json`; only new ones fail | Suppressions empty; more rules |
 | **Types** | `npm run typecheck` | Wrong property, wrong argument, misspelled name — before it runs | `// @ts-check` + JSDoc on every server module (`index.js`, `launcher.js`, `lib/**`, `tools/quality/**`, `tools/windows/**`); the 15 that do not pass yet (`index.js` among them) are in `tools/quality/ts-baseline.json`, which may only shrink | Every module checked, then `public/*.js` too |
 | **Static checks** | `bash test/run.sh static` | The old `CLAUDE.md` greps: syntax, stale constant names, innerHTML reads, workflow expressions, iOS head rules | Already tests | — |
 
 `npm run gates` runs length, the baseline guard, types and lint. `npm run check` runs those and the whole suite.
 `npm run tools` installs the development tools (once per clone).
+
+### In front of the release (this fork, 2.1.1-t84)
+
+`.github/workflows/server.yml` calls `checks.yml` and builds nothing until it is green: every gate, and the whole suite
+in the pinned Chromium. From 2026-12-15 to t83 it did not. The workflows had been cut down for the fork, the full run was
+left in `.github/upstream-workflows/`, and the release ran a list of files with 2 of the 15 phone suites in it, through
+the weeks when phone playback broke most. `test/static/release-gate.test.js` keeps it in front.
+
+Two things it does not cover. The Android release (`android.yml`) builds and publishes by itself and does not wait for these
+checks. And CI installs none of the app's packages, so the 32 or so unit tests that need `better-sqlite3` are skipped
+there: they run locally, where `npm install` has been done.
+
+### The phone's tests
+
+Roon's bad days are written down as fakes, so a fix for one is held against all the others:
+
+- `test/lib/fake-squeeze-core.js`: the stream side. An empty stream, a header and nothing more, a cut-off song, a slow
+  open, a connection that breaks off, repeated stops.
+- `test/lib/fake-roon-zone.js`: the zone side, under Rouen's real routes. A slow open that a second Play spoils, a zone
+  that hangs, one that gives up, a lost Pause, a seek never answered, native mode off or busy, quick and slow.
+- `test/fixtures/phone-logs/`: windows of the owner's shared logs, replayed by `phone-misbehaviour.test.js`. Times and
+  events only: a test refuses any other line, and an address or an id in the notes above them.
+
+A shared log that shows Roon doing something new gets a manner or a fixture before it gets a fix.
 
 ### Where the old hand-run pre-flight steps went
 
@@ -72,11 +96,14 @@ no user's box ever downloads them. `tools/` and `.githooks/` are also in `.docke
 Never raise a baseline to make a change pass. If a change genuinely needs it, that is a question
 for the owner, asked before the change.
 
-The three gates check the code against their baselines, but not the baselines themselves: until
+The gates check the code against their baselines, but not the baselines themselves: until
 v1.9.10 a number raised by hand and then ratcheted, a name added to `ts-baseline.json`, or
 `eslint --suppress-all` all left every gate green. `tools/quality/baselines.js` closes that. It
 reads each baseline as it stood at the merge-base with `origin/dev` (`GITHUB_BASE_REF` on a pull
-request, `BASELINE_BASE` to name another ref) and fails if any entry rose or appeared. With no
+request, `BASELINE_BASE` to name another ref) and fails if any entry rose or appeared. The fork's CI names the last
+`server-*` tag: not the push before, since a push that raised an allowance and failed would be the next one's base. A
+length baseline that is newer than the base, as Kotlin's was, is compared with the form it came in, and could only come in
+recording files at the size they already were. With no
 such ref to compare with it fails rather than passes. A baselined file that is moved or renamed
 counts as an added entry: a move into a new path must come out under the limit.
 

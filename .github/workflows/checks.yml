@@ -1,0 +1,90 @@
+name: Checks
+
+# The gates (dev/quality.md), back in front of every server release (2.1.1-t84).
+# When this fork's workflows were cut down on 2026-12-15 the original,
+# .github/upstream-workflows/checks.yml, stopped running, and server.yml tested
+# 2 of the 15 phone suites before publishing. Nothing failed in CI while phone
+# playback broke. server.yml now calls this and publishes only when it is green.
+#
+# The steps are the same `npm run …` commands a contributor runs locally.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: Lint, types, file length
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # Full history and tags: the baseline guard compares the baselines with
+      # the last server released before this commit.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the development tools (tools/lint only, never the app)
+        run: npm run tools
+
+      - name: File length — no new file over 500 lines, listed files may only shrink
+        run: npm run lines
+
+      # Not the push before: a push that raised an allowance and failed would
+      # be the next one's starting point. Only a green commit has a tag.
+      - name: Baselines — no allowance raised or added since the last release
+        run: |
+          BASELINE_BASE="$(git describe --tags --match 'server-*' --abbrev=0 HEAD^)"
+          export BASELINE_BASE
+          npm run baselines
+
+      - name: Types — // @ts-check on every module not baselined, then tsc
+        run: npm run typecheck
+
+      - name: ESLint — no new violation beyond the recorded suppressions
+        run: npm run lint
+
+      - name: Deploy and release scripts
+        run: |
+          python3 -B tools/deploy/test_update.py
+          python3 -B .github/scripts/test_android_release.py
+
+  tests:
+    name: Test suite (static, unit, DOM)
+    # Pinned to the release the DOM suite's fonts were measured on.
+    runs-on: ubuntu-24.04
+    # Locally the whole suite takes about three minutes. Without a limit a
+    # stalled browser test holds the run for GitHub's default of six hours,
+    # and the image and the release wait behind it.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The suites need no npm install: everything runs on node:test, and
+      # index.js is read by test/lib/extract.js rather than required. The DOM
+      # suite measures layout and reads pixels, so it needs the exact browser
+      # and fonts it was written against — a stock runner's Chrome and fonts
+      # moved 23 measurements. setup-ci.sh pins both (Chromium 141's headless
+      # shell, not full Chrome) and exports CHROMIUM_BIN.
+      - name: Pinned browser and fonts for the DOM suite
+        run: bash test/dom/env/setup-ci.sh
+
+      - name: Run every suite
+        run: npm test

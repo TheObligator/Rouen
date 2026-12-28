@@ -1,0 +1,13 @@
+# 2.1.1-t77, 2026-12-26. Roon never finished suspending the stream after the pause.
+# Rouen then sent a seek to the position Roon already held, and Play. The zone did not answer again for 13 minutes.
+0 Pause reason=1 state=3
+10 Phone sending pause to Roon
+112 Worker pause
+5107 Worker stop
+105034 play open=false ready=true reserve=17968 preview=true checking=true
+115132 play reply lost while audio is running
+117029 Retry cached Play after confirming idle queue
+127042 Pause reason=1 state=4
+129761 play open=false ready=false reserve=-1 preview=true checking=false
+139800 play reply lost while audio is running
+139879 Retry cached Play after confirming idle queue

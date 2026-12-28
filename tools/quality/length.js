@@ -10,6 +10,10 @@
 // is recorded (`npm run lines -- --ratchet`), so the allowance only ever
 // tightens. A file that drops under the limit leaves the baseline for good.
 //
+// Kotlin (android/, since 2.1.1-t84) has the same limit and a baseline of its
+// own, kotlin-length-baseline.json: PlayerService.kt went from 594 lines to
+// 1,812 in eleven days while only the JavaScript was measured.
+//
 //   node tools/quality/length.js            check (exit 1 on any failure)
 //   node tools/quality/length.js --ratchet  record shrunk / removed files
 //   node tools/quality/length.js --report   also list every file over REPORT
@@ -22,12 +26,17 @@ const { execFileSync } = require("node:child_process");
 const LIMIT = 500;
 const REPORT = 400;
 const CODE = /\.(js|mjs|cjs|css|html)$/;
+const KOTLIN = /\.kts?$/;
 // Never part of the running app or its tests: the Pages site, the two
 // historical tarballs, and HQPlayer's data profiles.
 const IGNORED = /^(docs|old|data|lib\/hqp\/profiles)\/|(^|\/)node_modules\//;
 
 const ROOT = path.resolve(__dirname, "..", "..");
-const BASELINE = path.join(__dirname, "length-baseline.json");
+/** Each kind of code and the baseline it is held to. */
+const GROUPS = [
+  { name: "length baseline", code: CODE, baseline: path.join(__dirname, "length-baseline.json") },
+  { name: "Kotlin length baseline", code: KOTLIN, baseline: path.join(__dirname, "kotlin-length-baseline.json") },
+];
 
 /** Lines per file, counted like `wc -l`. */
 function countLines(text) {
@@ -78,38 +87,49 @@ function ratchet(counts, baseline, opts = {}) {
   return next;
 }
 
-function trackedCodeFiles() {
+/** @param {RegExp} code */
+function trackedFiles(code) {
   // Tracked plus new-but-unignored, so a file is measured before it is added.
   const out = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"],
     { cwd: ROOT, encoding: "utf8" });
-  return [...new Set(out.split("\n").filter((f) => f && CODE.test(f) && !IGNORED.test(f)))]
+  return [...new Set(out.split("\n").filter((f) => f && code.test(f) && !IGNORED.test(f)))]
     .filter((f) => fs.existsSync(path.join(ROOT, f)));
 }
 
-function measure() {
+/** @param {RegExp} code */
+function measure(code) {
   const counts = /** @type {Record<string, number>} */ ({});
-  for (const f of trackedCodeFiles()) counts[f] = countLines(fs.readFileSync(path.join(ROOT, f), "utf8"));
+  for (const f of trackedFiles(code)) counts[f] = countLines(fs.readFileSync(path.join(ROOT, f), "utf8"));
   return counts;
 }
 
+/** @param {string[]} argv */
 function main(argv) {
-  const counts = measure();
-  const baseline = JSON.parse(fs.readFileSync(BASELINE, "utf8"));
-  if (argv.includes("--ratchet")) {
-    const next = ratchet(counts, baseline);
-    fs.writeFileSync(BASELINE, JSON.stringify(next, null, 2) + "\n");
-    console.log(`length baseline: ${Object.keys(baseline).length} → ${Object.keys(next).length} entries`);
+  /** @type {string[]} */
+  const failures = [];
+  let files = 0;
+  for (const group of GROUPS) {
+    const counts = measure(group.code);
+    files += Object.keys(counts).length;
+    let baseline = JSON.parse(fs.readFileSync(group.baseline, "utf8"));
+    if (argv.includes("--ratchet")) {
+      const next = ratchet(counts, baseline);
+      fs.writeFileSync(group.baseline, JSON.stringify(next, null, 2) + "\n");
+      console.log(`${group.name}: ${Object.keys(baseline).length} → ${Object.keys(next).length} entries`);
+      baseline = next;
+    }
+    const judged = judge(counts, baseline);
+    failures.push(...judged.failures);
+    if (argv.includes("--report")) for (const r of judged.reports) console.log(`  ${r}`);
   }
-  const { failures, reports } = judge(counts, JSON.parse(fs.readFileSync(BASELINE, "utf8")));
-  if (argv.includes("--report")) for (const r of reports) console.log(`  ${r}`);
   if (failures.length) {
     for (const f of failures) console.error(`[FAIL] ${f}`);
     return 1;
   }
-  console.log(`[PASS] file length: ${Object.keys(counts).length} files, none over ${LIMIT} lines outside the baseline, none grown`);
+  console.log(`[PASS] file length: ${files} files, none over ${LIMIT} lines outside the baseline, none grown`);
   return 0;
 }
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { LIMIT, REPORT, countLines, judge, ratchet };
+module.exports = { LIMIT, REPORT, CODE, KOTLIN, countLines, judge, ratchet };

@@ -54,8 +54,17 @@ test("length: the limit is 500 lines", () => {
 });
 
 test("length: every baseline entry is genuinely over the limit", () => {
-  const baseline = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/quality/length-baseline.json"), "utf8"));
-  for (const [file, n] of Object.entries(baseline)) assert.ok(n > length.LIMIT, `${file}: ${n}`);
+  for (const name of ["length-baseline.json", "kotlin-length-baseline.json"]) {
+    const baseline = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/quality", name), "utf8"));
+    for (const [file, n] of Object.entries(baseline)) assert.ok(n > length.LIMIT, `${file}: ${n}`);
+  }
+});
+
+test("length: Kotlin sources and build scripts are measured, under their own baseline", () => {
+  for (const f of ["PlayerService.kt", "build.gradle.kts"]) assert.ok(length.KOTLIN.test(f) && !length.CODE.test(f), f);
+  for (const f of ["a.js", "a.css", "a.html"]) assert.ok(length.CODE.test(f) && !length.KOTLIN.test(f), f);
+  const kotlin = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/quality/kotlin-length-baseline.json"), "utf8"));
+  for (const f of Object.keys(kotlin)) assert.match(f, length.KOTLIN);
 });
 
 test("@ts-check: the pragma is found on line 1, or line 2 after a #! line, and nowhere else", () => {

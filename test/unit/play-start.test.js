@@ -120,3 +120,21 @@ test("a newer PC preview supersedes a paused replay and rejects the old cached P
   assert.equal(reply,"/api/play");
   assert.equal(req.body,saved);
 });
+
+test("a new queue and Pause all are told before their route runs, adding to a queue is not", () => {
+  const told = [];
+  const api = require("../../lib/phone/start").startup({lookup:()=>null,preview:()=>null,cancel(){},play(){},
+    queued:id=>told.push(id),pausingAll:()=>told.push("all")});
+  const post = (path, body, field="zone_or_output_id") => { told.length = 0; api.middleware({method:"POST",path,body:{[field]:"z",...body}},{},()=>told.push("next")); return told.join(); };
+  for (const [path, body, field] of [["/api/play",{kind:"play_now"}],["/api/play-track",{kind:"play_now"}],["/api/playlist/play",{kind:"shuffle"}],
+    ["/api/playlist/play-ordered",{kind:"play_now"}],["/api/streaming/play-track",{kind:"play_now"}],["/api/play-from-here",{}],["/api/play-multi",{kind:"play_now"}],
+    ["/api/play-unheard",{},"zone"],["/api/album/version-play",{},"zone_id"],["/api/transfer-zone",{},"to_zone"]])
+    assert.equal(post(path, body, field), "z,next", path);
+  told.length = 0;
+  api.middleware({method:"GET",path:"/api/shortcut/play-random",query:{zone:"Den"}},{locals:{}},()=>told.push("next"));
+  assert.deepEqual(told, ["Den","next"]);
+  assert.equal(post("/api/radio", {}, "zone"), "next");
+  for (const [path, body] of [["/api/play",{kind:"queue"}],["/api/play-track",{kind:"play_next"}],["/api/control",{command:"next"}],["/api/seek",{}]])
+    assert.equal(post(path, body), "next", path);
+  assert.equal(post("/api/pause-all", {}), "all,next");
+});

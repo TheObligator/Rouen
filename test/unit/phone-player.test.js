@@ -9,21 +9,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createPhonePlayer, zoneName, macOf } = require("../../lib/phone/player");
-const { strm, createFakeCore } = require("../lib/fake-squeeze-core");
+const { strm, flac, createFakeCore } = require("../lib/fake-squeeze-core");
 const { fakeSpawn } = require("../lib/fake-ffmpeg");
 
 const ID = "0123456789abcdef0123456789abcdef";
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
-
-/** A FLAC header (STREAMINFO, no length) and then `ms` of "sound" at Opus's 384 bytes a ms. */
-function flac(rate, bits, ms) {
-  const h = Buffer.alloc(42);
-  h.write("fLaC", 0, "latin1");
-  h[4] = 0x80; h.writeUIntBE(34, 5, 3);
-  const s = h.subarray(8);
-  s[10] = rate >> 12; s[11] = (rate >> 4) & 0xff; s[12] = ((rate & 0x0f) << 4) | (1 << 1) | ((bits - 1) >> 4); s[13] = ((bits - 1) & 0x0f) << 4;
-  return Buffer.concat([h, Buffer.alloc(384 * ms - 42, 1)]);
-}
 
 function setup(t, bodies, quality = "opus", options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phone-"));

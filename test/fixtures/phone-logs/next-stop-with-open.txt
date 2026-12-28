@@ -1,0 +1,8 @@
+# 2.1.1-t62, 2026-12-20. Next: the last of four stops arrives in the same millisecond as the new stream.
+0 Dispatch [id] after 5 ms
+77 Worker stop
+174 next HTTP 200 after 179 ms
+179 Worker stop
+497 Worker stop
+578 Worker stop
+578 Worker open

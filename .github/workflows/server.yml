@@ -9,7 +9,11 @@ concurrency:
   group: rouen-server
   cancel-in-progress: false
 jobs:
+  # Every suite and gate (dev/quality.md). Nothing below runs unless it passes.
+  checks:
+    uses: ./.github/workflows/checks.yml
   release:
+    needs: checks
     if: github.repository == 'TheObligator/Rouen' && github.ref == 'refs/heads/obligator'
     runs-on: ubuntu-latest
     permissions:
@@ -22,7 +26,7 @@ jobs:
         with:
           node-version: 20
       - run: node --check index.js
-      - run: python3 -B tools/deploy/test_update.py
+      # The suites run on Node 22. These also run on the image's own version.
       - run: node --test test/unit/{continue-listening,zones-route,radio*,transfer-zone-route,phone-handover,phone-devices,catalogue-album-open,tailscale-*,fork-server,zone-settings*}.test.js
       - name: Build and smoke test server
         run: |
