@@ -6,6 +6,14 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t81] — 2026-12-27
+
+- Random Album Radio's new artist discovery now plays. Set to 25% on the owner's server, it had never once offered an album in 49 picks. Each look had 4.5 seconds for everything, and MusicBrainz, which it asks first, often took longer or answered 503. One such answer was also remembered as "no such artist" until a restart, and nothing in the log said so. Rouen now finds up to three albums by new artists while music plays, keeps them ready across restarts, and asks again later when a site is busy. The log says when one is ready and why a pick fell back to the library.
+- Discovery leaves room on the Roon connection for Home's search, stops for an hour when a streaming service asks for fewer requests, and picks nothing for a zone whose listening counts for Guest, where it used the first profile's.
+- Discovery goes further out when the nearest eight artists give no album, and starts from more of the artists you play.
+- A failed ListenBrainz request is no longer kept for 30 days as an artist nobody is like. This also affected Smart Picks.
+- The wall display asks again for an artist's photos when MusicBrainz or fanart.tv was busy, where before it showed none until a restart. The class of error in all of these: a failure remembered as an answer. Tests now cover each.
+
 ## [2.1.1-t80] — 2026-12-26
 
 - Resuming on a phone after a long pause sends Play alone when Roon already holds the right position. Since t70 Rouen asked Roon to seek to that same position first. On 2026-12-26 Roon twice left its previous phone stream half closed after a pause, and that seek followed by Play then hung the zone for 13 and 6 minutes. In the owner's logs the seek did not reduce resumes that open without audio, the reason it was added. A drift of two seconds or more is still corrected before Play. The class of error: a precautionary command to the Core with no check that it helped.

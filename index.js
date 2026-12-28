@@ -184,7 +184,7 @@ const { mountTimeMachine } = require("./lib/time-machine/routes");
 // What counts as a play (dev/design/listening.md, 2.0.6-t20): the store and readers, the album a play belongs to,
 // album runs, and the zone pushes recorded as plays.
 const { createListening } = require("./lib/listening/listening");
-const { createProfiles, asHousehold } = require("./lib/profiles");
+const { createProfiles, asHousehold, GUEST } = require("./lib/profiles");
 const picksTables = require("./lib/smart-picks/tables");
 const { buildEach, createDaily } = require("./lib/smart-picks/daily");
 const { createPickJson } = require("./lib/smart-picks/json");
@@ -9124,13 +9124,14 @@ async function smartSimilarRows(seedMbids) {
     else fresh.push(mbid);
   }
   if (fresh.length) {
-    const rows = await discovery.similarArtistsBatched(fresh, {
-      onError: (e, batch) =>
-        console.error("[picks] similar-artists failed for " + batch.length +
-                      " seed(s): " + e.message)
-    });
     const bySeed = new Map();
     for (const m of fresh) bySeed.set(m, []);
+    const rows = await discovery.similarArtistsBatched(fresh, {
+      onError: (e, batch) => {
+        for (const m of batch) bySeed.delete(m);   // a failure is not "knows nothing": never kept for the TTL
+        console.error("[picks] similar-artists failed for " + batch.length + " seed(s): " + e.message);
+      }
+    });
     for (const r of rows) {
       if (bySeed.has(r.seed)) bySeed.get(r.seed).push(r);
       out.push(r);
@@ -10903,18 +10904,20 @@ function logZoneTransition(z) {
               (np ? " np=" + JSON.stringify((np.line1 || "") + " / " + (np.line2 || "")) : ""));
 }
 
-// Artist name → MusicBrainz artist MBID (cached per session).
-const artistMbidCache = new Map();
+// Artist name → MusicBrainz artist MBID, only an answer remembered (lib/artist-mbid.js, moved out in 2.1.1-t81).
+const artistMbid = require("./lib/artist-mbid").createArtistMbid({ http: httpJson, wait: mbWait, userAgent: MB_USER_AGENT, normalize,
+  quote: mbQuote, sameName: namesEqualLoose, get: smartCacheGet, put: smartCacheSet, log: line => console.warn(line) });
 const albumDiscovery = require("./lib/radio-discovery").createDiscovery({
   blocks: () => loadPersistedSettings().radioBlocks || [], save: radioBlocks => savePersistedSettings({ radioBlocks }),
   key: radioAlbumKey, memory: radioMemory, tune: radioMix.read, zone: id => zones[id],
-  profile: id => profiles.picksOf(profiles.whose(id)), ready: () => albumIndex.albums.length && !!roonDirect.streamingLevels && smartPicksServiceReady(),
-  seeds: p => smartSeedsFor(new Set(), smartTune(p), p).seeds.filter(s => s.via === "listening"), mbid: fetchArtistMbid, similar: smartSimilarRows, cachedSeed: name => artistMbidCache.has(normalize(name)),
+  profile: id => profiles.picksOf(profiles.whose(id) || GUEST), ready: () => albumIndex.albums.length && roonDirect.active() && smartPicksServiceReady(),
+  seeds: p => smartSeedsFor(new Set(), smartTune(p), p).seeds.filter(s => s.via !== "owned"), mbid: fetchArtistMbid, similar: smartSimilarRows, cachedSeed: name => artistMbid.cached(name) !== undefined,
   flagged: require("./lib/radio-ai").artistScreen({ get: smartCacheGet, put: smartCacheSet, read: async id => {
     await mbWait();
-    return httpJson("https://musicbrainz.org/ws/2/artist/" + encodeURIComponent(id) + "?inc=tags&fmt=json", { "User-Agent": MB_USER_AGENT }, 3000);
+    return httpJson("https://musicbrainz.org/ws/2/artist/" + encodeURIComponent(id) + "?inc=tags&fmt=json", { "User-Agent": MB_USER_AGENT }, 12000);
   } }),
-  canon: canonArtist, excluded: smartBlockedSet, library: linkableArtistSet, resolve: resolveSmartAlbum,
+  canon: canonArtist, excluded: smartBlockedSet, library: linkableArtistSet, resolve: name => pickAlbums.find(name, { radio: true }), room: () => roonDirect.finder?.room() ?? null,
+  get: smartCacheGet, put: smartCacheSet, log: line => console.log(line),
   pool: async () => albumIndex.albums.length ? albumIndex.albums : (await pickRandomAlbums(1)).albums,
   find: findSharedAlbum, recent: cutoff => labelsDb ? playedAlbumKeysSince(cutoff) : new Set(),
   genres: albumGenresBest, listenKey, queue: peekQueueRaw, active: id => radioZones.has(id),
@@ -10950,6 +10953,7 @@ async function radioTopUp(zoneId, mode, explicit = false) {
         { title: pick.title, subtitle: pick.subtitle, discovery: !!pick.service }, () => stillActive() && albumDiscovery.allowed(pick));
     } catch (e) {
       if (!pick.service || !e.stale || !stillActive()) throw e;
+      console.warn("[radio] discovery could not be played, picking from the library: " + e.message);
       pick = await albumDiscovery.pick(zoneId, true);
       if (!pick || !stillActive()) throw e;
       await playAlbumByOffset(pick.offset, zoneId, mode === "play" ? "play_now" : "queue", null,
@@ -11004,6 +11008,7 @@ function handleRadioZone(z, isInitial, allowPlay) {
   }
 
   const zid = z.zone_id;
+  albumDiscovery.prepare(zid);   // the next new artist's album, found while this one plays (lib/radio-stock.js)
   const st  = radioGate.state(zid);
   const playing = z.state === "playing" || z.state === "loading";
 
@@ -11142,41 +11147,7 @@ mountAlbumExtras(app, { normalize, lookUpAlbumDay, fetchAlbumYear, fetchAlbumBio
 // track to the right video was too unreliable to keep — see the CHANGELOG.
 // ---------------------------------------------------------------------------
 
-async function fetchArtistMbid(artistName) {
-  if (!artistName) return null;
-  const key = normalize(artistName);
-  if (artistMbidCache.has(key)) return artistMbidCache.get(key);
-  await mbWait();
-  const q = `artist:"${mbQuote(artistName)}"`;
-  const url = `https://musicbrainz.org/ws/2/artist/?query=${encodeURIComponent(q)}&fmt=json&limit=5`;
-  let mbid = null;
-  try {
-    const json = await httpJson(url, { "User-Agent": MB_USER_AGENT });
-    const artists = json && json.artists;
-    // MusicBrainz search is fuzzy and ALWAYS returns something — taking hit #1
-    // blind gave the wall display photos of a different act entirely for
-    // short names like Low, Air, Ash or Yes. Require the name to actually match.
-    if (Array.isArray(artists) && artists.length) {
-      // normalize() strips non-Latin scripts to "", which would reject every
-      // candidate for e.g. 坂本龍一 and lose their photos entirely — fall back
-      // to a raw comparison, and to the top hit when the name can't be
-      // canonicalised at all (the pre-check behaviour, only for those names).
-      const raw = (x) => String(x || "").trim().toLowerCase();
-      const hit = artists.find(a => namesEqualLoose(a.name, artistName)) ||
-                  artists.find(a => raw(a.name) === raw(artistName)) ||
-                  (!normalize(artistName) ? artists[0] : null);
-      mbid = hit ? (hit.id || null) : null;
-      if (!hit && DEBUG) {
-        console.log("[display:mb:artist] no name match for " + JSON.stringify(artistName) +
-                    " (top hit: " + JSON.stringify(artists[0] && artists[0].name) + ")");
-      }
-    }
-  } catch (e) {
-    if (DEBUG) console.error("[display:mb:artist]", e.message);
-  }
-  artistMbidCache.set(key, mbid);
-  return mbid;
-}
+function fetchArtistMbid(artistName) { return artistMbid.find(artistName); }
 
 // Artist photos via fanart.tv (same key the labels pipeline uses). Prefers the
 // widescreen artistbackground images; falls back to artistthumb. Cached per
@@ -11189,6 +11160,7 @@ async function fetchArtistPhotos(artistName) {
   let photos = [];
   try {
     const mbid = await fetchArtistMbid(artistName);
+    if (!mbid && artistMbid.cached(artistName) === undefined) return [];   // MusicBrainz was busy: asked again next time
     if (mbid) {
       const url = `https://webservice.fanart.tv/v3/music/${encodeURIComponent(mbid)}?api_key=${fanartKey}`;
       const json = await httpJson(url);
@@ -11198,6 +11170,7 @@ async function fetchArtistPhotos(artistName) {
     }
   } catch (e) {
     if (DEBUG) console.error("[display:fanart]", e.message);
+    if (mayPass(e)) return [];   // likewise fanart.tv
   }
   artistPhotoCache.set(key, photos);
   return photos;
@@ -11405,7 +11378,8 @@ app.get("/api/display/content", async (req, res) => {
       }
     };
     displayContentCache.delete(cacheKey);   // re-set moves the key to newest position
-    displayContentCache.set(cacheKey, { at: Date.now(), data });
+    // No photos because a site was busy (fetchArtistPhotos kept no answer): asked again next time.
+    if (!fanartKey || artistPhotoCache.has(normalize(primaryArtist))) displayContentCache.set(cacheKey, { at: Date.now(), data });
     if (displayContentCache.size > 200) {
       const oldest = displayContentCache.keys().next().value;
       displayContentCache.delete(oldest);

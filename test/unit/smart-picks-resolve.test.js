@@ -301,3 +301,28 @@ test("2.0.9-t14, the owner's Dropsonde: a pick Roon found has the cover Roon's s
   assert.equal((await kept.p.find("Biosphere")).image, "/api/image/kd?size=300");
   assert.equal(kept.cache.get("alb:biosphere").album.image, "/api/image/kd?size=300");
 });
+
+// 2.1.1-t81: Random Album Radio's discovery looks with the same resolver, at any time of day.
+test("for radio, a search that couldn't answer is thrown, and a real miss is not", async () => {
+  const down = resolver({ qobuz: false, roon: { error: "no room left" } });
+  await assert.rejects(() => down.p.find("Real Act", { radio: true }), /no room left/);
+  assert.equal(await down.p.find("Real Act"), null, "Smart Picks' own way is as it was");
+  await assert.rejects(() => resolver({ qobuzThrows: new Error("reset") }).p.find("Real Act", { radio: true }), /didn't answer/);
+  assert.equal(await resolver({ qobuz: false, roon: { hits: [] } }).p.find("Real Act", { radio: true }), null);
+  assert.equal((await resolver({ qobuz: false, roon: { hits: [HIT({ title: "The one" })] } }).p.find("Real Act", { radio: true })).title, "The one");
+});
+
+test("radio's looks neither turn Smart Picks off nor count in a build's tally", async () => {
+  const r = resolver({ qobuz: false, roon: { hits: [] } });
+  for (let i = 0; i < 20; i++) await r.p.find("Act " + i, { radio: true });
+  assert.equal(r.p.ready(), true);
+  assert.deepEqual(r.p.tally(), { asked: 0, found: 0, heard: 0 });
+});
+
+test("radio asks for no cover; a build that finds the same album later does", async () => {
+  const r = resolver({ qobuz: false, roon: { hits: [HIT({ title: "The one" })] }, roonCover: "key1" });
+  assert.equal((await r.p.find("Real Act", { radio: true })).image, "");
+  assert.equal((await r.p.find("Real Act", { radio: true })).image, "");
+  assert.equal(r.asked.roonCover, undefined);
+  assert.equal((await r.p.find("Real Act")).image, "/api/image/key1?size=300");
+});
