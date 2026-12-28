@@ -386,6 +386,25 @@ test("Android can resume a growing phone stream without downloading the prefix o
   assert.equal((await fetchAt(1000)).code, 416);
 });
 
+test("hello keeps a fresh stream's zero for cached handoff only on its own session", t => {
+  const P = fakePlayers();
+  const devices = createDevices({host:()=>"h", makePlayer:P.makePlayer});
+  t.after(()=>devices.stopAll());
+  const hello = () => devices.hello({device_id:ID,name:"Pixel",quality:"opus"}).open;
+  hello();
+  const player = P.made[0];
+  player.send({op:"open",session:1,play:true,url:"/audio?session=1"});
+  player.info = () => ({session:1,device:{session:1,position:0}});
+  assert.equal(hello().position, 0);
+  player.send({op:"pause"});
+  assert.equal(hello().position, 0);
+  assert.equal(hello().play, false);
+  player.info = () => ({session:1,device:{session:2,position:0}});
+  assert.equal(Object.hasOwn(hello(), "position"), false);
+  player.info = () => ({session:1,device:{session:1}});
+  assert.equal(Object.hasOwn(hello(), "position"), false);
+});
+
 test("the same long session offers an indexed suffix only to capable phones", async t => {
   const P = fakePlayers();
   const devices = createDevices({host:()=>"h", makePlayer:P.makePlayer});

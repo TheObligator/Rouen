@@ -6,6 +6,10 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t83] — 2026-12-27
+
+- Android could repeat the first few seconds after resuming from cache. When the phone reconnected just as a stream opened, the server omitted its position of zero. The phone now gets that position so it can match the live stream to what you already heard.
+
 ## [2.1.1-t82] — 2026-12-27
 
 - Songs you play count as played again. Rouen adds up listening time from the position Roon reports each second, but the zone feed passed that position to nothing, so songs were recorded as 0 seconds heard. On the owner's server none of 702 plays had counted. Everything that reads what you play was affected: play counts, Not played, Smart Picks, Discover, radio's Prefer music unheard for, and radio's new artist discovery, which had no artist to start from. Plays recorded before this update stay uncounted.
