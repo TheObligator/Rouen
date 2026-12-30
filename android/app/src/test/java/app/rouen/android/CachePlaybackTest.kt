@@ -114,4 +114,15 @@ class CachePlaybackTest {
         assertTrue(CachePlayback.keepLocal(180000, 12000, false, true))
         assertFalse(CachePlayback.keepLocal(180000, 0, true, false))
     }
+
+    @Test fun aLaterStopOfTheSameSkipLeavesTheSongPreviousChosePlaying() {
+        // Roon sends two to four stops for one skip, and can open the stream seconds later.
+        val until = 10_000L   // the copy started at 0, between two of them
+        assertFalse(CachePlayback.holdChosen(chosen = true, audible = true, now = 400, until = until))
+        assertFalse(CachePlayback.holdChosen(chosen = true, audible = true, now = 3_500, until = until))
+        // Long after, a stop is either Roon opening the song at last, or meant.
+        assertTrue(CachePlayback.holdChosen(chosen = true, audible = true, now = 30_000, until = 0))
+        assertFalse(CachePlayback.holdChosen(chosen = false, audible = true, now = 30_000, until = 0))
+        assertFalse(CachePlayback.holdChosen(chosen = true, audible = false, now = 30_000, until = 0))
+    }
 }

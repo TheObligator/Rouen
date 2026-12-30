@@ -415,3 +415,29 @@ test("what Roon said of the song before is not held against a short song it then
   look(1300);
   assert.equal(meta.truncated, false);
 });
+
+test("a whole stream played out over a lost connection is not taken for one cut off, and a known end lets go of one held", () => {
+  const meta = { remaining: 0 }, sess = { n: 1, meta: [meta], timeline: () => [{ done: true, length: 50000 }] };
+  const hear = (/** @type {number} */ left, /** @type {number} */ at, late = false) => {
+    fragment.told(meta, left, at, late);
+    fragment.checkFirstStream(sess, () => {}, 0);
+    return !!meta.truncated;
+  };
+  assert.equal(hear(50000, 0), false);
+  // 36 s without a report. The phone is at the end, and Roon's clock is still where it last heard of it.
+  assert.equal(hear(36000, 50000, true), false);
+  assert.equal(hear(1, 50000), false);
+  // Held after all, by a clock that lagged longer: Roon at the song's end settles it.
+  assert.equal(hear(36000, 50000), true);
+  assert.equal(hear(1, 50000), false);
+  // The end of the song before is no answer for one Roon has said nothing of yet.
+  const fresh = { remaining: 0 };
+  fragment.told(fresh, 1, 0);
+  assert.equal(fresh.remaining, 0);
+});
+
+test("what Roon says is left: 0 while it shows no position, never 0 once it does", () => {
+  const { remainingMs } = require("../../lib/phone/stall");
+  const at = (/** @type {number | null} */ seek_position) => remainingMs({ now_playing: { length: 200, seek_position } });
+  assert.deepEqual([at(null), at(150), at(200), at(203)], [0, 50000, 1, 1]);
+});

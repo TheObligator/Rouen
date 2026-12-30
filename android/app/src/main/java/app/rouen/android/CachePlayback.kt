@@ -6,6 +6,10 @@ internal object CachePlayback {
     fun bridgeStop(reportedEmpty: Boolean, confirmedAudio: Boolean, playingCache: Boolean) =
         reportedEmpty && !confirmedAudio && playingCache
 
+    /** Previous's copy sounds, and a stop comes that would silence it. Within [until] a stop belongs to the skip itself,
+     * and is let pass. Later it can be Roon opening the song at last: held for the open that follows. */
+    fun holdChosen(chosen: Boolean, audible: Boolean, now: Long, until: Long) = chosen && audible && now >= until
+
     fun pendingJoin(previewOnly: Boolean, now: Long, deadline: Long) = previewOnly && now < deadline
 
     fun expire(now: Long, until: Long, audible: Boolean) = !audible && until in 1..now

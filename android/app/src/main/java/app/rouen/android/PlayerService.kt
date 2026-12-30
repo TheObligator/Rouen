@@ -1397,7 +1397,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             // running so the replacement can align to the audible position.
             // So does the song Previous chose, when Roon opens it late.
             if (op == "stop" && (if (staging) CachePlayback.bridgeStop(live.reportedEmpty, live.confirmed(), playingCache())
-                else playingCache() && back.chosen(displayed))) {
+                else CachePlayback.holdChosen(back.chosen(displayed), playingCache(), SystemClock.elapsedRealtime(), maxOf(pendingPlayUntil, openingUntil)))) {
                 val request = attempt
                 val clip = displayed
                 ResumeTrace.record("holding cached audio for empty stream retry")

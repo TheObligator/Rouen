@@ -2074,6 +2074,7 @@ to download, so the album cache below never holds them. A clip is moved aside wh
 - Rouen sends no command of its own to free a zone: Play and Seek never have, and Next has done so once and failed three
   times (Roon's logs, 2026-12-14 to 12-29).
 - When Roon opens the song late, it can send a stop just before. The copy is kept sounding for half a second across it.
+  In the first 10 seconds a stop is one of the several Roon sends for the skip itself, and the copy plays on.
 - A second press within five seconds is a second step. Made before the first is answered, it waits for that answer. It is
   asked of the song the first landed on, so a song that changed meanwhile refuses it. It is dropped if the first fails,
   and the phone says so. If Roon refuses the second, as a zone that hangs may, the phone plays the song the first landed on. Any further skip drops the song waiting for the old stream's stop: only the last press decides.
@@ -2085,7 +2086,8 @@ to download, so the album cache below never holds them. A clip is moved aside wh
 **A first stream that ends early.** One shorter than 60 seconds (10 before) is held as cut off when Roon expects at least
 15 seconds more than the stream has left. Both are taken at the same moment, for both run down as it plays. While Roon
 shows no position yet, a short first stream is not called finished until 10 seconds of it have played. If what Roon says
-next fits a short song, or it says nothing for 10 seconds of play, the stream is let go.
+next fits a short song, or it says nothing for 10 seconds of play, the stream is let go. So it is when Roon is at the
+song's end. The first report after a gap of 6 seconds is not compared: the phone played on, and Roon's clock lags.
 
 Tests: `HeardSongsTest`, `GoingBackTest`, `SkipGuardTest`, `SongCacheTest`; `previous-hang.txt` in
 `phone-misbehaviour.test.js`; `phone-player.test.js`. Not testable here: the start of the copy on a phone.
