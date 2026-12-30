@@ -53,11 +53,11 @@ internal class ResumeBuffer {
 
     data class Clip(val file: File, val offset: Long, val duration: Long)
 
-    fun load(dir: File, server: String, song: LastTrack, miss: (String) -> Unit = {}): Clip? {
+    fun load(dir: File, server: String, song: LastTrack, keepMs: Long = 86_400_000L, miss: (String) -> Unit = {}): Clip? {
         fun unavailable(reason: String): Clip? { miss(reason); return null }
         val meta = File(dir, "start.json")
         if (!meta.isFile) return unavailable("no clip")
-        if (System.currentTimeMillis() - meta.lastModified() !in 0..86_400_000L) {
+        if (System.currentTimeMillis() - meta.lastModified() !in 0..keepMs) {
             meta.delete()
             File(dir, "start.ogg").delete()
             File(dir, "start.flac").delete()

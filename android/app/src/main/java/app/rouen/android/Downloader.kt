@@ -161,7 +161,8 @@ object Downloader {
                     }
                 } else {
                     // A missing queue should not evict both upcoming tracks on reconnect.
-                    root.listFiles()?.filter { it.name != key }?.sortedByDescending { it.lastModified() }
+                    val before = SongCache.before(root, key)
+                    root.listFiles()?.filter { it.name != key && it.name != before }?.sortedByDescending { it.lastModified() }
                         ?.drop(2)?.forEach { it.deleteRecursively() }
                 }
                 val album = albums[key] ?: return@run

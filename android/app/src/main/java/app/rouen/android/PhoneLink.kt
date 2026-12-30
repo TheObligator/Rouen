@@ -51,6 +51,8 @@ class PhoneLink(
         fun onPlayout(source: PhoneLink, session: String, info: JSONObject)
         /** Confirmed segment boundary in response to a recent playback report. */
         fun onNextAudio(source: PhoneLink, request: Long, info: JSONObject)
+        /** Roon took a Previous, and [now] is the song it chose. Called on the link's thread. */
+        fun onWentBack(source: PhoneLink, request: SkipGuard.Request, now: JSONObject)
         /** One of the phone's own buttons ([op]) could not be sent: Rouen did not answer. Called on the link's thread. */
         fun onControlLost(source: PhoneLink, op: String, disconnected: Boolean = false)
     }
@@ -237,7 +239,7 @@ class PhoneLink(
                 val ms = SystemClock.elapsedRealtime() - request.started
                 ResumeTrace.record("${request.op} HTTP ${r.code} after $ms ms")
                 if (!running) return@submit
-                if (r.code == 200) request.accepted = true
+                if (r.code == 200) request.land(r.json()?.optJSONObject("now"))?.let { host.onWentBack(this, request, it) }
                 if (r.code != 200) {
                     val changed = r.code == 409 && r.json()?.optBoolean("changed") == true
                     if (r.code == 409 && !changed) verifySession()

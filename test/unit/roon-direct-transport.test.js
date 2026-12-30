@@ -140,6 +140,11 @@ test("what counts as seen (§14.3's table)", () => {
   yes({ kind: "playpause" }, { state: "paused" }); no({ kind: "playpause" }, { state: "playing" });
   yes({ kind: "next" }, { line: "another" }); yes({ kind: "next" }, { left: 4 }); no({ kind: "next" }, {});
   yes({ kind: "previous" }, { seek: 0 }); no({ kind: "previous" }, { seek: 41 });
+  // A song Roon starts again is shown loading, with no position, until its stream opens (the owner's phone, 2026-12-29).
+  yes({ kind: "previous" }, { state: "loading", seek: null }); no({ kind: "previous" }, { state: "paused", seek: null });
+  const opening = look(official({ state: "loading" }));
+  assert.equal(shows({ kind: "previous" }, opening, Object.assign({}, opening)), false, "it was loading already");
+  assert.equal(shows({ kind: "previous" }, opening, Object.assign({}, opening, { line: "the song before" })), true);
   yes({ kind: "seek", arg: 100 }, { seek: 102 }); no({ kind: "seek", arg: 100 }, { seek: 40 });
   const out = (v) => ({ outputs: { [OUTPUT_ID]: Object.assign({}, base.outputs[OUTPUT_ID], v) } });
   yes({ kind: "volume", arg: 30, output: OUTPUT_ID }, out({ value: 30 }));

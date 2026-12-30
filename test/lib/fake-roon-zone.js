@@ -15,6 +15,7 @@
 //   silentSeek   a seek is never answered, nor done (t78)
 //   nativeOff    the private protocol takes nothing; the official API does
 //   nativeBusy   the private protocol's turn doesn't come within 0.5 s, then the official API takes it
+//   hangsBack    Previous shows the song loading with no position, and never opens it; the next skip frees it (2026-12-29)
 //   slowOff, slowBusy   as slow, by the official API, which answers at once and says nothing of the sound
 const assert = require("node:assert/strict");
 const { createZoneLive } = require("../../lib/zone-live");
@@ -22,11 +23,13 @@ const { createDevices } = require("../../lib/phone/devices");
 const { createNativeFirst, mountTransport } = require("../../lib/routes/transport");
 const { createPhoneCommands } = require("../../lib/phone/commands");
 const { mountPhone } = require("../../lib/phone/routes");
+const { look, shows } = require("../../lib/roon-direct/transport");
 
 const MANNERS = Object.freeze({
   quick: { openMs: 300 }, slow: { openMs: 6200 }, loading: { openMs: 5000, loading: true }, givesUp: { openMs: 5000, loading: true, givesUp: 1 },
   halfClosed: { openMs: 1700, halfClosed: true }, frozen: { frozen: true }, deaf: { deaf: true }, losesPause: { openMs: 300, losePauses: 1 },
   silentSeek: { openMs: 300, silentSeek: true }, nativeOff: { openMs: 300, notSent: 0 }, nativeBusy: { openMs: 300, notSent: 500 },
+  hangsBack: { openMs: 300, hangsBack: true },
   slowOff: { openMs: 6200, notSent: 0 }, slowBusy: { openMs: 6200, notSent: 500 },
 });
 const DEVICE = "a".repeat(32), LINK = "b".repeat(32), WAIT_MS = 3000;
@@ -74,6 +77,11 @@ function createPhoneZone(t, manner, o = {}) {
       setTimeout(() => show(op === "pause" ? "paused" : "stopped"), 100);
     } else if (op === "next" || op === "previous") {
       stopOpening();
+      if (op === "previous" && m.hangsBack) {
+        m.hangsBack = false;
+        setTimeout(() => show("loading", 0, { seek_position: null }), 80);
+        return;
+      }
       song += op === "next" ? 1 : -1;
       setTimeout(() => show("playing", 0), 100);
     } else if (op === "seek" && !m.silentSeek) {
@@ -82,7 +90,7 @@ function createPhoneZone(t, manner, o = {}) {
     }
   }
   const SEEN = { play: (z) => z.state === "playing" || z.state === "loading", pause: (z) => z.state === "paused", stop: (z) => z.state !== "playing",
-    next: (z, b) => z.now_playing.queue_item_id !== b.now_playing.queue_item_id, previous: (z, b) => z.now_playing.queue_item_id !== b.now_playing.queue_item_id };
+    next: (z, b) => z.now_playing.queue_item_id !== b.now_playing.queue_item_id, previous: (z, b) => shows({ kind: "previous" }, look(b), look(z)) };
   const later = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
   /** The private protocol's answer: seen, not sent, or sent and not seen in 3 s. */
   async function native(op, value) {
@@ -133,8 +141,8 @@ function createPhoneZone(t, manner, o = {}) {
 
   return {
     owner, media, taken, lines, zone, show, devices,
-    /** The phone's own button. */
-    phone: (op) => post("/api/phone/control", { device_id: DEVICE, link_id: LINK, op }),
+    /** The phone's own button, and more of its request. */
+    phone: (op, more = {}) => post("/api/phone/control", { device_id: DEVICE, link_id: LINK, op, ...more }),
     /** The page's. */
     web: (command) => post("/api/control", { zone_or_output_id: "phone", command }),
     seekTo: (seconds) => post("/api/seek", { zone_or_output_id: "phone", seconds }),

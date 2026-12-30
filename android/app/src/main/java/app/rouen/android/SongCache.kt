@@ -32,14 +32,28 @@ internal object SongCache {
         return result
     }
 
-    // Manual albums live in separate storage. Only the active album may
-    // keep tracks other than those still in the two upcoming slots.
+    /** [active] is playing. The album that played before it, or null (dev/design/android-app.md, "Going back"). */
+    fun before(root: File, active: String, now: Long = System.currentTimeMillis()): String? {
+        // An album fetched for the queue has no such mark until one of its songs plays.
+        fun mark(dir: File) = File(dir, PLAYED)
+        File(root, active).takeIf { it.isDirectory }?.let { dir ->
+            mark(dir).run { if (!exists()) createNewFile(); setLastModified(now) }
+        }
+        return root.listFiles().orEmpty().filter { it.name != active && mark(it).isFile }
+            .maxByOrNull { mark(it).lastModified() }?.name
+    }
+
+    private const val PLAYED = "played"
+
+    // Manual albums live in separate storage. Only the active album and the one
+    // before it may keep tracks other than those still in the two upcoming slots.
     fun prune(root: File, server: String, current: LastTrack, next: List<LastTrack>) {
         fun key(t: LastTrack) = DownloadPlan.cacheKey(server, t.album, t.artist)
         val active = key(current)
+        val before = before(root, active)
         val retain = next.groupBy(::key)
         for (dir in root.listFiles().orEmpty()) {
-            if (dir.name == active) continue
+            if (dir.name == active || dir.name == before) continue
             val album = DownloadStore.read(dir)
             val files = retain[dir.name]?.mapNotNull { song ->
                 album?.let { DownloadStore.resumeTrack(it, song)?.file }

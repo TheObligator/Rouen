@@ -29,7 +29,8 @@ object DownloadPlan {
     internal fun cacheOrder(titles: List<String>, current: String): List<Int> {
         val start = titles.indexOfFirst { it.trim().equals(current.trim(), true) }
         if (start < 0) return emptyList()
-        return (start until titles.size).toList() + (0 until start).toList()
+        // Previous needs the song just before this one. The rest of the album comes in the order it plays.
+        return listOf(start) + listOfNotNull((start - 1).takeIf { it >= 0 }) + (start + 1 until titles.size) + (0 until start - 1)
     }
 
     internal fun takeNext(titles: List<String>, order: MutableList<Int>, current: String): Int {

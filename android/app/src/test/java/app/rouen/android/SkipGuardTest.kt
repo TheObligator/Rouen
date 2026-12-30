@@ -64,4 +64,51 @@ class SkipGuardTest {
         assertNotNull(guard.begin("previous", "a", 1, 202))
         assertNotNull(guard.begin("previous", "a", 1, 30202))
     }
+
+    private fun landedOn(track: String) = org.json.JSONObject().put("controls", org.json.JSONObject().put("track", track))
+
+    @Test fun aSecondPreviousPressedBeforeTheAnswerGoesBackOneMoreOnceRoonShowsTheFirst() {
+        // The owner's phone, 2026-12-29: pressed twice 334 ms apart, and the second was dropped.
+        val first = guard.begin("previous", "b", 78, 0)!!
+        assertNull(guard.begin("previous", "b", 78, 334))
+        assertNull("not before Roon answers", guard.next(first, 78, 340))
+        first.land(landedOn("b"))
+        val second = guard.next(first, 78, 400)!!
+        assertEquals("b", second.track)
+        assertTrue(first.cancelled)
+        assertNull("two presses are two steps", guard.next(second, 78, 500))
+        second.land(landedOn("a"))
+        assertNull(guard.next(second, 78, 600))
+    }
+
+    @Test fun eachPreviousIsAskedOfTheSongTheLastOneLandedOn() {
+        val first = guard.begin("previous", "c", 1, 0)!!
+        repeat(2) { assertNull(guard.begin("previous", "c", 1, 100)) }
+        first.land(landedOn("b"))
+        val second = guard.next(first, 1, 300)!!
+        assertEquals("b", second.track)
+        second.land(landedOn("a"))
+        assertEquals("a", guard.next(second, 1, 600)!!.track)
+        // Answered already: the next press goes at once, without waiting for a stream.
+        val other = SkipGuard()
+        other.begin("previous", "c", 1, 0)!!.land(landedOn("c"))
+        assertEquals("c", other.begin("previous", "c", 1, 700)!!.track)
+    }
+
+    @Test fun aWaitingPreviousIsDroppedWhenTheFirstFailsComesLateOrIsReplaced() {
+        val refused = guard.begin("previous", "b", 1, 0)!!
+        assertNull(guard.begin("previous", "b", 1, 300))
+        guard.clear(refused)
+        assertNull(guard.next(refused, 1, 400))
+        val late = guard.begin("previous", "b", 1, 1000)!!
+        assertNull(guard.begin("previous", "b", 1, 1300))
+        late.land(landedOn("b"))
+        assertNull(guard.next(late, 1, 6000))
+        val stopped = SkipGuard()
+        val first = stopped.begin("previous", "b", 1, 0)!!
+        assertNull(stopped.begin("previous", "b", 1, 300))
+        stopped.begin("next", "b", 1, 400)
+        first.land(landedOn("b"))
+        assertNull(stopped.next(first, 1, 500))
+    }
 }

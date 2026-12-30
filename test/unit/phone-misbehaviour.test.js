@@ -84,7 +84,7 @@ const read = (name) => fs.readFileSync(path.join(LOGS, name), "utf8").split("\n"
 });
 
 test("the fixtures' lines are times and known events, and their notes hold no address or id", () => {
-  const known = /^(Pause reason=\d state=\d|Phone sending (pause|stop) to Roon|Worker (open|stop|pause|play)|Dispatch \[id\] after \d+ ms|Play HTTP \d+|next HTTP \d+ after \d+ ms|play reply lost while audio is running|Retry cached Play after confirming idle queue|play open=\w+ ready=\w+ reserve=-?\d+ preview=\w+ checking=\w+)$/;
+  const known = /^(Pause reason=\d state=\d|Phone sending (pause|stop) to Roon|Worker (open|stop|pause|play)|Dispatch \[id\] after \d+ ms|Play HTTP \d+|next HTTP \d+ after \d+ ms|play reply lost while audio is running|Retry cached Play after confirming idle queue|(previous|next) pressed \[id\]|previous already pending|previous HTTP \d+ after \d+ ms|play open=\w+ ready=\w+ reserve=-?\d+ preview=\w+ checking=\w+)$/;
   const names = fs.readdirSync(LOGS);
   assert.ok(names.length >= 5);
   for (const name of names) {
@@ -151,4 +151,19 @@ test("replayed against a zone that hangs anyway: each of the phone's four tries 
   assert.ok(HOLD_MS < 10000, "a try 10 s on would join one that is already dead");
   assert.equal(plays.length, 4);
   for (let i = 1; i < plays.length; i++) assert.ok(plays[i] - plays[i - 1] >= 10000, String(plays));
+});
+
+test("replayed, previous-hang.txt: the first Previous is answered at once with the song Roon chose, and the second goes back one", async (t) => {
+  const p = createPhoneZone(t, "hangsBack", { state: "playing", at: 119 });
+  const steps = read("previous-hang.txt");
+  const first = p.phone("previous");
+  await p.pass(steps.find((e) => e.what === "previous already pending").at);
+  assert.equal(first.code, 200, "Roon took it: the phone must not be told it failed");
+  assert.equal(p.zone().state, "loading");
+  assert.deepEqual([first.body.now.title, first.body.now.state, first.body.now.seek], ["Song 42", "loading", null]);
+  const second = p.phone("previous", { track: first.body.now.controls.track });
+  await p.pass(1000);
+  assert.equal(second.code, 200);
+  assert.deepEqual(p.ops(), ["previous", "previous"]);
+  assert.deepEqual([second.body.now.title, p.zone().state], ["Song 41", "playing"]);
 });

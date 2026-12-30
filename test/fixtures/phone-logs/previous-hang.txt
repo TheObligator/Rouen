@@ -1,0 +1,13 @@
+# 2.1.1-t84, 2026-12-29. Two quick presses of Previous, two minutes into a song. The second was dropped on the phone.
+# Roon took the first, showed the song loading with no position, and never opened it. Rouen answered that it had
+# failed. Play was refused, and there was silence until Next, 37 s later.
+0 previous pressed [id]
+9 Dispatch [id] after 12 ms
+334 previous already pending
+440 Worker stop
+463 Pause reason=1 state=3
+3247 previous HTTP 502 after 3250 ms
+8255 play open=false ready=true reserve=278381 preview=false checking=false
+36889 next pressed [id]
+36892 Dispatch [id] after 3 ms
+37083 next HTTP 200 after 194 ms

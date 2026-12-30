@@ -1804,7 +1804,7 @@ this." Asked, they chose:
   Only user-initiated setup and manual installs may open installer UI.
   Keep manual recovery in Settings → Updates & Logging and Server & playback.
   Show “Updated automatically” only after a successful unattended install that matches the installed version and update time.
-  The t79 companion (201001179) defers the cached Play check across temporary audio interruptions and checks even without a decoder flush. It holds the built-in Tailscale forward during phone controls and skip outcome checks, even while live state reports are idle. It resumes after transient audio focus loss, including notification duck requests. It recovers a stalled cached resume after startup flushes and traces pause sources in shared playback logs. It includes the album on the Android Auto artist line and uses soft wrapping hints for both credits. The host controls the available lines and truncation. It signals audible cache playback for earlier header-only recovery, bridges brief empty-stream recovery stops with cached audio, allows another Previous press during a same-song restart, recovers a lost cached Play after checking the queue, allows fresh matching cached audio to start during a preview refresh, starts the live renderer silently before switching from cached audio, preserves pending offline joins across old stream stops, retains decoded audio during cached handoffs, protects cached playback during delayed restore seeks, keeps the built-in forward available during playback, refills audio regularly and aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
+  The t85 companion (201001185) starts its own copy of the song after Previous. It defers the cached Play check across temporary audio interruptions and checks even without a decoder flush. It holds the built-in Tailscale forward during phone controls and skip outcome checks, even while live state reports are idle. It resumes after transient audio focus loss, including notification duck requests. It recovers a stalled cached resume after startup flushes and traces pause sources in shared playback logs. It includes the album on the Android Auto artist line and uses soft wrapping hints for both credits. The host controls the available lines and truncation. It signals audible cache playback for earlier header-only recovery, bridges brief empty-stream recovery stops with cached audio, allows another Previous press during a same-song restart, recovers a lost cached Play after checking the queue, allows fresh matching cached audio to start during a preview refresh, starts the live renderer silently before switching from cached audio, preserves pending offline joins across old stream stops, retains decoded audio during cached handoffs, protects cached playback during delayed restore seeks, keeps the built-in forward available during playback, refills audio regularly and aligns decoded audio across compatible source changes. It coordinates stream recovery, resume timing and cached song transitions. It keeps unavailable controls dimmed and retries failed album lookups. It includes Ban and skip song for Roon playback and keeps playback intact when Skip album has no destination. It follows the decoded audio boundary, retries stalled reads before the buffer runs out, reports its own version on connection and keeps the album add icon dimmed for albums in the Roon library.
   The platform drops disabled custom actions, so a saved album uses a separate inert status with the same icon.
   The companion includes car commands across player changes, separate next-song and whole-song caching, audio alignment on resume, empty-stream recovery,
   route-aware rebuffering, fewer reconnects
@@ -2037,14 +2037,58 @@ file or a live buffer covering the rest of the song before starting queue file d
 Only ask the pinned t29 worker for its private timeline during a transition. It provides
 decoded lengths and completion flags. Newer workers also flag failed segments explicitly.
 
+### Going back (2.1.1-t85)
+
+The owner, 2026-12-29: "I wanted to go to the previous song … I would like in the future that it at least [keeps] the
+current album and the previous album, just for being able to go back to previous songs and albums."
+
+**What happened.** Previous was pressed twice, 334 ms apart, two minutes into a TIDAL song. The first press asks for the
+song again from its start, the second for the song before it.
+- The phone dropped the second press: one Previous was already waiting for its answer.
+- Roon took the first, showed the song loading with no position, and never opened its stream. Roon's log lacks the line
+  that says the old stream was released. The same line is missing from the hangs of 12-25 and 12-26. Why Roon stays
+  there is not known. Rouen closes its end of that stream at once, as on every other stop.
+- Rouen waited three seconds for a position, and told the phone that Previous had failed.
+- Play was then refused, because the zone was neither paused nor stopped.
+- Next freed the zone, but Roon's first stream of that song ended after about 15.5 seconds. Rouen told Roon the song was
+  over, and Roon skipped it.
+
+**What is kept.** The clips of songs this phone has received whole, whatever they came from: TIDAL and Qobuz have no file
+to download, so the album cache below never holds them. A clip is moved aside when the next song takes its place
+(`HeardSongs.kt`). Nothing more is asked of Rouen or Roon, and a song joined part way is not kept.
+- Every song heard of the album playing and of the album before it, and the last ten songs whatever their album.
+- In the private cache, for 7 days, and 1 GB at most. The song heard longest ago goes first.
+- They are never listed, shared or used as downloads. A song is found by its recording and server. Its place in the
+  queue may differ.
+- For library albums the album cache below keeps the album played before this one too. It fetches the song before the
+  one playing ahead of the rest of the album.
+
+**Previous.** Roon decides whether it starts this song again or goes back one, and the phone never guesses.
+- A Previous counts as taken once Roon shows the zone loading. The answer to the phone names the song Roon chose.
+- When the old stream stops, the phone starts its own copy of that song from the beginning, and joins Roon's stream when
+  it opens, as after a cached resume. Without a copy it waits for the stream, as before.
+- If Roon never opens the stream, the copy plays on. After a Pause, Play goes on with it too, and Roon is asked again
+  when it shows the zone paused. Rouen sends no command of its own to free a zone: Play and Seek never have, and Next has
+  done so once and failed three times (Roon's logs, 2026-12-14 to 12-29).
+- A second press within five seconds is a second step. Made before the first is answered, it waits for that answer. It is
+  asked of the song the first landed on, so a song that changed meanwhile refuses it. It is dropped if the first fails.
+
+**A first stream that ends early.** One shorter than 60 seconds (10 before) is held as cut off when Roon expects at least
+15 seconds more than it held. While Roon shows no position yet, a short first stream is not called finished until 10
+seconds of it have played. If what Roon says next fits a short song, it is let go.
+
+Tests: `HeardSongsTest`, `GoingBackTest`, `SkipGuardTest`, `SongCacheTest`; `previous-hang.txt` in
+`phone-misbehaviour.test.js`; `phone-player.test.js`. Not testable here: the start of the copy on a phone.
+
 ### Whole-song cache and queue (2.1.1-t41)
 
 Use the current recording and two successors from the phone zone’s queue. The queue route
 accepts cache=1 for three rows with album titles and no history. Give these local-library
-files priority on the existing download line before completing the album. Discard unrelated
+files priority on the existing download line before completing the album. Except the album played before
+this one ("Going back", above), discard unrelated
 automatic files, preserve manual downloads, and never fetch streaming-only releases as files.
 For streamed playback snapshot all available complete pages or frames within the current
-song, up to 12 minutes and 24 MiB for Opus or 64 MiB for FLAC. Keep one private snapshot and reuse
+song, up to 12 minutes and 24 MiB for Opus or 64 MiB for FLAC. Keep one private snapshot of the song playing and reuse
 unchanged audio across checkpoints. Prefer complete recordings over a partial snapshot.
 
 On an explicit offline Play, allow a matching last phone recording and recheck the selection

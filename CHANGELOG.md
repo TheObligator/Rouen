@@ -6,6 +6,15 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t85] — 2026-12-29
+
+- Previous on the Android app starts at once from the phone's own copy of the song, and joins Roon's stream when it opens. The phone keeps the songs you have heard from the current album and the one before it, and the last ten songs of a playlist. This includes TIDAL and Qobuz. They stay up to 7 days and take 1 GB at most. A song never heard on the phone, or joined part way, still waits for Roon.
+- Pressing Previous twice goes back one song. The second press was dropped if it came before Roon had opened the stream for the first.
+- Previous is no longer reported as failed while Roon opens the song. On 2026-12-29 Roon took a Previous and then never opened the stream. Rouen called it a failure and refused the next Play, and the car was silent for 37 seconds. Rouen can't prevent that hang inside Roon. The phone now plays its own copy through it.
+- A song is no longer skipped when Roon's first stream of it is cut off after 10 to 60 seconds, or before Roon has said how long is left. The class of error in both: "not known yet" taken for an answer.
+- The log says when a phone's Play is refused, and why.
+- For library albums, the phone also keeps the album played before this one.
+
 ## [2.1.1-t84] — 2026-12-27
 
 - One module now decides every Play, Pause, skip and seek that Rouen sends Roon for a phone. Before, eleven places could each send their own, not knowing what another had just asked. That is how a second Play could leave a song paused while it opened (t75), and a seek just before Play could hang the phone's zone (t80).

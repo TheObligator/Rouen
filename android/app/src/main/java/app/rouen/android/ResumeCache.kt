@@ -13,6 +13,16 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
     private var dir = File(context.cacheDir, "resume")
 
     private var queued = File(context.cacheDir, "resume-next")
+    private val heard = HeardSongs(File(context.cacheDir, "heard"), buffer)
+
+    /** What [slot] holds is about to be written over. A finished song goes to [heard] first. */
+    private fun setAside(slot: File, server: String, coming: LastTrack) {
+        runCatching {
+            val held = LastTrack.decode(File(slot, "start.json").takeIf { it.isFile }?.readText(), server) ?: return
+            if (!held.sameOccurrence(coming) && heard.keep(slot, server)) ResumeTrace.record("Kept a finished song")
+        }.onFailure { ResumeTrace.record("finished song not kept") }
+    }
+
     // File worker only. Both paths are searched after process death. Exchange
     // their roles without moving an open file or reading the whole clip.
     private fun read(slot: File, server: String, song: LastTrack) =
@@ -24,6 +34,7 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
         val previous = dir
         dir = queued
         queued = previous
+        setAside(queued, server, song)
         ResumeTrace.record("Promoted cached successor")
         return true
     }
@@ -39,6 +50,7 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
                     DownloadStore.resumeFile(context, server, entry.track, true) != null) return@execute
                 val current = Prefs.lastTrack(context)
                 if (current != null && !entry.track.sameOccurrence(current)) promote(server, current)
+                setAside(queued, server, entry.track)
                 window.save(queued, server, entry.session, entry.track, entry.position)
             }.onFailure { ResumeTrace.record("next recording unavailable") }
         }
@@ -66,7 +78,9 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
                 if (server != Prefs.server(context)) return@execute
                 val existing = read(dir, server, track)
                 if (existing != null && existing.duration - existing.offset >= track.length - track.position - 1000) return@execute
-                if (!promote(server, track)) window.save(dir, server, session.toString(), track, position)
+                if (promote(server, track)) return@execute
+                setAside(dir, server, track)
+                window.save(dir, server, session.toString(), track, position)
             }
                 .onFailure { AppLog.line("PLAYER", "Resume buffer unavailable: ${it.javaClass.simpleName}") }
         }
@@ -84,11 +98,11 @@ internal class ResumeCache(private val context: Context, private val buffer: Res
             return Audio(Uri.fromFile(it), track.position, track.length, "manual")
         }
         if (PlaybackBridge.standalone) shared(context, track)?.let { return it }
-        return listOf(dir, queued).mapNotNull { slot ->
-            runCatching { buffer.load(slot, server, track) }
-                .onFailure { ResumeTrace.record("clip read failed") }.getOrNull()
+        val slots = listOf(dir, queued).map { slot -> { buffer.load(slot, server, track) } } + { heard.load(server, track) }
+        return slots.mapNotNull { load ->
+            runCatching(load).onFailure { ResumeTrace.record("clip read failed") }.getOrNull()
         }.maxByOrNull { it.duration - it.offset }?.let {
-            Audio(Uri.fromFile(it.file), it.offset, it.duration, if (it.file.parentFile == queued) "next" else "clip")
+            Audio(Uri.fromFile(it.file), it.offset, it.duration, when (it.file.parentFile) { queued -> "next"; dir -> "clip"; else -> "heard" })
         }
     }
 

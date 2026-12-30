@@ -44,7 +44,9 @@ class DownloadPlanTest {
         assertEquals(key to 3, LocalQueue.parse(LocalQueue.id(key, 3)))
         assertNotEquals(DownloadPlan.key("Night", "Band"), key)
         assertNotEquals(DownloadPlan.cacheKey("other", "Night", "Band"), key)
-        assertEquals(listOf(1, 2, 0), DownloadPlan.cacheOrder(listOf("A", "B", "C"), "b"))
+        assertEquals(listOf(1, 0, 2), DownloadPlan.cacheOrder(listOf("A", "B", "C"), "b"))
+        assertEquals(listOf(2, 1, 3, 0), DownloadPlan.cacheOrder(listOf("A", "B", "C", "D"), "c"))
+        assertEquals(listOf(0, 1, 2), DownloadPlan.cacheOrder(listOf("A", "B", "C"), "a"))
         assertTrue(DownloadPlan.cacheOrder(listOf("A"), "B").isEmpty())
     }
 

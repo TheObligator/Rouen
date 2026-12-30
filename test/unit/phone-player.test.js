@@ -348,3 +348,35 @@ test("a truncated start preloads once across a seek and trims the repeated 550 m
   assert.equal(p.info().session, 2);
   assert.equal(count(core, "STMu"), 0);
 });
+
+test("a first stream that ends after 15 s of a longer song never tells Roon the song is over (2026-12-29)", async t => {
+  const { core, p } = await setup(t, { "/a": flac(44100, 16, 15550) });
+  p.start();
+  await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+  core.send("strm", req("/a", core.streamPort));
+  await core.waitFor(() => p.info().timeline[0]?.done);
+  // Roon shows no position yet, so nothing says how much is still to come.
+  p.report({ session: 1, position: 0, buffered: 15550, state: "playing", coreRemaining: 0 });
+  p.report({ session: 1, position: 760, buffered: 15550, state: "playing", coreRemaining: 0 });
+  await sleep(300);
+  assert.equal(count(core, "STMu"), 0, "too early to say");
+  p.report({ session: 1, position: 1800, buffered: 15550, state: "playing", coreRemaining: 260000 });
+  p.report({ session: 1, position: 14000, buffered: 15550, state: "playing", coreRemaining: 248000 });
+  await sleep(300);
+  assert.equal(count(core, "STMu"), 0);
+  assert.equal(p.playout(1).truncated, true);
+});
+
+test("a short song still moves on, whether Roon says what is left, never does, or first told of the song before it", async t => {
+  for (const left of [[13750, 13000], [undefined, undefined], [0, 0], [200000, 13000]]) {
+    const { core, p } = await setup(t, { "/a": flac(44100, 16, 15550) });
+    p.start();
+    await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+    core.send("strm", req("/a", core.streamPort));
+    await core.waitFor(() => p.info().timeline[0]?.done);
+    p.report({ session: 1, position: 1800, buffered: 15550, state: "playing", coreRemaining: left[0] });
+    p.report({ session: 1, position: 11000, buffered: 15550, state: "playing", coreRemaining: left[1] });
+    await core.waitFor(() => count(core, "STMu") === 1, 2000, "STMu with " + left);
+    p.stop();
+  }
+});

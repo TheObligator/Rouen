@@ -57,6 +57,15 @@ class SongCacheTest {
             assertTrue(File(upcoming,"B.ogg").exists())
             assertFalse(File(upcoming,"A.ogg").exists())
             assertFalse(old.exists())
+            // The next album plays: the one before it stays whole, and the one before that goes.
+            val third = album("Four")
+            SongCache.prune(root, "server", song.copy(title="B", album="Two"), listOf(song.copy(album="Four")))
+            assertTrue(File(current,"A.ogg").exists())
+            assertTrue(File(current,"B.ogg").exists())
+            SongCache.prune(root, "server", song.copy(album="Four"), emptyList())
+            assertTrue(upcoming.exists())
+            assertTrue(third.exists())
+            assertFalse(current.exists())
         } finally { root.deleteRecursively() }
     }
 }
