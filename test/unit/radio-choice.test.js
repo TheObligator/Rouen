@@ -9,9 +9,10 @@
 // ---------------------------------------------------------------------------
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { loadIndexFunctions } = require("../lib/extract");
+const { loadIndexFunctions, indexSource } = require("../lib/extract");
 const { createRadioChoice } = require("../../lib/radio-choice");
 const { createRadioGate, LEFT_MS } = require("../../lib/radio-gate");
+const { createDesktopRadio } = require("../../lib/radio-desktop");
 const { createRadioTransfer } = require("../../lib/radio-transfer");
 const { createTuning } = require("../../lib/radio-tuning");
 const { radioDecision, radioQueueFloor } = require("../../lib/radio");
@@ -20,28 +21,37 @@ const song = (/** @type {string} */ line1) => ({ three_line: { line1, line2: "In
 
 function rig(settings = {}) {
   let clock = 1000000;
+  /** @type {Array<{ at: number, fn: () => void }>} */
+  let timers = [];
+  const later = (fn, ms) => { const t = { at: clock + ms, fn }; timers.push(t); return t; };
+  const cancel = t => { timers = timers.filter(x => x !== t); };
   const store = { ...settings }, started = [], prev = {}, asked = [];
   const zones = {
     phone: { zone_id: "phone", display_name: "Phone", state: "playing", queue_items_remaining: 6, now_playing: song("Guitarmass"), settings: { auto_radio: false } },
     pc: { zone_id: "pc", display_name: "Headset", state: "stopped", queue_items_remaining: 0, settings: { auto_radio: false } },
   };
   let handle;
-  const gate = createRadioGate({ handle: id => handle(zones[id]), zoneOf: id => id, zone: id => zones[id], now: () => clock,
-    setTimer: () => ({}), clearTimer() {} });
-  const choice = createRadioChoice({ load: () => store, save: patch => Object.assign(store, patch), zones: () => zones,
+  const gate = createRadioGate({ handle: id => handle(zones[id]), settled: id => handle(zones[id], true), zoneOf: id => id,
+    now: () => clock, setTimer: later, clearTimer: cancel });
+  const choice = createRadioChoice({ now: () => clock, load: () => store, save: patch => Object.assign(store, patch), zones: () => zones,
     settingsOf: z => z.settings, connected: () => true, forget: gate.forget, start: id => handle(zones[id], false, true),
     change: (id, patch, cb) => asked.push({ id, patch, cb }), accepted: (z, patch) => Object.assign(z.settings, patch) });
   const moves = [];
   const transfer = createRadioTransfer({ enabled: { has: choice.runs }, wanted: choice.has, releaseRoonRadio: choice.standDown,
     move: (from, to, done) => moves.push(done), ready: () => true, reset: id => { gate.forget(id); delete prev[id]; }, left: gate.left,
     refresh: id => handle(zones[id], true) });
-  handle = loadIndexFunctions(["handleRadioZone"], { radioZones: choice, radioTransfer: transfer, desktopRadio: { waiting: () => false },
+  const desktop = createDesktopRadio({ enabled: { has: choice.runs }, pending: transfer.pending, follow: transfer.follow,
+    resume: id => handle(zones[id]), later, cancel });
+  handle = loadIndexFunctions(["handleRadioZone"], { radioZones: choice, radioTransfer: transfer, desktopRadio: desktop,
     recovery: { busy: () => false }, radioGate: gate, forgetRadioZone: gate.forget, zonePrevState: prev, albumDiscovery: { prepare() {} },
     radioQueueFloor, radioDecision, resumeStranded() {}, radioTopUp: (id, mode) => started.push([id, mode]) }).handleRadioZone;
   /** A push from Roon. */
-  const push = (id, change) => { zones[id] = { ...zones[id], ...change }; handle(zones[id]); };
-  handle(zones.phone, true); handle(zones.pc, true);
-  return { store, zones, choice, transfer, moves, started, asked, push, tick: ms => { clock += ms; } };
+  const push = (id, change) => { zones[id] = { ...zones[id], ...change }; desktop.observe(zones[id]); handle(zones[id]); };
+  for (const z of [zones.phone, zones.pc]) { desktop.observe(z, true); handle(z, true); }
+  return { store, zones, choice, transfer, moves, started, asked, push, tick: ms => {
+    clock += ms;
+    for (let t; (t = timers.filter(x => x.at <= clock).sort((a, b) => a.at - b.at)[0]);) { cancel(t); t.fn(); }
+  } };
 }
 const STOPPED = { state: "stopped", queue_items_remaining: 0, now_playing: null };
 
@@ -63,40 +73,104 @@ test("THE one: the queue comes home, then plain Play on the phone: its radio sti
   assert.equal(w.store.radioOff, undefined, "nothing written: nobody touched the switch");
   assert.deepEqual(w.started, []);
   w.push("phone", { state: "playing", queue_items_remaining: 1, now_playing: song("Later") });
+  w.tick(LEFT_MS);
   assert.deepEqual(w.started, [["phone", "queue"]]);
 });
 
-test("a zone whose queue was moved away starts nothing, whether its stop comes before or after Roon's answer", () => {
-  for (const late of [false, true]) {
+test("a zone whose queue was moved away starts nothing, in whatever order Roon reports it", () => {
+  const stale = { state: "playing", queue_items_remaining: 1, now_playing: song("Guitarmass") };
+  const orders = {
+    "the stop before the answer": [STOPPED, "answer"],
+    "the stop after it": ["answer", STOPPED],
+    "no song a moment before the stop": ["answer", { now_playing: null }, STOPPED],
+    "the next song a moment before the stop": ["answer", { ...stale, now_playing: song("Next") }, STOPPED],
+    "a push from before the move after its stop": [STOPPED, "answer", stale, STOPPED],
+    "the new zone's push with the stop": ["answer", STOPPED, "arrives"],
+  };
+  for (const [name, events] of Object.entries(orders)) {
     const w = rig();
     w.transfer.transfer("phone", "pc", assert.ifError);
-    if (!late) w.push("phone", STOPPED);
-    w.moves[0](null);
-    if (late) {
-      w.push("phone", { queue_items_remaining: 1 });   // a push from before the move
-      w.push("phone", STOPPED);
+    for (const e of events) {
+      if (e === "answer") w.moves[0](null);
+      else if (e === "arrives") w.push("pc", { state: "playing", queue_items_remaining: 6, now_playing: song("Guitarmass") });
+      else w.push("phone", e);
+      w.tick(50);
     }
-    w.push("phone", STOPPED);
-    w.tick(LEFT_MS * 100);
-    w.push("phone", STOPPED);
-    assert.deepEqual(w.started, [], late ? "after" : "before");
+    for (const ms of [3000, LEFT_MS, LEFT_MS * 100]) { w.tick(ms); w.push("phone", STOPPED); w.tick(5000); }
+    assert.deepEqual(w.started, [], name);
     // Played there again, and that queue runs out: an ordinary end once more.
     w.push("phone", { state: "playing", queue_items_remaining: 5, now_playing: song("Guitarmass") });
     w.push("phone", STOPPED);
-    assert.deepEqual(w.started, [["phone", "play"]]);
+    w.tick(5000);
+    assert.deepEqual(w.started, [["phone", "play"]], name);
   }
 });
 
-test("a zone whose stop is never reported is not held for good", () => {
-  for (const again of [w => w.push("phone", { now_playing: song("Another"), queue_items_remaining: 1 }),
-    w => { w.tick(LEFT_MS); w.push("phone", { queue_items_remaining: 1 }); }]) {
+test("something played there straight after the move gets its radio, though its song brings no push of its own", () => {
+  for (const title of ["Guitarmass", "Another"]) for (const stop of [true, false]) {
     const w = rig();
     w.transfer.transfer("phone", "pc", assert.ifError);
     w.moves[0](null);
+    if (stop) w.push("phone", STOPPED);
+    w.tick(2000);
+    w.push("phone", { state: "playing", queue_items_remaining: 1, now_playing: song(title) });
     assert.deepEqual(w.started, []);
-    again(w);
-    assert.deepEqual(w.started, [["phone", "queue"]]);
+    w.tick(LEFT_MS);
+    assert.deepEqual(w.started, [["phone", "queue"]], title);
+    w.push("phone", STOPPED);
+    w.tick(5000);
+    assert.deepEqual(w.started, [["phone", "queue"], ["phone", "play"]], title);
   }
+});
+
+test("a move Rouen made is not followed a second time when the feed shows it", () => {
+  const w = rig();
+  w.transfer.transfer("phone", "pc", assert.ifError);
+  w.moves[0](null);
+  let again = 0;
+  const said = console.log;
+  console.log = line => { if (/followed external/.test(line)) again++; };
+  try {
+    w.push("phone", STOPPED);
+    w.push("pc", { state: "playing", queue_items_remaining: 6, now_playing: song("Guitarmass") });
+    w.tick(5000);
+  } finally { console.log = said; }
+  assert.equal(again, 0);
+});
+
+test("a connection lost while Roon Radio is being turned off does not leave the zone half ours", () => {
+  const w = rig();
+  w.zones.phone.settings.auto_radio = true;
+  w.choice.set("phone", true, "test", () => assert.fail("never answered"));
+  w.tick(30000);
+  w.push("phone", STOPPED);
+  w.tick(5000);
+  w.push("phone", { settings: { auto_radio: false } });
+  assert.deepEqual(w.started, []);
+});
+
+test("a switch that could not be saved is put back and said so", () => {
+  const store = { radioOff: ["pc"] };
+  const choice = createRadioChoice({ load: () => store, save: patch => { Object.assign(store, patch); return false; }, zones: () => ({}),
+    settingsOf: () => ({}), connected: () => true, forget: assert.fail, start: assert.fail, change: assert.fail, accepted: assert.fail });
+  let saved;
+  choice.set("phone", false, "test", (_, ok) => { saved = ok; });
+  assert.equal(saved, false);
+  assert.deepEqual([choice.has("phone"), choice.has("pc")], [true, false]);
+});
+
+test("index.js gives each part the switch it needs: chosen, or running", () => {
+  const src = indexSource();
+  assert.match(src, /const radioRuns = \{ has: radioZones\.runs \};/);
+  assert.match(src, /enabled: radioRuns, wanted: radioZones\.has,/);
+  assert.match(src, /releaseRoonRadio: radioZones\.standDown,/);
+  assert.match(src, /left: radioLeft,/);
+  assert.match(src, /enabled: radioRuns, pending: radioTransfer\.pending/);
+  assert.match(src, /radio: radioRuns, pending: radioTransfer\.pending/);
+  assert.match(src, /settled: \(zid\) => handleRadioZone\(zones\[zid\], true\)/);
+  assert.match(src, /report: radioZones\.report, stop: forgetRadioZone \}/, "Roon Radio on changes no switch");
+  assert.match(src, /if \(\(enabled \|\| v === "no"\) && radioZones\.has\(zoneId\) !== enabled\) radioZones\.set\(/, "Roon's page: chosen, and only yes or no");
+  assert.equal(src.match(/radioZones\.set\(/g).length, 1, "nothing else in index.js writes the switch");
 });
 
 test("Roon Radio only makes it wait; a stop meanwhile starts nothing when Roon Radio goes off", () => {

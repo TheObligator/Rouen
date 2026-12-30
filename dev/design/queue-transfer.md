@@ -156,7 +156,8 @@ back to the phone, but plain Play on the phone did not, so its radio stayed off.
 - **A transfer changes neither zone's switch.** Radio goes on in the new zone if it is on there. If Roon Radio is on in
   the new zone and Random Album Radio was running in the old one, Roon Radio is turned off there, as before.
 - **The zone left behind starts nothing.** Roon stops it as the queue leaves, which looks like a queue that ran out.
-  It is left alone until something plays there again (`lib/radio-gate.js`, `left`).
+  For 10 seconds after the move its radio does nothing, then the zone is looked at once: something played there
+  meanwhile gets its radio, and a stop does not start an album (`lib/radio-gate.js`, `left`).
 - **Roon Radio makes it wait.** Both fill the same queue, so only one runs. While Roon Radio is on, Rouen's switch shows
   off and Roon's page says "waiting"; when Roon Radio goes off, Random Album Radio goes on again. Rouen does not turn
   Roon Radio off in a zone by itself, only for a transfer (above) or when you switch Random Album Radio on.

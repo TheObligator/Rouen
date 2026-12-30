@@ -64,6 +64,14 @@ test("Roon Radio is turned off in the new zone only when ours was running and is
   }
 });
 
+test("Roon Radio on in the new zone is still turned off: switched on there is enough, running is not needed", () => {
+  const released = [];
+  const radio = createRadioTransfer({ enabled: { has: id => id === "pc" }, wanted: () => true, move: (a,b,done) => done(null),
+    releaseRoonRadio: (id,done) => { released.push(id); done(); }, ready: () => true, reset() {}, left() {}, refresh() {} });
+  radio.transfer("pc","phone",assert.ifError);
+  assert.deepEqual(released, ["phone"]);
+});
+
 test("wait for Roon Radio to release the destination, and finish the move when it refuses", () => {
   const w = setup(["pc","phone"]);
   let release, finished = false;

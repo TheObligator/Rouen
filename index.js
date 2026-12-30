@@ -601,7 +601,7 @@ const svc_settings = new RoonApiSettings(roon, {
       if (isdryrun) continue;
       const zoneId = k.slice(6);
       const enabled = v === "yes";
-      if (radioZones.has(zoneId) !== enabled) radioZones.set(zoneId, enabled, "Roon's settings", refreshSettings);
+      if ((enabled || v === "no") && radioZones.has(zoneId) !== enabled) radioZones.set(zoneId, enabled, "Roon's settings", refreshSettings);
     }
 
     l.values.do_update = vals.do_update || "no";
@@ -10783,7 +10783,7 @@ const desktopRadio = require("./lib/radio-desktop").createDesktopRadio({
 // tracks are not split by a random album, 2.1.2-t15) and the re-look after a hold: lib/radio-gate.js (moved out then).
 const radioGate = createRadioGate({
   handle: (zid) => { const z = zones[zid]; if (z && radioZones.has(zid)) handleRadioZone(z); },
-  zone: id => zones[id],
+  settled: (zid) => handleRadioZone(zones[zid], true),
   zoneOf: (id) => { const z = zones[id] || Object.values(zones).find((x) => (x.outputs || []).some((o) => o.output_id === id)); return z ? z.zone_id : id; },
 });
 // Everything a zone remembers, dropped (when it goes away, and when the Core unpairs): lib/radio-gate.js.
@@ -10928,7 +10928,7 @@ function handleRadioZone(z, isInitial, allowPlay) {
   // Roon Radio has the zone (it can be switched on from Roon's own apps), or its queue was just moved to another one.
   // The state is still recorded: a stop seen meanwhile must not read as a queue running out once this is over.
   const waits = radioZones.waits(z);
-  if (waits || (!allowPlay && radioGate.leftBehind(z))) {
+  if (waits || (!allowPlay && radioGate.leftBehind(z.zone_id))) {
     if (waits) forgetRadioZone(z.zone_id);   // no episode left to finish
     zonePrevState[z.zone_id] = z.state;
     return;

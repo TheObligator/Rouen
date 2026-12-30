@@ -43,7 +43,12 @@ const ZONE = {
 const STUB = `
 window.__zone = ${JSON.stringify(ZONE)};
 window.__posts = [];
-window.__ownRadioOn = false;
+window.__ownRadioOn = false;   // switched on (chosen), which only its own switch changes (2.1.1-t86)
+// The server's rule: ours waits while Roon Radio is on, as the zone stands when asked (lib/radio-choice.js report).
+function __radios() {
+  var roon = !!window.__zone.settings.auto_radio;
+  return { own: window.__ownRadioOn && !roon, roon: roon };
+}
 window.__ownDelay = 0;
 window.__roonDelay = 0;
 window.__hang = false;
@@ -79,9 +84,7 @@ window.__installFetch(function (url, opts) {
       if (body.shuffle !== undefined)    s.shuffle = body.shuffle;
       if (body.loop !== undefined)       s.loop = body.loop;
       if (body.auto_radio !== undefined) s.auto_radio = body.auto_radio;
-      // The server's rule, applied when the Core answers — not when asked.
-      if (window.__ownRadioOn && body.auto_radio === true) window.__ownRadioOn = false;
-      return { ok: true, radios: { own: window.__ownRadioOn, roon: !!s.auto_radio } };
+      return { ok: true, radios: __radios() };
     });
   }
   if (url.indexOf("/api/radio") > -1) {
@@ -91,12 +94,10 @@ window.__installFetch(function (url, opts) {
       return __hangOrDelay(opts, window.__ownDelay, function () {
         window.__ownRadioOn = !!rb.enabled;
         if (window.__ownRadioOn) window.__zone.settings.auto_radio = false;
-        return { ok: true, enabled: window.__ownRadioOn,
-                 radios: { own: window.__ownRadioOn,
-                           roon: !!window.__zone.settings.auto_radio } };
+        return { ok: true, enabled: __radios().own, radios: __radios() };
       });
     }
-    return window.__json({ enabled: window.__ownRadioOn, zones: [] });
+    return window.__json({ enabled: __radios().own, off: [] });
   }
   if (url.indexOf("/api/zone-state") > -1) {
     window.__zoneReads++;
@@ -151,10 +152,17 @@ test("the other switch moves on the tap, not on the Core's answer", async (t) =>
       T("during", state());
       await window.__sleep(1200);     // and after it
       T("after", state());
-      T("posts", window.__posts);
+      T("posts", window.__posts.slice());
+      rr.click();
+      await window.__sleep(1200);
+      T("back", state());
     `,
   });
   harness.assertNoPageError(assert, r);
+
+  await t.test("turning Roon Radio off again shows ours going on: it only waited (2.1.1-t86)", () => {
+    assert.deepEqual(r.back, { ra: true, rr: false });
+  });
 
   await t.test("the pane opens showing the zone's real state", () => {
     assert.deepEqual(r.before, { ra: true, rr: false });
