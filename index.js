@@ -569,7 +569,7 @@ const radioMix = tuning.createTuning(loadPersistedSettings, savePersistedSetting
 const radioZones = require("./lib/radio-choice").createRadioChoice({ load: loadPersistedSettings, save: savePersistedSettings,
   zones: () => zones, settingsOf: zoneSettings, connected: connectedNow, accepted: applyAcceptedZoneSettings,
   change: (id, patch, cb) => transportFirst().change_settings(id, patch, cb),   // native first (§19.24)
-  forget: id => forgetRadioZone(id), start: id => handleRadioZone(zones[id], false, true) });
+  forget: id => forgetRadioZone(id), changed: refreshSettings, start: id => handleRadioZone(zones[id], false, true) });
 const radioRuns = { has: radioZones.runs };   // switched on, and not waiting for Roon Radio
 // ---- Roon Settings: show version + offer to install an update ----
 function makeSettingsLayout() {
@@ -601,7 +601,7 @@ const svc_settings = new RoonApiSettings(roon, {
       if (isdryrun) continue;
       const zoneId = k.slice(6);
       const enabled = v === "yes";
-      if ((enabled || v === "no") && radioZones.has(zoneId) !== enabled) radioZones.set(zoneId, enabled, "Roon's settings", refreshSettings);
+      if ((enabled || v === "no") && radioZones.has(zoneId) !== enabled) radioZones.set(zoneId, enabled, "Roon's settings");
     }
 
     l.values.do_update = vals.do_update || "no";

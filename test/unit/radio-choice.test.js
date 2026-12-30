@@ -25,7 +25,7 @@ function rig(settings = {}) {
   let timers = [];
   const later = (fn, ms) => { const t = { at: clock + ms, fn }; timers.push(t); return t; };
   const cancel = t => { timers = timers.filter(x => x !== t); };
-  const store = { ...settings }, started = [], prev = {}, asked = [];
+  const store = { ...settings }, started = [], prev = {}, asked = [], redrawn = [];
   const zones = {
     phone: { zone_id: "phone", display_name: "Phone", state: "playing", queue_items_remaining: 6, now_playing: song("Guitarmass"), settings: { auto_radio: false } },
     pc: { zone_id: "pc", display_name: "Headset", state: "stopped", queue_items_remaining: 0, settings: { auto_radio: false } },
@@ -34,7 +34,7 @@ function rig(settings = {}) {
   const gate = createRadioGate({ handle: id => handle(zones[id]), settled: id => handle(zones[id], true), zoneOf: id => id,
     now: () => clock, setTimer: later, clearTimer: cancel });
   const choice = createRadioChoice({ now: () => clock, load: () => store, save: patch => Object.assign(store, patch), zones: () => zones,
-    settingsOf: z => z.settings, connected: () => true, forget: gate.forget, start: id => handle(zones[id], false, true),
+    settingsOf: z => z.settings, connected: () => true, forget: gate.forget, changed: () => redrawn.push(choice.has("pc")), start: id => handle(zones[id], false, true),
     change: (id, patch, cb) => asked.push({ id, patch, cb }), accepted: (z, patch) => Object.assign(z.settings, patch) });
   const moves = [];
   const transfer = createRadioTransfer({ enabled: { has: choice.runs }, wanted: choice.has, releaseRoonRadio: choice.standDown,
@@ -48,7 +48,7 @@ function rig(settings = {}) {
   /** A push from Roon. */
   const push = (id, change) => { zones[id] = { ...zones[id], ...change }; desktop.observe(zones[id]); handle(zones[id]); };
   for (const z of [zones.phone, zones.pc]) { desktop.observe(z, true); handle(z, true); }
-  return { store, zones, choice, transfer, moves, started, asked, push, tick: ms => {
+  return { store, zones, choice, transfer, moves, started, asked, redrawn, push, tick: ms => {
     clock += ms;
     for (let t; (t = timers.filter(x => x.at <= clock).sort((a, b) => a.at - b.at)[0]);) { cancel(t); t.fn(); }
   } };
@@ -152,7 +152,7 @@ test("a connection lost while Roon Radio is being turned off does not leave the 
 test("a switch that could not be saved is put back and said so", () => {
   const store = { radioOff: ["pc"] };
   const choice = createRadioChoice({ load: () => store, save: patch => { Object.assign(store, patch); return false; }, zones: () => ({}),
-    settingsOf: () => ({}), connected: () => true, forget: assert.fail, start: assert.fail, change: assert.fail, accepted: assert.fail });
+    settingsOf: () => ({}), connected: () => true, changed() {}, forget: assert.fail, start: assert.fail, change: assert.fail, accepted: assert.fail });
   let saved;
   choice.set("phone", false, "test", (_, ok) => { saved = ok; });
   assert.equal(saved, false);
@@ -227,6 +227,15 @@ test("Roon's settings page shows your choice, so saving it while Roon Radio is o
   assert.deepEqual([values.radio_phone, values.radio_pc], ["yes", "yes"]);
   const row = layout.find(l => l.setting === "radio_phone");
   assert.match(row.values.find(v => v.value === "yes").title, /waiting while Roon Radio is on/);
+});
+
+test("Roon's settings page is drawn again with the new value after every change, so an open one cannot put it back", () => {
+  const w = rig();
+  w.choice.set("pc", false, "Rouen's settings");
+  assert.deepEqual(w.redrawn, [false]);
+  w.choice.set("pc", true, "Rouen's settings");
+  assert.deepEqual(w.redrawn, [false, true]);
+  assert.match(indexSource(), /changed: refreshSettings, start: id => handleRadioZone/);
 });
 
 test("the route: only a plain true or false changes it", () => {
