@@ -96,9 +96,9 @@ test("index.js: unpaired, the server's own zones read again at once; Radio's own
   // Last, once the per-zone state is cleared: the zones' `added` hooks record afresh rather than being wiped after.
   assert.match(unpaired, /pushStatus\(\);\n    roonDirectZonesAgain\(\);[^\n]*$/);
   for (const s of ["forgetRadioZone", "scrobbleReset()", "delete zonePrevState[k]"]) assert.ok(unpaired.indexOf(s) < unpaired.indexOf("roonDirectZonesAgain()"), s);
-  assert.match(SRC, /start: id => \{ if \(connection\.connected\(\) && zones\[id\]\) handleRadioZone\(zones\[id\], false, true\); \}/, "turning Radio on starts it alone");
+  assert.match(SRC, /connected: connectedNow,[\s\S]*?start: id => handleRadioZone\(zones\[id\], false, true\) \}\);/, "turning Radio on starts it alone");
   assert.match(SRC, /function roonDirectZonesAgain\(\) \{ const s = roonLink\.session\(\); if \(s && s\.graph\) \{ zoneLive\.detach\(\); zoneLive\.attach\(s\.graph, \(\) => roonDirect\.keptOn\(s\)\); \} \}/);   // with what the library read kept (2.0.10-t28)
-  assert.match(SRC, /transportFirst\(\)\.change_settings\(zoneId, \{ auto_radio: false \}/);
+  assert.match(SRC, /change: \(id, patch, cb\) => transportFirst\(\)\.change_settings\(id, patch, cb\)/);   // lib/radio-choice.js
   assert.match(SRC, /transportFirst\(\)\.control\(zid, "play"/);
   assert.ok(!/core\.services\.RoonApiTransport\.(control|change_settings)\(/.test(SRC), "no transport sent around native first");
 });

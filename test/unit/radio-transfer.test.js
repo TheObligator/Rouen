@@ -7,21 +7,21 @@ const { createHandover } = require("../../lib/phone/handover");
 
 function setup(ids = ["pc", "kitchen"]) {
   const enabled = new Set(ids);
-  const calls = [], saved = [], refreshed = [], reset = [];
+  const calls = [], released = [], refreshed = [], reset = [], left = [];
   const radio = createRadioTransfer({
-    enabled,
+    // Read only: a transfer that could write the switches is what turned the phone's off (2.1.1-t86).
+    enabled: { has: id => enabled.has(id) }, wanted: id => enabled.has(id),
     move: (a,b,done) => calls.push({a,b,done}),
-    releaseRoonRadio: (id,done) => done(),
+    releaseRoonRadio: (id,done) => { released.push(id); done(); },
     ready: () => true,
-    reset: id => reset.push(id),
-    persist: () => saved.push([...enabled].sort()),
+    reset: id => reset.push(id), left: id => left.push(id),
     refresh: id => refreshed.push(id),
   });
-  return { radio, enabled, calls, saved, refreshed, reset };
+  return { radio, enabled, calls, released, refreshed, reset, left };
 }
 
-test("zone picker moves radio only after Roon confirms, without touching other rooms", () => {
-  const w = setup();
+test("a zone picker move leaves every switch alone, and looks at both zones again once Roon confirms", () => {
+  const w = setup(["pc", "phone", "kitchen"]);
   let post, result;
   mountTransferZone({ post: (_,fn) => { post = fn; } }, {
     connected: () => true, zones: () => ({}), transfer: w.radio.transfer,
@@ -30,17 +30,18 @@ test("zone picker moves radio only after Roon confirms, without touching other r
   assert.equal(w.radio.pending("pc"), true);
   assert.equal(w.radio.pending("phone"), true);
   assert.equal(w.radio.pending("kitchen"), false);
-  assert.deepEqual(w.saved, []);
+  assert.deepEqual(w.reset, []);
   w.calls[0].done(null);
   assert.deepEqual(result, {ok:true});
-  assert.deepEqual(w.saved, [["kitchen","phone"]]);
+  assert.deepEqual([...w.enabled], ["pc","phone","kitchen"]);
   assert.deepEqual(w.reset, ["pc","phone"]);
-  assert.deepEqual(w.refreshed, ["phone"]);
+  assert.deepEqual(w.left, ["pc"], "the zone left behind starts nothing");
+  assert.deepEqual(w.refreshed, ["pc","phone"]);
   assert.equal(w.radio.pending("pc"), false);
   assert.equal(w.radio.pending("phone"), false);
 });
 
-test("a refused move, overlapping request or same-zone move cannot steal radio", () => {
+test("a refused move, overlapping request or same-zone move changes nothing", () => {
   const w = setup();
   w.radio.transfer("pc","phone", err => assert.equal(err, "offline"));
   w.radio.transfer("phone","kitchen", err => assert.match(err, /in progress/));
@@ -48,44 +49,39 @@ test("a refused move, overlapping request or same-zone move cannot steal radio",
   w.calls[0].done("offline");
   assert.deepEqual([...w.enabled], ["pc","kitchen"]);
   assert.equal(w.calls.length, 1);
-  assert.deepEqual(w.saved, []);
+  assert.deepEqual([w.reset, w.left], [[], []]);
   assert.equal(w.radio.pending("pc"), false);
 });
 
-test("no radio on the source leaves the destination setting alone", () => {
-  for (const ids of [[], ["phone"]]) {
+test("Roon Radio is turned off in the new zone only when ours was running and is switched on there", () => {
+  for (const [ids, expected] of [[[], []], [["phone"], []], [["pc"], []], [["pc","phone"], ["phone"]]]) {
     const w = setup(ids);
     w.radio.transfer("pc","phone",assert.ifError);
     w.calls[0].done(null);
+    assert.deepEqual(w.released, expected, ids.join());
     assert.deepEqual([...w.enabled], ids);
-    assert.deepEqual(w.saved, []);
+    assert.deepEqual(w.left, ["pc"]);
   }
 });
 
-test("both radios already enabled leaves only the receiver enabled", () => {
-  const w = setup(["phone","pc"]);
-  w.radio.transfer("pc","phone",assert.ifError);
-  w.calls[0].done(null);
-  assert.deepEqual(w.saved, [["phone"]]);
-});
-
-test("wait for Roon Radio to release the destination and respect a refusal", () => {
-  const enabled = new Set(["pc"]);
+test("wait for Roon Radio to release the destination, and finish the move when it refuses", () => {
+  const w = setup(["pc","phone"]);
   let release, finished = false;
+  const left = [];
   const radio = createRadioTransfer({
-    enabled, move: (a,b,done) => done(null),
+    enabled: w.enabled, wanted: () => true, move: (a,b,done) => done(null),
     releaseRoonRadio: (id,done) => { release = done; },
-    ready: () => false, reset: assert.fail, persist: assert.fail, refresh: () => {},
+    ready: () => false, reset() {}, left: id => left.push(id), refresh() {},
   });
   radio.transfer("pc","phone", err => { assert.ifError(err); finished = true; });
   assert.equal(finished, false);
   release();
   assert.equal(finished, true);
-  assert.deepEqual([...enabled], ["pc"]);
+  assert.deepEqual(left, ["pc"]);
 });
 
-test("phone take and give move radio both ways and leave playback paused", async (t) => {
-  const w = setup(["pc"]);
+test("phone take and give leave both switches on and playback paused", async (t) => {
+  const w = setup(["pc","phone"]);
   const id = "a".repeat(32);
   const zones = {
     pc: {zone_id:"pc", display_name:"PC", state:"playing", now_playing:{three_line:{line1:"Track 2"}}},
@@ -114,8 +110,9 @@ test("phone take and give move radio both ways and leave playback paused", async
   tick();
   assert.equal((await h.take(id)).body.moved,true);
   assert.equal(zones.phone.state,"paused");
-  assert.deepEqual([...w.enabled],["phone"]);
+  assert.deepEqual(w.left,["pc"]);
   assert.equal((await h.give(id)).body.moved,true);
   assert.equal(zones.pc.state,"paused");
-  assert.deepEqual(w.saved,[["phone"],["pc"]]);
+  assert.deepEqual(w.left,["pc","phone"]);
+  assert.deepEqual([...w.enabled],["pc","phone"]);
 });

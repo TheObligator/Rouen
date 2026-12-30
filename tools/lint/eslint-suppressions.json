@@ -1,7 +1,7 @@
 {
   "index.js": {
     "no-empty": {
-      "count": 4
+      "count": 1
     },
     "no-promise-executor-return": {
       "count": 7

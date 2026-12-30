@@ -262,7 +262,7 @@
              what plays when this zone's queue runs out. Only one can be on. -->
         <div class="settings-block">
           <div class="settings-row">
-            <span class="settings-label">Random album radio <button class="settings-info-btn" data-info="When this zone's queue ends, keep playing whole random albums — a never-ending random album radio. Turning this on turns Roon Radio off for the zone." aria-label="Info">ⓘ</button></span>
+            <span class="settings-label">Random album radio <button class="settings-info-btn" data-info="When this zone's queue ends, keep playing whole random albums — a never-ending random album radio. On for every zone until you turn it off here. Moving the queue to another zone doesn't change it. Turning this on turns Roon Radio off for the zone." aria-label="Info">ⓘ</button></span>
             <label class="switch">
               <input type="checkbox" id="radio-toggle" aria-label="Random album radio">
               <span class="switch-track"><span class="switch-thumb"></span></span>
@@ -272,7 +272,7 @@
             <summary style="cursor:pointer;color:var(--accent-text);padding:6px 0">Tune random album radio</summary>
           </details>
           <div class="settings-row">
-            <span class="settings-label">Roon Radio <button class="settings-info-btn" data-info="Roon's own keep-playing-forever feature: when the queue ends it keeps going with similar tracks. Turning this on turns Random album radio off for the zone — both fill the same queue, so only one can run." aria-label="Info">ⓘ</button></span>
+            <span class="settings-label">Roon Radio <button class="settings-info-btn" data-info="Roon's own keep-playing-forever feature: when the queue ends it keeps going with similar tracks. Random album radio waits while this is on and goes on again when you turn it off — both fill the same queue, so only one can run." aria-label="Info">ⓘ</button></span>
             <label class="switch">
               <input type="checkbox" id="roon-radio-toggle" aria-label="Roon Radio">
               <span class="switch-track"><span class="switch-thumb"></span></span>

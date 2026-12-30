@@ -68,30 +68,6 @@ test("Roon previews, commits and Rouen edits use the same validated settings", (
   assert.equal(refreshed, 1);
 });
 
-test("both controls wait for Roon and only start a zone that released its own radio", () => {
-  const { setZone } = require("../../lib/radio-tuning");
-  let roon = true, reply, answer, starts = 0;
-  const active = new Set();
-  const ops = {
-    active, release: (_, cb) => { reply = cb; }, forget() {}, persist() {},
-    report: id => ({ own: active.has(id), roon }), start: () => starts++
-  };
-  const done = result => { answer = result; };
-  setZone("z", true, done, ops);
-  assert.equal(answer, undefined);
-  reply();
-  assert.deepEqual(answer, { own: false, roon: true });
-  assert.equal(starts, 0);
-  setZone("z", true, done, ops);
-  roon = false;
-  reply();
-  assert.deepEqual(answer, { own: true, roon: false });
-  assert.equal(starts, 1);
-  setZone("z", false, done, ops);
-  assert.deepEqual(answer, { own: false, roon: false });
-  assert.equal(starts, 1);
-});
-
 test("album and artist each unlock on the first of elapsed time or intervening adds", async () => {
   const { deps, pick, tick } = fixture();
   const mix = { albumDays: 30, albumCount: 3, artistDays: 7, artistCount: 2 };

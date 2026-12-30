@@ -6,6 +6,15 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t86] — 2026-12-29
+
+- Random Album Radio is on for every zone and stays on until you switch it off. Moving the queue used to take the switch with it: on in the new zone, off in the old one. On the owner's server the queue coming home from the phone switched the phone's off, and Play on the phone didn't bring it back. The class of error: a setting used to keep track of where the music is.
+- Zones it was switched off for are on again after this update, since Rouen can't tell which of them you switched off yourself.
+- A zone the queue was moved away from doesn't start an album of its own.
+- Roon Radio now only makes Random Album Radio wait. It goes on again when Roon Radio is turned off, where before it stayed off.
+- The log says when the switch is changed and from where.
+- The Android app is unchanged and needs no update.
+
 ## [2.1.1-t85] — 2026-12-29
 
 - Previous on the Android app starts at once from the phone's own copy of the song, and joins Roon's stream when it opens. The phone keeps the songs you have heard from the current album and the one before it, and the last ten songs of a playlist. This includes TIDAL and Qobuz. They stay up to 7 days and take 1 GB at most. A song never heard on the phone, or joined part way, still waits for Roon.

@@ -42,7 +42,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "rouen-backup-"));
 const LIVE = {
   version: "1.8.84",
   settings: {
-    homeRows: [{ id: "random", on: true }], labelsEnabled: true, radioZones: ["z1"],
+    homeRows: [{ id: "random", on: true }], labelsEnabled: true, radioZones: ["z1"], radioOff: ["z2"],
     shareServices: ["qobuz"], hqpHost: "10.0.0.2",
     discogsToken: "dt", fanartKey: "fk", qobuzWaveToken: "qw", tidalRefreshToken: "tr",
     smartPlaylists: [{ id: "s1", name: "Seventies" }],
@@ -85,7 +85,7 @@ test("1b. a backup holds each chosen part, and nothing it should not", () => {
   assert.deepEqual(b.playlists.user, LIVE.userPlaylists);
   assert.deepEqual(b.settingsFiles, LIVE.files);
   const text = JSON.stringify(b);
-  for (const never of ["playlistArt", "waveformAnalysis", "qobuzPasswordMd5", "radioZones"]) assert.ok(!text.includes(never), never + " leaked");
+  for (const never of ["playlistArt", "waveformAnalysis", "qobuzPasswordMd5", "radioZones", "radioOff"]) assert.ok(!text.includes(never), never + " leaked");
 
   const only = B.build(LIVE, ["later"], "manual");
   assert.deepEqual(only.parts, ["later"]);
@@ -139,7 +139,7 @@ test("2. a restore replaces the chosen parts, leaves the rest, and never touches
   assert.equal(withHash.settings.qobuzPasswordMd5, undefined);
   assert.equal(B.plan(b, ["settings"], { qobuzPasswordMd5: "h" }).settings.qobuzPasswordMd5, "h");
   // Core zone ids never travel, and are never restored over.
-  assert.deepEqual(B.plan(b, ["settings"], { radioZones: ["today"] }).settings.radioZones, ["today"]);
+  assert.deepEqual(B.plan(b, ["settings"], { radioOff: ["today"] }).settings.radioOff, ["today"]);
 
   // A part asked for that the backup does not hold is skipped, not emptied.
   const laterOnly = B.parse(JSON.stringify(B.build(LIVE, ["later"], "manual")));

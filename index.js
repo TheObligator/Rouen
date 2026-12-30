@@ -369,7 +369,6 @@ const albumIndex = {
 let _statusPair = "Starting\u2026";
 let _statusSync = "";   // "  \u2022  Roon library updating\u2026" while a sync is deferring background work
 let _statusPairErr = false;
-const radioZones = new Set();
 const zonePrevState = {};
 const zoneLogPrev = {};
 let labelsDb = null;
@@ -566,6 +565,12 @@ function pushStatus() {
 
 const tuning = require("./lib/radio-tuning");
 const radioMix = tuning.createTuning(loadPersistedSettings, savePersistedSettings);
+// Whether it is on for a zone: on unless you switched it off there, and only you change it (lib/radio-choice.js).
+const radioZones = require("./lib/radio-choice").createRadioChoice({ load: loadPersistedSettings, save: savePersistedSettings,
+  zones: () => zones, settingsOf: zoneSettings, connected: connectedNow, accepted: applyAcceptedZoneSettings,
+  change: (id, patch, cb) => transportFirst().change_settings(id, patch, cb),   // native first (§19.24)
+  forget: id => forgetRadioZone(id), start: id => handleRadioZone(zones[id], false, true) });
+const radioRuns = { has: radioZones.runs };   // switched on, and not waiting for Roon Radio
 // ---- Roon Settings: show version + offer to install an update ----
 function makeSettingsLayout() {
   const st = updater.getStatus();
@@ -596,7 +601,7 @@ const svc_settings = new RoonApiSettings(roon, {
       if (isdryrun) continue;
       const zoneId = k.slice(6);
       const enabled = v === "yes";
-      if (radioZones.has(zoneId) !== enabled) setAlbumRadio(zoneId, enabled, refreshSettings);
+      if (radioZones.has(zoneId) !== enabled) radioZones.set(zoneId, enabled, "Roon's settings", refreshSettings);
     }
 
     l.values.do_update = vals.do_update || "no";
@@ -1487,6 +1492,7 @@ function roonDirectPaired() { roonFinder.compare(); roonDirect.paired(); }
 // Reached: paired, or native mode's link open, whatever it has read yet (§19.27).
 const connection = createConnected({ core: () => core, native: () => roonDirect.albums() !== null, linked: () => roonLink.session() !== null,
   found: () => roonFinder.core() });
+function connectedNow() { return connection.connected(); }
 function isAlone() { return connection.alone(); }
 // The zones read from the server's own objects while its connection is open (lib/zone-live.js, §18.3).
 function roonDirectLinkUp() { roonDirect.linkUp(); const s = roonLink.session(); if (s && s.graph) zoneLive.attach(s.graph, () => roonDirect.keptOn(s)); }
@@ -10757,48 +10763,32 @@ mountUpdateRoutes(app, { updater, isDocker: () => process.env.DOCKER === "1", ch
 // Keeps a zone playing whole random albums when its queue runs dry — but only
 // while Roon Radio (auto_radio) is OFF for that zone, so the two never fight.
 // While a zone is playing we top up gaplessly as it reaches its last track;
-// if it ever stops with an empty queue (or you enable radio while idle) we
-// start a fresh random album. Enabled per zone and persisted across restarts.
+// if it ever stops with an empty queue (or you enable radio while idle) we start a fresh random album.
 // ---------------------------------------------------------------------------
 radioMix.routes(app, refreshSettings);
 const radioTransfer = require("./lib/radio-transfer").createRadioTransfer({
-  enabled: radioZones,
+  enabled: radioRuns, wanted: radioZones.has,
   move: (from, to, done) => devicesTransferFirst().transfer_zone(from, to, (err) => done(err)),
-  releaseRoonRadio: standDownRoonRadio,
+  releaseRoonRadio: radioZones.standDown,
   ready: id => !!(connection.reachable() && zones[id] && !zoneSettings(zones[id]).auto_radio),
   reset: id => { forgetRadioZone(id); delete zonePrevState[id]; },
-  persist: persistRadio,
+  left: radioLeft,
   refresh: id => handleRadioZone(zones[id], true),
 });
 const desktopRadio = require("./lib/radio-desktop").createDesktopRadio({
-  enabled: radioZones, pending: radioTransfer.pending, follow: radioTransfer.follow,
+  enabled: radioRuns, pending: radioTransfer.pending, follow: radioTransfer.follow,
   resume: id => handleRadioZone(zones[id]),
 });
-// Prefer the volume-backed settings.json (survives container recreation).
-// Fall back to roon.load_config for backward compatibility.
-try {
-  const s = loadPersistedSettings();
-  if (Array.isArray(s.radioZones)) s.radioZones.forEach(z => radioZones.add(z));
-} catch (e) {} // corrupt/missing settings.json — start with empty radioZones
-if (!radioZones.size) {
-  try {
-    const saved = (roon.load_config && roon.load_config("rra_settings")) || {};
-    if (Array.isArray(saved.radioZones)) saved.radioZones.forEach(z => radioZones.add(z));
-  } catch (e) {} // legacy Roon config may not exist — safe to ignore
-}
-function persistRadio() {
-  const zones = [...radioZones];
-  try { roon.save_config && roon.save_config("rra_settings", { radioZones: zones }); } catch (e) {} // optional Roon config API — savePersistedSettings below is the primary store
-  savePersistedSettings({ radioZones: zones });
-}
 // Each zone's radio working state, when a top-up may run (an append's hold, and Rouen's own plays being sent: a disc's
 // tracks are not split by a random album, 2.1.2-t15) and the re-look after a hold: lib/radio-gate.js (moved out then).
 const radioGate = createRadioGate({
   handle: (zid) => { const z = zones[zid]; if (z && radioZones.has(zid)) handleRadioZone(z); },
+  zone: id => zones[id],
   zoneOf: (id) => { const z = zones[id] || Object.values(zones).find((x) => (x.outputs || []).some((o) => o.output_id === id)); return z ? z.zone_id : id; },
 });
 // Everything a zone remembers, dropped (when it goes away, and when the Core unpairs): lib/radio-gate.js.
 function forgetRadioZone(zoneId) { radioGate.forget(zoneId); }
+function radioLeft(zoneId) { radioGate.left(zoneId); }
 function radioForgetAll() { radioGate.forgetAll(); }
 // A play route's request holds its zone's top-up while it is sent (lib/radio-gate.js; mounted before the routes).
 function radioPlays(req, res, next) { radioGate.playing(req, res, next); }
@@ -10810,57 +10800,6 @@ function applyAcceptedZoneSettings(zone, patch) {
   for (const k of ["shuffle", "loop", "auto_radio"]) {
     if (patch[k] !== undefined) zone.settings[k] = patch[k];
   }
-}
-
-// Both of a zone's radios, as they actually stand right now.
-//
-// One shape, reported by BOTH write routes, because the client paints BOTH
-// switches from whichever one it called — turning either radio on moves the
-// other switch, so an answer that spoke only for the radio you asked about
-// would always leave the other one showing the state from before the rule ran.
-// Read from the live sources rather than from what the caller requested: a
-// change the Core refused must not come back as a switch that moved.
-function radioReport(zoneId) {
-  const zone = zoneId && zones[zoneId];
-  return {
-    own:  !!(zoneId && radioZones.has(zoneId)),
-    roon: zone ? zoneSettings(zone).auto_radio : false,
-  };
-}
-
-// Zones with a stand-down waiting on the Core right now. Between the request
-// and its ack the zone still reports auto_radio ON, and any ordinary push in
-// that window (a track change, a queue update) would send the yield guard in
-// handleRadioZone below the wrong way — switching off the radio we are in the
-// middle of turning on.
-const roonStandDownPending = new Set();
-
-// Turn Roon Radio off for a zone because our own radio is being turned on.
-//
-// The one place that direction of the exclusivity rule is implemented, so the
-// HTTP route and Roon's own settings panel cannot drift apart — from either
-// surface, "Random album radio on" means "Roon Radio off".
-//
-// Calls back with true when Roon Radio was on and is now off, false when there
-// was nothing to do or the Core refused. Deliberately does not throw: a Core
-// that rejects the change leaves ITS radio on, and the caller reports the real
-// state rather than a hoped-for one.
-function standDownRoonRadio(zoneId, cb) {
-  const zone = zoneId && zones[zoneId];
-  if (!connection.connected() || !zone) return cb(false);
-  if (radioToTurnOff("own", zoneSettings(zone).auto_radio, true) !== "roon") return cb(false);
-  roonStandDownPending.add(zoneId);
-  transportFirst().change_settings(zoneId, { auto_radio: false }, (err) => {   // native first (§19.24)
-    roonStandDownPending.delete(zoneId);
-    if (err) {
-      console.warn("[radio] could not turn Roon Radio off for " + zoneId + ": " +
-                   (typeof err === "string" ? err : JSON.stringify(err)));
-      return cb(false);
-    }
-    applyAcceptedZoneSettings(zones[zoneId] || zone, { auto_radio: false });
-    console.log(`[radio] random album radio on for ${zone.display_name || zoneId} — Roon Radio off`);
-    cb(true);
-  });
 }
 
 // Log every genuine zone state change, ALWAYS — not behind DEBUG.
@@ -10914,7 +10853,7 @@ const albumDiscovery = require("./lib/radio-discovery").createDiscovery({
   get: smartCacheGet, put: smartCacheSet, log: line => console.log(line),
   pool: async () => albumIndex.albums.length ? albumIndex.albums : (await pickRandomAlbums(1)).albums,
   find: findSharedAlbum, recent: cutoff => labelsDb ? playedAlbumKeysSince(cutoff) : new Set(),
-  genres: albumGenresBest, listenKey, queue: peekQueueRaw, active: id => radioZones.has(id),
+  genres: albumGenresBest, listenKey, queue: peekQueueRaw, active: radioZones.runs,
   marks: roonDirect.marks, playAlbumByOffset, append: id => radioTopUp(id, "queue", true), remove: (zoneId, ids) => roonDirect.queueEdit?.edit({ zoneId, action: "remove", ids }),
   transport: () => ({ play_from_here: (id, ...a) => { transportFirst().newQueue(id); core.services.RoonApiTransport.play_from_here(id, ...a); },
     control: (id, op, done) => transportFirst().control(id, op, done, "skip") }), byImage: (image, title) => albumIndex.albums.find(a => a.image_key === image && a.title === title),
@@ -10986,22 +10925,12 @@ const resumeStranded = require("./lib/radio-resume").createRadioResume({ recheck
 function handleRadioZone(z, isInitial, allowPlay) {
   if (!z || !radioZones.has(z.zone_id) || radioTransfer.pending(z.zone_id) || desktopRadio.waiting(z.zone_id) || recovery.busy(z.zone_id)) return;
 
-  // Roon Radio can be switched on from Roon's own apps, which know nothing of
-  // our rule. Both radios are then on for this zone — and ours is the one that
-  // does nothing, because radioDecision() stands down while auto_radio is set.
-  // Left alone, that is a switch sitting lit in Settings over a radio that will
-  // never run: the "on but silently inert" state the whole rule exists to
-  // prevent, just arrived at from outside. Yield, because Roon Radio is the one
-  // the user just asked for.
-  //
-  // Not while our own stand-down is still in flight: until the Core acks it the
-  // zone still reports auto_radio ON, and this would switch off the radio that
-  // request is in the middle of turning on.
-  if (zoneSettings(z).auto_radio && !roonStandDownPending.has(z.zone_id)) {
-    radioZones.delete(z.zone_id);
-    forgetRadioZone(z.zone_id);   // no episode left to finish
-    persistRadio();
-    console.log(`[radio] Roon Radio on for ${z.display_name || z.zone_id} — random album radio off`);
+  // Roon Radio has the zone (it can be switched on from Roon's own apps), or its queue was just moved to another one.
+  // The state is still recorded: a stop seen meanwhile must not read as a queue running out once this is over.
+  const waits = radioZones.waits(z);
+  if (waits || (!allowPlay && radioGate.leftBehind(z))) {
+    if (waits) forgetRadioZone(z.zone_id);   // no episode left to finish
+    zonePrevState[z.zone_id] = z.state;
     return;
   }
 
@@ -11078,25 +11007,7 @@ function scrobbleReset() { listening.reset(); }
 // The library changed: plays' albums named against it, and the history read once (lib/listening/listening.js).
 function listeningLibraryChanged() { listening.libraryChanged(); }
 
-app.get("/api/radio", (req, res) => {
-  const zoneId = req.query.zone;
-  res.json({ enabled: zoneId ? radioZones.has(zoneId) : false, zones: [...radioZones] });
-});
-app.post("/api/radio", (req, res) => {
-  const zoneId  = (req.body && req.body.zone) || null;
-  const enabled = !!(req.body && req.body.enabled);
-  if (!zoneId) return res.status(400).json({ error: "zone required" });
-
-  setAlbumRadio(zoneId, enabled, radios => res.json({ ok: true, enabled: radios.own, radios }));
-});
-
-function setAlbumRadio(zoneId, enabled, done) {
-  tuning.setZone(zoneId, enabled, done, {
-    active: radioZones, forget: forgetRadioZone, release: standDownRoonRadio,
-    report: radioReport, persist: persistRadio,
-    start: id => { if (connection.connected() && zones[id]) handleRadioZone(zones[id], false, true); }
-  });
-}
+radioZones.routes(app);
 
 // An album's extras and its stored release date, each extras answer timed for the share card's log:
 // lib/routes/album-extras.js (moved out in v2.0.3-t5).
@@ -11456,7 +11367,7 @@ function phoneDevices() { return away.devices; }
 // Recently played or the paused phone player is required to invoke it.
 const recovery = require("./lib/continue-listening").createContinue({
   file: path.join(__dirname, "data", "continue-listening.json"),
-  zones: () => zones, owner: profiles.whose, radio: radioZones, pending: radioTransfer.pending,
+  zones: () => zones, owner: profiles.whose, radio: radioRuns, pending: radioTransfer.pending,
   away, allowed: phone => away.handover.prefs()[phone ? "in" : "out"],
   isPhone: z => !!away.devices.phoneName(z, zones),
   queue: peekQueueRaw, follow: radioTransfer.follow,
@@ -11474,8 +11385,7 @@ function continueListening() { return recovery; }
 app.get("/api/phone/resume", phoneStartup.resume);
 // Shuffle / repeat / Roon Radio for a zone: lib/routes/zone-settings.js (moved out in v1.9.72-t27, unchanged).
 mountZoneSettings(app, { connected: () => connection.reachable(), zones: () => zones, outputs: () => outputs, transport: nativeFirst, applyAccepted: applyAcceptedZoneSettings,
-  radio: { toTurnOff: radioToTurnOff, isOn: (id) => radioZones.has(id), report: radioReport,
-    stop: (id) => { radioZones.delete(id); forgetRadioZone(id); persistRadio(); } } });
+  radio: { toTurnOff: radioToTurnOff, isOn: (id) => radioZones.has(id), report: radioZones.report, stop: forgetRadioZone } });
 
 // Group outputs into one synchronised zone: lib/routes/group-outputs.js (moved out in 2.0.9-t12, unchanged).
 mountGroupOutputs(app, { connected: () => connection.reachable(), outputs: () => outputs, transport: devicesFirst });

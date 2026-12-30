@@ -1,6 +1,7 @@
 # Moving the queue between zones
 
-Status: §1 built in 2.0.9-t9. §2 built in 2.0.9-t12 (the owner, 2026-12-12: "Yes, build it that way").
+Status: §1 built in 2.0.9-t9. §2 built in 2.0.9-t12 (the owner, 2026-12-12: "Yes, build it that way"). §3 built in
+2.1.1-t86.
 
 The owner (2026-12-11), item 2 of the list before the next release to `main`:
 
@@ -135,3 +136,27 @@ the switch out.
 The delayed pause only guards against an automatic start. A newer explicit Play on the
 destination supersedes that hold. Continue to protect the source, unrelated zones and
 pending transfers back to the home output.
+
+## 3. Random Album Radio's switch (2.1.1-t86)
+
+The owner, 2026-12-29: "Why is random album radio getting toggled off? that should be the default and not get changed by
+things".
+
+**What happened.** From 2.1.0 the switch went with the queue: on in the new zone, off in the one left behind. On the
+owner's server that took it off a zone 21 times between 2026-12-16 and 2026-12-29. Continue listening usually brought it
+back to the phone, but plain Play on the phone did not, so its radio stayed off.
+
+**The rule** (`lib/radio-choice.js`):
+
+- **On for every zone,** new ones included, unless you switched it off there. The zones switched off are what is kept
+  (`settings.json` `radioOff`). The older list of zones switched on (`radioZones`) is no longer read, so a zone it had
+  lost is on again. Neither goes in a backup: they name this Core's zones.
+- **Only you change it,** in Rouen's Settings or on Roon's settings page for the extension. Each change is logged with
+  where it came from.
+- **A transfer changes neither zone's switch.** Radio goes on in the new zone if it is on there. If Roon Radio is on in
+  the new zone and Random Album Radio was running in the old one, Roon Radio is turned off there, as before.
+- **The zone left behind starts nothing.** Roon stops it as the queue leaves, which looks like a queue that ran out.
+  It is left alone until something plays there again (`lib/radio-gate.js`, `left`).
+- **Roon Radio makes it wait.** Both fill the same queue, so only one runs. While Roon Radio is on, Rouen's switch shows
+  off and Roon's page says "waiting"; when Roon Radio goes off, Random Album Radio goes on again. Rouen does not turn
+  Roon Radio off in a zone by itself, only for a transfer (above) or when you switch Random Album Radio on.
