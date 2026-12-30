@@ -95,6 +95,20 @@ class SkipGuardTest {
         assertEquals("c", other.begin("previous", "c", 1, 700)!!.track)
     }
 
+    @Test fun aWaitingPreviousOutlivesTheNewStreamThatStartsBeforeRoonsAnswer() {
+        val first = guard.begin("previous", "b", 5, 0)!!
+        assertNull(guard.begin("previous", "b", 5, 334))
+        assertNull("the second press is still owed", guard.playing("b", 6))
+        assertFalse(first.cancelled)
+        first.land(landedOn("b"))
+        assertEquals("b", guard.next(first, 6, 900)!!.track)
+    }
+
+    @Test fun aPreviousRoonAnsweredButNeverOpenedDoesNotLockTheButton() {
+        guard.begin("previous", "b", 5, 0)!!.land(landedOn("b"))
+        assertEquals("b", guard.begin("previous", "b", null, 9000)!!.track)
+    }
+
     @Test fun aWaitingPreviousIsDroppedWhenTheFirstFailsComesLateOrIsReplaced() {
         val refused = guard.begin("previous", "b", 1, 0)!!
         assertNull(guard.begin("previous", "b", 1, 300))

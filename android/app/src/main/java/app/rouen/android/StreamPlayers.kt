@@ -1,6 +1,7 @@
 package app.rouen.android
 
 import android.content.Context
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -11,6 +12,8 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import java.net.MalformedURLException
+import java.net.URL
 
 /** The ExoPlayers that play Rouen's streams, and how they read them. Moved out of [PlayerService] unchanged (2.1.1-t85). */
 @UnstableApi
@@ -66,11 +69,22 @@ internal class StreamPlayers(
         }
     }
 
-    private companion object {
+    companion object {
+        /** A session's url, relative to the server as Rouen gives it, made absolute. */
+        fun resolve(base: String, url: String): String? {
+            if (url.isEmpty()) return null
+            return try {
+                URL(URL("$base/"), url).toString()
+            } catch (e: MalformedURLException) {
+                Log.w("RouenPlayer", "bad session url: $url")
+                null
+            }
+        }
+
         // Keep HTTP reads bounded so half-open cellular/Tailscale sockets recover via byte Range
         // instead of hanging silently for minutes; paused sessions rest quietly between checks.
-        const val READ_TIMEOUT_MS = 25_000
-        const val CONNECT_TIMEOUT_MS = 10_000
-        const val LOAD_RETRIES = 40
+        private const val READ_TIMEOUT_MS = 25_000
+        private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val LOAD_RETRIES = 40
     }
 }

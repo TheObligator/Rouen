@@ -50,7 +50,7 @@ function rig(o = {}) {
   };
   const session = { graph: stubGraph(o), g };
   const t = createTransport({ link: o.noLink ? null : { session: () => session }, inTurn: (fn) => fn(), on: () => o.off !== true,
-    zone: (id) => (id === ZONE_ID || id === OUTPUT_ID ? z : null), waitMs: 40, pollMs: 5 });
+    zone: (id) => (id === ZONE_ID || id === OUTPUT_ID ? z : null), waitMs: 40, pollMs: 5, settleMs: 25 });
   return { t, z, sent };
 }
 const bytes = (fn) => fn(new BinaryWriter()).toBuffer();
@@ -196,4 +196,17 @@ test("the review: the toggle from loading is seen only once the state changes; o
   assert.equal(look(one).line, "River - Joni Mitchell");
   const g = stubGraph({ endpointIdKnown: true });
   assert.ok("notSent" in endpointFor(g, { oid: 99n }, { output_id: OUTPUT_ID, display_name: "Stereo Fives" }), "an endpoint matched by id in another zone");
+});
+
+test("a Previous seen only as loading is answered once the song shown has settled", async () => {
+  const back = (/** @type {number | null} */ named) => rig({ takes: (sig, args, z) => {
+    z.state = "loading"; z.now_playing.seek_position = null;
+    if (named !== null) setTimeout(() => { z.now_playing.three_line.line1 = "All I Want"; }, named);
+  } });
+  // The state can be told before the song: the answer names the song the phone plays its own copy of.
+  const late = back(12);
+  assert.deepEqual(await late.t.command(ZONE_ID, "previous"), { seen: true });
+  assert.equal(late.z.now_playing.three_line.line1, "All I Want");
+  // The same song started again: nothing more will change, and it still counts.
+  assert.deepEqual(await back(null).t.command(ZONE_ID, "previous"), { seen: true });
 });

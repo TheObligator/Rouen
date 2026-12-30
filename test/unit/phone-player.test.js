@@ -8,6 +8,7 @@ const net = require("node:net");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const fragment = require("../../lib/phone/fragment");
 const { createPhonePlayer, zoneName, macOf } = require("../../lib/phone/player");
 const { strm, flac, createFakeCore } = require("../lib/fake-squeeze-core");
 const { fakeSpawn } = require("../lib/fake-ffmpeg");
@@ -379,4 +380,38 @@ test("a short song still moves on, whether Roon says what is left, never does, o
     await core.waitFor(() => count(core, "STMu") === 1, 2000, "STMu with " + left);
     p.stop();
   }
+});
+
+test("a cut-off first stream stays held while the song's remaining time runs down with it", async t => {
+  // [held, left at the start, position reported]: what is left shrinks as the stream plays, and so does the stream.
+  for (const [held, left, at] of [[15550, 40000, 12000], [9000, 30000, 7500], [40000, 90000, 38000]]) {
+    const { core, p } = await setup(t, { "/a": flac(44100, 16, held) });
+    p.start();
+    await core.waitFor(() => core.got.some(m => m.op === "HELO"));
+    core.send("strm", req("/a", core.streamPort));
+    await core.waitFor(() => p.info().timeline[0]?.done);
+    p.report({ session: 1, position: 500, buffered: held, state: "playing", coreRemaining: left - 500 });
+    p.report({ session: 1, position: at, buffered: held, state: "playing", coreRemaining: left - at });
+    await sleep(300);
+    assert.equal(count(core, "STMu"), 0, held + " ms held of " + left);
+    p.stop();
+  }
+});
+
+test("what Roon said of the song before is not held against a short song it then says nothing of, nor one a repair failed on", async t => {
+  const quiet = { remaining: 0 }, sess = { n: 1, meta: [quiet], timeline: () => [{ done: true, length: 20000 }] };
+  const look = (/** @type {number} */ at) => fragment.checkFirstStream(sess, () => {}, at);
+  fragment.told(quiet, 180000, 500); look(0);
+  assert.equal(quiet.truncated, true);
+  fragment.told(quiet, 0, 9000); look(0);
+  assert.equal(quiet.truncated, true, "Roon may still say");
+  fragment.told(quiet, 0, 10500); look(0);
+  assert.equal(quiet.truncated, false);
+  // Roon was asked to go on from the end of the held stream, and that led nowhere.
+  const meta = { truncated: true, repair: { until: 1200, stops: 3, trim: 0 } };
+  sess.meta = [meta];
+  fragment.told(meta, 15000, 5000); look(600);
+  assert.equal(meta.truncated, true, "the repair may still come");
+  look(1300);
+  assert.equal(meta.truncated, false);
 });

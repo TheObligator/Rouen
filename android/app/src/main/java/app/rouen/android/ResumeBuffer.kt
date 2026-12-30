@@ -12,6 +12,7 @@ import org.json.JSONObject
  * Never request more music, or treat a stream as a downloadable album.
  */
 internal class ResumeBuffer {
+    private companion object { const val START_MS = 1500L }
     private var active = ""
     private var worker = ""
     private val originals = linkedMapOf<String, OriginalRange>()
@@ -74,7 +75,9 @@ internal class ResumeBuffer {
             details.getLong("rangeEnd") != details.getLong("rangeStart") + details.getLong("duration") ||
             details.getLong("rangeEnd") > saved.length + 1)) return unavailable("invalid range")
         val audio = File(dir, if (details.optString("type") == "flac") "start.flac" else "start.ogg")
-        val offset = details.getLong("offset") + song.position - saved.position
+        val exact = details.getLong("offset") + song.position - saved.position
+        // A song asked from its start plays from a clip that begins just inside it.
+        val offset = if (song.position == 0L && exact in -START_MS..-1L) 0L else exact
         if (offset < 0 || offset + 3000 > details.optLong("duration", 0L)) return unavailable("outside playable window")
         if (!audio.isFile || audio.length() != details.getLong("bytes")) return unavailable("missing or incomplete file")
         return Clip(audio, offset, details.getLong("duration"))

@@ -239,7 +239,9 @@ class PhoneLink(
                 val ms = SystemClock.elapsedRealtime() - request.started
                 ResumeTrace.record("${request.op} HTTP ${r.code} after $ms ms")
                 if (!running) return@submit
-                if (r.code == 200) request.land(r.json()?.optJSONObject("now"))?.let { host.onWentBack(this, request, it) }
+                val now = r.json()?.optJSONObject("now")
+                if (r.code == 200) request.land(now)
+                now?.let { host.onWentBack(this, request, it) }
                 if (r.code != 200) {
                     val changed = r.code == 409 && r.json()?.optBoolean("changed") == true
                     if (r.code == 409 && !changed) verifySession()
@@ -259,7 +261,8 @@ class PhoneLink(
                     ResumeTrace.record("Skip ${request.operation} resolved as $outcome")
                     if (running && !request.cancelled) {
                         if (outcome == "rejected") rejected(false)
-                        else if (outcome == "accepted" || outcome == "pending") request.accepted = true
+                        else if (outcome == "accepted") request.land(reply?.optJSONObject("now"))?.let { host.onWentBack(this, request, it) }
+                        else if (outcome == "pending") request.accepted = true
                     }
                 }
             }

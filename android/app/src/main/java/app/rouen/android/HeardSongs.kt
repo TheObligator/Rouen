@@ -58,8 +58,9 @@ internal class HeardSongs(private val root: File, private val buffer: ResumeBuff
         val before = all.firstOrNull { it.album != playing }?.album
         var used = 0L
         all.forEachIndexed { index, song ->
-            used += song.bytes
-            if (used > room || (index >= RECENT && song.album != playing && song.album != before)) song.dir.deleteRecursively()
+            val over = used + song.bytes > room
+            if (over || (index >= RECENT && song.album != playing && song.album != before)) song.dir.deleteRecursively()
+            else used += song.bytes
         }
     }
 

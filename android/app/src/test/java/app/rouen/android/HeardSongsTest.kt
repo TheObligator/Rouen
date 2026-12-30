@@ -53,6 +53,13 @@ class HeardSongsTest {
         assertEquals(0L, heard.load("home", song("B"))!!.offset)
     }
 
+    @Test fun theSongPlayingStartsAgainFromAClipThatBeginsJustInsideIt() {
+        val buffer = ResumeBuffer()
+        for (from in listOf(0L, 60L, 300L, 1500L)) assertEquals(0L, buffer.load(slot(song("A"), from), "home", song("A"))!!.offset)
+        assertNull("its beginning is missing", buffer.load(slot(song("A"), 1501), "home", song("A")))
+        assertNull("only a song asked from its start", buffer.load(slot(song("A"), 300), "home", song("A").copy(position = 100)))
+    }
+
     @Test fun thisAlbumAndTheOneBeforeItStayWhole() {
         val albums = listOf("One", "Two", "Three").map { album -> (1..14).map { song("$album $it", album, "Band feat. $it") } }
         albums.flatten().forEach { assertTrue(keep(it)) }
@@ -86,6 +93,18 @@ class HeardSongsTest {
         assertFalse(has(songs[0]))
         assertTrue(has(songs[5]))
         assertTrue(root.walk().filter { it.isFile }.sumOf { it.length() } <= 5000)
+    }
+
+    @Test fun aSongThatIsRemovedTakesNoRoomFromTheOnesThatStay() {
+        val small = HeardSongs(root, ResumeBuffer(), room = 50_000)
+        val old = song("B1", "Before")
+        keep(old, small)
+        assertTrue(small.keep(slot(song("X", "Other"), bytes = 100_000), "home", ++clock))
+        (1..8).forEach { keep(song("P$it"), small) }
+        keep(song("B2", "Before"), small)
+        keep(song("P9"), small)
+        assertFalse(has(song("X", "Other")))
+        assertTrue(has(old))
     }
 
     @Test fun aWeekOldSongAndADamagedOneAreNotPlayed() {

@@ -36,6 +36,36 @@ class GoingBackTest {
         assertNull(back.take(5001))
     }
 
+    @Test fun aSongWaitingForTheStopIsForgottenByTheNextPressOrAPause() {
+        // The owner's phone, 2026-12-29: pressed again at 334 ms, and the old stream stopped at 440 ms.
+        val back = GoingBack()
+        val landing = GoingBack.landing(now())!!
+        back.hold(landing, 194)
+        back.drop()
+        assertNull(back.take(440))
+        // What Roon chose before stays known: its copy may be the one playing.
+        back.starts(landing)
+        back.drop()
+        assertTrue(back.chosen(landing.track))
+    }
+
+    @Test fun aRefusedSecondPressLeavesTheSongTheFirstOneLandedOn() {
+        // A zone that hangs on the first Previous refuses the second: the phone still has a song to play.
+        val back = GoingBack()
+        val landing = GoingBack.landing(now())!!
+        back.landed(landing, 400)
+        back.drop()
+        assertSame(landing, back.refused(3700))
+        assertNull("once", back.refused(3800))
+        back.landed(landing, 400)
+        assertNull("too long ago", back.refused(20000))
+        for (end in listOf<(GoingBack) -> Unit>({ it.cancel() }, { it.clear() }, { it.starts(landing) })) {
+            back.landed(landing, 400)
+            end(back)
+            assertNull(back.refused(500))
+        }
+    }
+
     @Test fun onlyTheSongRoonChoseCanGoOnWithoutRoon() {
         val back = GoingBack()
         val landing = GoingBack.landing(now())!!

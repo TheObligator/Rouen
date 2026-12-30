@@ -23,8 +23,6 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
 import org.json.JSONObject
-import java.net.MalformedURLException
-import java.net.URL
 
 /**
  * The phone's player (dev/design/android-app.md §4.8–§4.10): this phone as a Roon zone, through Rouen.
@@ -93,14 +91,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private lateinit var output: ContinuousOutput
     private val focus by lazy { PlaybackFocus(this, main, { exo }) {
         exo?.pause()
-        if (!local.on) {
-            cancelReconnect()
-            cancelResume()
-            live.cancel()
-            staging = false
-            pauseOpening = session == null
-            link?.control("pause")
-        }
+        if (!local.on) pausedByPhone()
     } }
     private val players by lazy { StreamPlayers(this, buffer, streamGuard, { output }, { base }, { api },
         { Way.homeNetwork(baseKind, baseOnLan) }, { livePaused }, { liveStarving }) }
@@ -160,6 +151,16 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         showStarting(false)
     }
     @Volatile private var attempt = 0L
+    /** Headphones out, the car gone, a call: Roon is asked to pause too, and no answer still on its way may start sound. */
+    private fun pausedByPhone() {
+        skips.clear(); back.cancel()
+        cancelReconnect()
+        cancelResume()
+        live.cancel(); staging = false
+        pauseOpening = session == null
+        link?.control("pause")
+    }
+
     private fun cancelResume() {
         confirmCachedPlay = false
         cachedRetry.cancel()
@@ -279,6 +280,8 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             ResumeTrace.record(if (hit == null) "cache miss" else "cache hit ${hit.kind} at ${hit.start} ms")
             main.post {
                 if (loadingTrack === track) loadingTrack = null
+                // Nothing to play meanwhile: a Play may be pressed at once.
+                if (hit == null && displayed === track && back.chosen(track)) openingUntil = 0L
                 val (uri, start) = hit ?: return@post
                 if (destroyed || exo !== p || displayed !== track || local.on || session != null || p.playWhenReady ||
                     (p.currentMediaItem?.mediaId == "cached-start" && p.playerError == null && p.playbackState != Player.STATE_ENDED) ||
@@ -675,6 +678,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
     private fun send(owner: PhoneLink, request: SkipGuard.Request) {
         val op = request.op
         val id = request.session
+        back.drop()   // what the press before this one landed on is passed already
         ResumeTrace.record("$op pressed ${request.operation}")
         main.postDelayed({
             if (!destroyed && !request.cancelled && link === owner) {
@@ -710,7 +714,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             main.post {
                 if (destroyed || link !== owner || request.cancelled) return@post
                 skips.clear(request)
-                if (!changed) Toast.makeText(this, "Couldn’t skip track.", Toast.LENGTH_SHORT).show()
+                if (changed) return@post
+                Toast.makeText(this, "Couldn’t skip track.", Toast.LENGTH_SHORT).show()
+                if (session == null && !staging) back.refused(SystemClock.elapsedRealtime())?.let(::startBack)
             }
         }
     }
@@ -723,10 +729,15 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             if (destroyed || link !== source || local.on || request.cancelled) return@post
             val at = SystemClock.elapsedRealtime()
             val id = if (staging) live.sessionId() else session
+            val landing = GoingBack.landing(now)
+            back.landed(landing, at)
             skips.next(request, id, at)?.let { send(source, it); return@post }
-            val landing = GoingBack.landing(now) ?: return@post
+            if (request.again > 0) Toast.makeText(this, "Couldn’t skip track.", Toast.LENGTH_SHORT).show()
+            // Refused, for Roon is on another song than the one shown here: with no stream open nothing else would say so.
+            if (landing == null && !request.accepted && id == null) { cancelResume(); requestPreview() }
+            if (landing == null) return@post
             // The old stream's stop is still to come, or came first. Any other session is the new stream already.
-            if (id == null) startBack(landing) else if (id == request.session) back.hold(landing, at)
+            if (id == null) startBack(landing) else if (request.accepted && id == request.session) back.hold(landing, at)
         }
     }
 
@@ -739,6 +750,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         p.pause()
         preview = null
         displayed = null
+        pauseOpening = false
         openingUntil = SystemClock.elapsedRealtime() + 10_000L
         Prefs.remember(this, server, landing.track)
         preparePrevious(p, landing.track, server)
@@ -769,7 +781,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             skip(op)
             return
         }
-        if (op == "pause" || op == "stop") skips.clear()
+        if (op == "pause" || op == "stop") { skips.clear(); back.cancel() }
         if (staging && (op == "pause" || op == "stop")) {
             car.cancelTap()
             live.pause((exo?.currentPosition ?: cachedStart) - cachedStart)
@@ -823,8 +835,10 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                         // Only an explicit Play may use the last phone recording: offline, or where Roon never opened it.
                         val last = Prefs.lastTrack(this)
                         val track = displayed
-                        if (track != null && player != null && ResumeStart.replayMatches(track, last)) {
+                        // Roon's clock stands still where it never opened the song: how far the copy has got says nothing.
+                        if (track != null && player != null && (back.chosen(track) || ResumeStart.replayMatches(track, last))) {
                             offlineTap = true
+                            if (back.chosen(track) && player.playbackState == Player.STATE_ENDED) player.seekTo(cachedStart)
                             playCached(player, track, pendingPlayUntil)
                         }
                         if (!reached) Away.retry(this)
@@ -920,7 +934,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             return
         }
         if (api?.server != w.server) {
-            skips.clear()
+            skips.clear(); back.clear()
             clearCandidate()
             cancelReconnect()
             if (api != null) cancelResume()
@@ -1005,13 +1019,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
                 if (playWhenReady && session != null) api?.let { a -> Prefs.lastTrack(this@PlayerService)?.let { cacheLater(a,it) } }
                 // Paused by the phone itself (headphones out, a call): Roon is asked to pause too.
                 if (!local.on && !playWhenReady && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
-                        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) {
-                    cancelReconnect()
-                    cancelResume()
-                    live.cancel(); staging = false
-                    pauseOpening = session == null
-                    link?.control("pause")
-                }
+                        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) pausedByPhone()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -1352,6 +1360,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         }
         if (op == "open" || op == "pause") recoverUntil = 0
         if (op == "pause" || op == "stop" || op == "play") reconnect.cancel()
+        if (op == "pause") back.cancel()
         if (op == "pause" && !staging && session == null) {
             pauseOpening = openingUntil > SystemClock.elapsedRealtime()
             cancelResume()
@@ -1386,8 +1395,9 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
             else clearCandidate()
             // A header-only retry arrives as stop then open. Keep the clip clock
             // running so the replacement can align to the audible position.
-            if (op == "stop" && staging &&
-                CachePlayback.bridgeStop(live.reportedEmpty, live.confirmed(), playingCache())) {
+            // So does the song Previous chose, when Roon opens it late.
+            if (op == "stop" && (if (staging) CachePlayback.bridgeStop(live.reportedEmpty, live.confirmed(), playingCache())
+                else playingCache() && back.chosen(displayed))) {
                 val request = attempt
                 val clip = displayed
                 ResumeTrace.record("holding cached audio for empty stream retry")
@@ -1566,16 +1576,7 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
         report()
     }
 
-    /** A session's url, relative to the server as Rouen gives it, made absolute. */
-    private fun resolve(url: String): String? {
-        if (url.isEmpty()) return null
-        return try {
-            URL(URL("$base/"), url).toString()
-        } catch (e: MalformedURLException) {
-            Log.w(TAG, "bad session url: $url")
-            null
-        }
-    }
+    private fun resolve(url: String) = StreamPlayers.resolve(base, url)
 
     /** Where the open session is, as the newest report (main thread). */
     /** The player's last error, told to Rouen with every report in the 5 s after it. */
@@ -1584,12 +1585,11 @@ class PlayerService : MediaLibraryService(), PhoneLink.Host {
 
     /** The phone's own play, downloaded albums on the phone (§4.19): [LocalPlay], asked through the bridge. */
     val local = LocalPlay({ exo }, { roon }) {
-        back.clear()
+        back.clear(); skips.clear()
         reconnect.cancel(); attempt++
         cover.cancel()
         live.cancel(); staging = false
         clearCandidate()
-        skips.clear()
         displayed = null
         pendingPlayUntil = 0L
         openDecoder(null)

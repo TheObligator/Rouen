@@ -167,3 +167,18 @@ test("replayed, previous-hang.txt: the first Previous is answered at once with t
   assert.deepEqual(p.ops(), ["previous", "previous"]);
   assert.deepEqual([second.body.now.title, p.zone().state], ["Song 41", "playing"]);
 });
+
+test("a skip asked of a song Roon has left is refused with the song it is on, and a lost Previous can be asked after", async (t) => {
+  const p = createPhoneZone(t, "quick", { state: "playing", at: 119 });
+  const stale = p.phone("next", { track: "f".repeat(64) });
+  await p.pass(500);
+  assert.equal(stale.code, 409);
+  assert.deepEqual([stale.body.changed, stale.body.now.title], [true, "Song 42"]);
+  assert.deepEqual(p.ops(), []);
+  const operation = "12345678-1234-1234-1234-123456789abc";
+  p.phone("previous", { operation });
+  await p.pass(1000);
+  const asked = p.phone("outcome", { operation });
+  await p.pass(100);
+  assert.deepEqual([asked.body.outcome, asked.body.now.title], ["accepted", "Song 41"]);
+});

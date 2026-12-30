@@ -13,8 +13,9 @@ class SkipGuard {
         @Volatile var landed: String? = null
         /** Roon took it, and [now] is where it landed. Null when the server doesn't say. */
         fun land(now: org.json.JSONObject?): org.json.JSONObject? {
-            accepted = true
+            // [accepted] last: the main thread reads it first.
             landed = now?.optJSONObject("controls")?.optString("track")?.takeIf { it.isNotBlank() }
+            accepted = true
             return now
         }
         fun sendable(now: Long) = !cancelled && now - started < 3000L
@@ -24,14 +25,14 @@ class SkipGuard {
 
     fun begin(op: String, track: String?, session: Any?, now: Long): Request? {
         val old = pending
-        if (op == "previous" && old?.op == op && now - old.started < AGAIN_MS) {
+        if (op == "previous" && old?.op == op) {
             // The usual double press: start this song again, then the one before. Roon has already shown where the
             // first one landed, so the second needs no new stream to be told from a repeat of it.
             old.landed?.let { song ->
                 clear()
                 return Request(op, song, session, now).also { pending = it }
             }
-            if (!old.accepted) { old.again++; return null }
+            if (!old.accepted && now - old.started < AGAIN_MS) { old.again++; return null }
         }
         // Previous can restart the current song. Let a second press go back
         // once the replacement stream opens, even before audio is audible.
@@ -58,6 +59,8 @@ class SkipGuard {
     /** A stop, an HTTP acknowledgement or early metadata alone can't complete a skip. */
     fun playing(track: String?, session: Any, crossedBoundary: Boolean = false): Request? {
         val old = pending ?: return null
+        // A press still waits for the answer to this one.
+        if (old.again > 0 && !old.accepted) return null
         val changed = track != null && old.track != null && old.track != track
         if (!crossedBoundary && (session == old.session ||
             (!changed && old.op != "previous" && old.track != null))) return null

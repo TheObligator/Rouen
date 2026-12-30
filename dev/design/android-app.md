@@ -2064,18 +2064,28 @@ to download, so the album cache below never holds them. A clip is moved aside wh
   one playing ahead of the rest of the album.
 
 **Previous.** Roon decides whether it starts this song again or goes back one, and the phone never guesses.
-- A Previous counts as taken once Roon shows the zone loading. The answer to the phone names the song Roon chose.
+- A Previous counts as taken once Roon shows the zone loading. The answer to the phone names the song Roon chose. The zone
+  can say it is loading before it names the song, so a zone that shows the same song is watched 0.3 s longer.
 - When the old stream stops, the phone starts its own copy of that song from the beginning, and joins Roon's stream when
   it opens, as after a cached resume. Without a copy it waits for the stream, as before.
 - If Roon never opens the stream, the copy plays on. After a Pause, Play goes on with it too, and Roon is asked again
-  when it shows the zone paused. Rouen sends no command of its own to free a zone: Play and Seek never have, and Next has
-  done so once and failed three times (Roon's logs, 2026-12-14 to 12-29).
+  when it shows the zone paused. Roon's clock stands still then, so how far the copy had got is not held against it. A copy
+  that has ended starts again on Play. Nothing moves on to the next song by itself while Roon hangs.
+- Rouen sends no command of its own to free a zone: Play and Seek never have, and Next has done so once and failed three
+  times (Roon's logs, 2026-12-14 to 12-29).
+- When Roon opens the song late, it can send a stop just before. The copy is kept sounding for half a second across it.
 - A second press within five seconds is a second step. Made before the first is answered, it waits for that answer. It is
-  asked of the song the first landed on, so a song that changed meanwhile refuses it. It is dropped if the first fails.
+  asked of the song the first landed on, so a song that changed meanwhile refuses it. It is dropped if the first fails,
+  and the phone says so. If Roon refuses the second, as a zone that hangs may, the phone plays the song the first landed on. Any further skip drops the song waiting for the old stream's stop: only the last press decides.
+- A skip refused because Roon is on another song brings that song in its answer. A phone with no stream open goes to it,
+  or its buttons would go on naming the wrong song. A Previous whose answer was lost learns its song the same way.
+- A Pause, headphones pulled out, the car gone or a call drop both the press and the song waiting to start.
+- The clip of the song playing may begin up to 1.5 s inside it. Asked from its start, it plays from there.
 
 **A first stream that ends early.** One shorter than 60 seconds (10 before) is held as cut off when Roon expects at least
-15 seconds more than it held. While Roon shows no position yet, a short first stream is not called finished until 10
-seconds of it have played. If what Roon says next fits a short song, it is let go.
+15 seconds more than the stream has left. Both are taken at the same moment, for both run down as it plays. While Roon
+shows no position yet, a short first stream is not called finished until 10 seconds of it have played. If what Roon says
+next fits a short song, or it says nothing for 10 seconds of play, the stream is let go.
 
 Tests: `HeardSongsTest`, `GoingBackTest`, `SkipGuardTest`, `SongCacheTest`; `previous-hang.txt` in
 `phone-misbehaviour.test.js`; `phone-player.test.js`. Not testable here: the start of the copy on a phone.
