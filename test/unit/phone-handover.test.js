@@ -31,7 +31,7 @@ function rig(o = {}) {
       zoneFor(id, all) { return zoneNamed(all, this.zoneName(id)); },
       containsPhone(z) { return this.list().some(p => containsPhone(z, this.zoneName(p.device_id))); },
       list: () => [{ device_id: DEV }, { device_id: OTHER }] },
-    control: (id, op, done) => { asked.push([op, id]); if (op === "pause" && zones[id].state === "playing") zones[id].state = "paused"; done(null); },
+    control: (id, op, done) => { asked.push([op, id]); o.onPause?.(); if (op === "pause" && zones[id].state === "playing") zones[id].state = "paused"; done(null); },
     transfer: (from, to, done) => {
       asked.push(["transfer", from, to]);
       if (o.refuse) return done(o.refuse);
@@ -301,9 +301,8 @@ test("transient Roon refusal backs off and never pauses a refused destination",a
 
 test("leaving while the phone pause is in flight cancels the arrival",async()=>{
   const r=pendingRig();
-  const arriving=r.h.give(DEV);
-  r.h.pending.away(DEV);
-  assert.equal((await arriving).body.none,true);
+  r.options.onPause=()=>r.h.left(DEV);
+  assert.equal((await r.h.give(DEV)).body.none,true);
   r.zones.pc=r.pc();
   await r.tick();
   assert.deepEqual(r.asked,[["pause","phone"]]);

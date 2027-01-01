@@ -66,6 +66,9 @@ object Away {
     /** This run's first look is made (until it is, [active] says nothing: Mandarin's item 157). */
     @Volatile private var looked = false
     @Volatile private var watching = false
+    /** How many times the network has begun to be followed: a way decided in one says nothing of the next. */
+    @Volatile var follows = 0
+        private set
     @Volatile private var repairing = false
     @Volatile private var lastTrouble = 0L
     /** The next way decided is told even if unchanged ([retry]: a screen waits for it). */
@@ -116,6 +119,7 @@ object Away {
         app = a
         if (!watching) {
             watching = true
+            follows++
             looked = false
             announced = null
             register(a)
@@ -268,7 +272,7 @@ object Away {
         // The split head's switch (§4.20): off the server's own subnet with no VPN up, the phone is away at once — the
         // home address is not even tried, so no wait for it to time out. On the subnet, or when it can't be told (a named
         // server, or no IPv4 interface), or with a VPN up (2.0.3-t18), the home address is asked as before.
-        val onLan = Way.sameSubnet(home.substringBeforeLast(':'), interfaceV4s(c))
+        val onLan = Way.sameSubnet(home.substringBeforeLast(':'), Finder.interfaceV4s())
         val looks = Way.looksBeforeAway(wasAway = was != null && was.kind != Way.Kind.HOME, onWifi = onWifi(c), onServerSubnet = onLan)
         // Off the subnet, asked only with a VPN up, which may route home (Way.askHome; the owner's report of 2026-11-10).
         val car = SystemClock.elapsedRealtime() < carUntil
@@ -489,23 +493,6 @@ object Away {
 
     private fun onWifi(c: Context): Boolean = transports(c).any {
         it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-    }
-
-    /**
-     * This phone's own IPv4 addresses and their prefix lengths, over every up, non-loopback interface, for the
-     * subnet switch ([Way.sameSubnet], §4.20). A VPN interface (Tailscale's 100.x) is among them: that is harmless,
-     * since the server's home address is the owner's LAN, not a 100.x, so it never matches the VPN's subnet.
-     */
-    private fun interfaceV4s(c: Context): List<Pair<String, Int>> = try {
-        java.net.NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback }
-            .flatMap { it.interfaceAddresses }
-            .mapNotNull { ia ->
-                val a = ia.address
-                if (a is java.net.Inet4Address) a.hostAddress?.let { it to ia.networkPrefixLength.toInt() } else null
-            }
-    } catch (e: java.net.SocketException) {
-        emptyList()   // the interface list couldn't be read: the switch can't tell, so home falls back to the probe
     }
 
     @Suppress("DEPRECATION")   // allNetworks: the one way to see a VPN beside the default network

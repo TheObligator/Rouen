@@ -18,6 +18,9 @@ object Handover {
     /** Coming home: every 5 s for 30 seconds. */
     const val ARRIVE_TRIES = 6
 
+    /** How long a trip away is remembered, so that coming home still counts when Android closed the app on the way. */
+    const val OWED_FOR_MS = 24 * 60 * 60_000L
+
     enum class Crossing { NONE, LEAVING, ARRIVING }
     enum class Next { DONE, AGAIN, STOP }
 
@@ -28,12 +31,22 @@ object Handover {
     fun homeOf(kind: Way.Kind?, reach: Way.Reach, onLan: Boolean?): Boolean? =
         if (reach != Way.Reach.YES) null else Way.homeNetwork(kind, onLan)
 
-    /** A crossing from the way last decided ([last]; null: none yet this run, so the first is only noted). */
-    fun crossing(last: Boolean?, now: Boolean?): Crossing = when {
-        now == null || last == null || last == now -> Crossing.NONE
+    /**
+     * A crossing from the way last decided ([last]; null: none yet this run). The first of a run is only noted, unless it
+     * is home and a trip away is still [owed]: Android closed the app on the way, so nothing saw the phone come back.
+     */
+    fun crossing(last: Boolean?, now: Boolean?, owed: Boolean = false): Crossing = when {
+        now == null || last == now -> Crossing.NONE
+        last == null -> if (now && owed) Crossing.ARRIVING else Crossing.NONE
         now -> Crossing.ARRIVING
         else -> Crossing.LEAVING
     }
+
+    /** Whether a trip away ([awayAt]: last seen away, 0: never, or settled) still has its queue to give at [now]. */
+    fun owed(awayAt: Long, now: Long): Boolean = awayAt > 0 && now - awayAt in 0..OWED_FOR_MS
+
+    /** Whether an answer coming home ends the trip: it was about the queue. A login still to come (401) was not. */
+    fun settles(code: Int?): Boolean = next(code) != Next.AGAIN && code != 401
 
     /** Whether leaving takes the queue: the phone was seen at home ([homeAt], 0: never) within [HOME_WITHIN_MS] of [now]. */
     fun leaving(homeAt: Long, now: Long): Boolean = homeAt > 0 && now - homeAt in 0..HOME_WITHIN_MS
@@ -51,7 +64,8 @@ object Handover {
         error.trim().removeSuffix(".").ifEmpty { "The home zone is playing" } + ", so your queue stayed on the phone."
 
     /** The log's line for a 2xx: what moved, or why nothing did. */
-    fun said(leaving: Boolean, moved: Boolean, name: String, why: String): String = when {
+    fun said(leaving: Boolean, moved: Boolean, name: String, why: String, pending: Boolean = false): String = when {
+        pending -> "home: the phone's queue waits for the home zone to be back in Roon"
         moved && leaving -> "away: $name's queue is on this phone, paused"
         moved -> "home: this phone's queue is on $name, paused"
         leaving -> "away: no zone's queue taken: ${why.ifEmpty { "the server said nothing to move" }}"

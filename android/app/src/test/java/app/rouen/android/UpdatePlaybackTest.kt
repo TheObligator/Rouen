@@ -52,8 +52,9 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001177L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001178L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001179L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(201001185L))
-        if (BuildConfig.VERSION_CODE >= 201001185) {
+        assertTrue("forgets a trip when Android closes it", PlaybackSetup.needsResumeUpdate(201001185L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(201001190L))
+        if (BuildConfig.VERSION_CODE >= 201001190) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
     }

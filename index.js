@@ -184,6 +184,7 @@ const { mountSimilar } = require("./lib/routes/similar");
 const { mountTimeMachine } = require("./lib/time-machine/routes");
 // What counts as a play (dev/design/listening.md, 2.0.6-t20): the store and readers, the album a play belongs to,
 // album runs, and the zone pushes recorded as plays.
+const { isLikelyNotALabel } = require("./lib/labels/non-label");
 const { createListening } = require("./lib/listening/listening");
 const { createProfiles, asHousehold, GUEST } = require("./lib/profiles");
 const picksTables = require("./lib/smart-picks/tables");
@@ -2027,12 +2028,6 @@ const listening = createListening({
 // ReferenceError this file has been bitten by before.
 let stmtInsertSmartPick = null, stmtInsertSmartSeen = null;
 let stmtInsertSmartBlock = null, stmtInsertSmartCache = null;
-
-// Non-label filter — must be defined before openLabelsDb() is called.
-const NON_LABEL_RE = /\b(management|agency|agencies|booking|touring|representation|ministry|foundation|fund)\b/i;
-function isLikelyNotALabel(name) {
-  return !name || NON_LABEL_RE.test(name);
-}
 
 // Whether this database has been opened by v1.8.61 or later, which creates
 // date_fill. Asked before the schema runs, since that creates it.
@@ -11359,6 +11354,7 @@ function devicesTransferFirst() { return devicesFirst; }
 const away = mountAway(app, { idleMs: () => core ? zoneLive.idleMs() : null, root: __dirname, port: PORT, version: pkg.version, ffmpeg: WFD.ffmpegPath, host: roonCoreHost,
   zones: () => zones, control: (zoneId, op, done, why, fix) => nativeFirst.control(zoneId, op, (err) => done(err || null), why, fix),
   transfer: radioTransfer.transfer,
+  heardElsewhere: listening.heardElsewhere, refreshZone: require("./lib/phone/kept-queue").refreshFrom(() => core && core.services.RoonApiTransport, zoneLive),
   media: { transport: nativeFirst, settings: zoneSettings, applyAccepted: applyAcceptedZoneSettings },
   settings: { load: loadPersistedSettings, save: savePersistedSettings },
   downloads: { dirOf: albumDirOf, readdir: filesIn, parseFile: wfParseFile, size: (f) => fs.statSync(f).size } });

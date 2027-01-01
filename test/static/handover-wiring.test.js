@@ -14,7 +14,10 @@ test("the server mounts the handover beside the phones, with Roon's transfer as 
   const mount = read("lib/tailscale/mount.js");
   assert.match(mount, /const handover = createHandover\(\{ zones:o\.zones, devices, control:o\.control, transfer:o\.transfer,\s*settings:o\.settings,/);
   assert.match(mount, /mountHandover\(app, handover\);/);
+  assert.match(mount, /look:createKeptQueue\(\{ phone:phoneZone, refresh:o\.refreshZone \}\)\.look/, "a phone back in Roon is taken for empty at its first report");
+  assert.ok(!/handover\.pending\.away/.test(mount), "a phone seen away doesn't end its arrival");
   const index = read("index.js");
+  assert.match(index, /heardElsewhere: listening\.heardElsewhere, refreshZone: require\("\.\/lib\/phone\/kept-queue"\)\.refreshFrom\(/);
   const away = index.slice(index.indexOf("const away = mountAway(app, {"));
   assert.match(away.slice(0, 1500), /transfer: radioTransfer\.transfer,/);
   // The devices' native-first transport (lib/routes/devices-first.js, native-remote.md §19.8): Transport::Transfer through
@@ -29,9 +32,14 @@ test("Rouen for Android starts the handover with the way to Rouen", () => {
   const homeAway = read("android/app/src/main/java/app/rouen/android/HomeAway.kt");
   assert.match(homeAway, /"\/api\/phone\/take"|Handover\.TAKE/, "the app does not ask for the queue leaving home");
   assert.match(homeAway, /"\/api\/phone\/give"|Handover\.GIVE/, "the app does not give the queue back coming home");
-  assert.match(homeAway, /private fun stillHome\(\) \{\n\s+val c = app \?: return\n\s+Away\.settled\(c\)/,
+  assert.match(homeAway, /private fun still\(\) \{\n\s+val c = app \?: return\n\s+\/\/[^\n]+\n\s+if \(!Away\.following\(\)\) return\n\s+val home = Away\.settled\(c\)/,
     "still at home is noted from a way that may be stale (Away.active), not one that has settled");
   assert.match(homeAway, /Intent\.ACTION_SCREEN_ON/, "the phone picked up is not noted at home");
+  // 2.1.1-t90: a trip outlives the app, and only an answer ends it.
+  assert.match(homeAway, /Handover\.crossing\(last, home, Handover\.owed\(Prefs\.awayAt\(c\), now\)\)/, "a trip Android closed the app on is forgotten");
+  assert.match(homeAway, /if \(!home\) Prefs\.setAwayAt\(c, now\)/, "being away is not kept");
+  assert.match(homeAway, /if \(n == trip\) \{ if \(settled\) Prefs\.setAwayAt\(c, 0\) else late = true \}/, "a trip ends without an answer, or never");
+  assert.match(homeAway, /if \(followed != Away\.follows && last == false\) last = null/, "a player stopped while away sees its next start at home as an arrival it saw");
   const away = read("android/app/src/main/java/app/rouen/android/Away.kt");
   assert.match(away, /private fun look\(c: Context, soon: Boolean = false, immediate: Boolean = false\) \{\n\s+val a = c\.applicationContext\n\s+asked\.incrementAndGet\(\)/,
     "a look asked for is not counted, so a way about to change reads as settled");

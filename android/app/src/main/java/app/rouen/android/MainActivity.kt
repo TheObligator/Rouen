@@ -414,7 +414,7 @@ class MainActivity : ComponentActivity() {
             override fun onPageCommitVisible(view: WebView, url: String?) { if (isCurrent(url)) shown() }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                AppLog.line("PAGE", "loaded in ${android.os.SystemClock.elapsedRealtime() - pageStarted} ms" + if (failed) " (failed)" else "")
+                AppLog.line("PAGE", (if (pageStarted == 0L) "loaded" else "loaded in ${android.os.SystemClock.elapsedRealtime() - pageStarted} ms") + if (failed) " (failed)" else "")
                 if (failed || !isCurrent(url)) return
                 shown()
                 PlaybackSetup.refresh(applicationContext)

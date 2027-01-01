@@ -28,6 +28,7 @@ object Prefs {
     private const val ENGINE_JOINED = "engine_joined"
     private const val LOGGING = "logging"
     private const val ROON_ZONE = "roon_zone"
+    private const val AWAY_AT = "away_at"
     private const val DOWNLOAD_FOLDER = "download_folder"
 
     private fun of(c: Context): SharedPreferences = c.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -41,6 +42,20 @@ object Prefs {
 
     internal fun remember(c: Context, server: String, track: LastTrack?) {
         if (server == server(c)) of(c).edit().putString("last_track", track?.encode(server)).apply()
+    }
+
+    /** When this phone was last seen away from the home of the server in use, with its queue still to give back (0: not). [HomeAway]. */
+    fun awayAt(c: Context): Long {
+        val kept = of(c).getString(AWAY_AT, null) ?: return 0
+        return if (kept.substringAfter(' ') == server(c)) kept.substringBefore(' ').toLongOrNull() ?: 0 else 0
+    }
+
+    /** [at] 0: the trip is over, its queue given or found to stay. */
+    fun setAwayAt(c: Context, at: Long) {
+        val e = of(c).edit()
+        val server = server(c)
+        if (at > 0 && server != null) e.putString(AWAY_AT, "$at $server") else e.remove(AWAY_AT)
+        e.apply()
     }
 
     fun base(server: String): String = "http://$server"

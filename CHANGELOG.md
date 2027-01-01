@@ -6,6 +6,15 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t90] — 2027-01-01
+
+- The phone's queue goes to the home zone when you open Rouen at home, even if Android closed the app on the way. The app only knew you had been out while it was running, so an app closed before the door and opened inside gave nothing back. It now remembers the trip for a day, until Rouen has answered for its queue. If Rouen doesn't answer, it asks again every minute while it is open.
+- A phone that has just reconnected is no longer taken for empty when its queue moves, leaving home or coming back. Roon calls it empty and then loads its queue without saying so, as t88 found for Play. Rouen now looks for three seconds and reads Roon's zones afresh before it believes that.
+- An arrival the app didn't see leaves the queue on the phone if you are already playing there, or if you have listened to more than a minute of music elsewhere since you were out.
+- The log the phone shares says what became of the queue each time you leave or come home. It said nothing when Rouen Playback was installed.
+- The class of error: what only a running app knew, lost when Android closed it; and, again, a first report taken as the whole truth.
+- This needs an update of Rouen for Android and of Rouen Playback.
+
 ## [2.1.1-t89] — 2026-12-31
 
 - The host updater (`tools/deploy/rouen-update`) removes old server images after a verified update. It never did before, and they filled the owner's disk. It keeps the five newest, every image a container uses, and the rollback images. A cleanup error is logged and never fails the update. The class of error: something made on every update and never cleaned up.

@@ -1,7 +1,7 @@
 # Moving the queue between zones
 
 Status: §1 built in 2.0.9-t9. §2 built in 2.0.9-t12 (the owner, 2026-12-12: "Yes, build it that way"). §3 built in
-2.1.1-t86.
+2.1.1-t86. Coming home with the app closed: 2.1.1-t90.
 
 The owner (2026-12-11), item 2 of the list before the next release to `main`:
 
@@ -91,6 +91,12 @@ asked for its queue first, as above. On 2026-12-31 the phone was offered such a 
 Plays in a row were refused, with no reason shown or logged. Each refusal is now logged as `[continue] a saved session
 not started: …`.
 
+**The same for a move (2.1.1-t90).** Leaving home and coming home ask what the phone holds too, often in the second it
+rejoins. A phone that looks empty is looked at for 3 seconds before it is taken for empty, and Roon's zones are read
+afresh after the first second and at the end (`lib/phone/kept-queue.js`). Roon's logs of 16 December to 1 January have 257 rejoins: 248
+were announced as stopped with nothing queued. Rouen's own connection to the server, and a fresh read, showed the queue.
+All 5 queues moved while Roon had announced nothing else arrived whole, one of them a second after the phone rejoined.
+
 ### 2.3 Leaving home: `POST /api/phone/take { device_id }`
 
 Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:
@@ -103,7 +109,7 @@ Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:
 5. Otherwise the last zone is paused if it plays, its queue moved to the phone's zone with `transfer_zone`, and the
    phone's zone paused, at once and again 1.5 s later (Roon may start it as the move lands). Held there, paused.
 
-### 2.4 Coming home: `POST /api/phone/give { device_id }`
+### 2.4 Coming home: `POST /api/phone/give { device_id, late?, away_ms? }`
 
 1. Away from Home Transfer Queue off: the phone's zone is paused, keeping its queue; `{ none, why }`.
 2. If the phone is still joining Roon, answer **503** for retry. An empty queue returns `{ none, why }`.
@@ -118,6 +124,13 @@ Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:
 Both routes need Rouen's login, as every route does, and a phone that has said hello: one Rouen does not know yet (it
 has just restarted, the phone's hello still to come) is answered **503**, so the app asks again. A failure inside
 either is answered 500 with its reason. A setting that could not be saved is left as it was, in the store's memory too.
+
+**An arrival nobody saw (`late`, 2.1.1-t90)** may be asked for hours after you came home (§2.5), so it gives way to what
+you have done since. The queue stays on the phone, and nothing is paused, when the phone is playing or Play was pressed on
+it in the last 10 seconds, or when the same listener has heard more than 60 seconds on other zones since the phone was
+last away, `away_ms` ago (`lib/listening`, `heardElsewhere`). What was heard at home before the trip is no reason: its
+queue was taken along. Trying the PC for a moment and finding the old queue there is not that:
+on 2027-01-01 it was played for one second before the phone was opened.
 
 #### When Android disconnects before reporting arrival
 
@@ -137,14 +150,23 @@ does. The player service starts it; it follows `Away`'s way to Rouen.
 - **Home or away** is `Way.homeNetwork`, as the page's quality and the zone list use it, and only a way that reaches
   Rouen counts: one still connecting, or not reaching it, decides nothing.
 - **A crossing** is a change from the way last decided. The first way decided in a run is only noted: an app opened
-  already away takes nothing.
+  already away takes nothing. The exception is an app opened at home after a trip, next.
+- **A trip outlives the app (2.1.1-t90).** While away the app keeps when it was last there, for this server
+  (`Prefs.awayAt`). Opened at home within 24 hours of that, it asks for its queue to go home, saying that the arrival is
+  `late`. Only an answer about the queue ends the trip: no answer, a 5xx (the phone left again meanwhile, say) or a login still to come (401) does not. Until
+  then it asks again every minute the phone is awake at home, and when its screen comes on. Asking again is `late` too, and
+  so is an arrival after the player stopped itself on the way (idle for 15 minutes) with its process still there. On 2027-01-01 Android closed
+  the app on the way home; it was next opened at home, hours later, and asked for nothing. **The queue still waits for the
+  app:** nothing wakes an app Android has closed as you reach the door, so the move comes when Rouen is next opened.
 - **Leaving** takes the queue only when the phone was seen at home in the last 10 minutes. While at home, the app notes
   the time every minute the phone is awake and when its screen comes on (picked up), so a phone left asleep at home
   overnight and woken on mobile data takes nothing. It notes it only from a way that has settled (`Away.settled`): a
   phone woken away still shows home until the look its network change asked for has settled, and that is not home.
-- **Asking again:** leaving, every 5 seconds for 2 minutes; coming home, every 5 seconds for 30 seconds. Only an
+- **Asking again:** leaving, every 5 seconds for 2 minutes; coming home, every 5 seconds for 30 seconds
+  at a time. Only an
   unanswered request or a 5xx is asked again; a 4xx is the answer. A crossing back cancels the asking.
-- **Said:** each outcome goes to the app's log. A 409 coming home is shown as a toast.
+- **Said:** each outcome goes to the app's log, and without names to the log the phone shares, which is all there is of it
+  with Rouen Playback installed. A 409 coming home is shown as a toast.
 
 One difference from Mandarin: its **Stop Transfer Zone Playing** switch leaves the home room playing a copy unless it
 is on. Roon's `transfer_zone` moves the queue and never copies it, so the zone left behind always stops. Rouen leaves

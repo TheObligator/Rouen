@@ -21,6 +21,9 @@ import java.util.concurrent.Executors
  * asked to put the last zone's queue on this phone's Roon zone, paused; coming home, to give that queue to the home
  * zone, paused, and a home zone that is playing is said in a toast. The first way decided in a run is only noted, so an
  * app opened already away takes nothing. Started by the player service, so it works with the screen off.
+ *
+ * Android may close the app between the trip and the door. So a trip is kept ([Prefs.awayAt]) until Rouen has answered
+ * for its queue: an app next opened at home asks then, and one Rouen didn't answer asks again each minute (2.1.1-t90).
  */
 object HomeAway {
     /** How often, while at home, the time last seen at home is noted. */
@@ -35,6 +38,12 @@ object HomeAway {
     @Volatile private var homeAt = 0L
     /** Moves on at each crossing, so asking for one stops when the phone crosses back. */
     @Volatile private var trip = 0
+    /** Nothing saw the phone arrive, or Rouen has been asked before: the server lets newer listening stand. Main thread. */
+    private var late = false
+    /** The following of the network ([Away.follows]) the way last decided belongs to. Main thread. */
+    private var followed = 0
+    /** Asking for the queue to go home now. Main thread. */
+    private var arriving = false
 
     /** Follow the way from now on (main thread; again is harmless). */
     fun start(c: Context) {
@@ -50,24 +59,31 @@ object HomeAway {
     }
 
     /**
-     * Still at home, noted from a way that has settled ([Away.settled]): a phone left asleep at home overnight and woken
-     * away takes nothing, and one woken away still showing home until its new look settles is not counted at home.
+     * Still at home, or still away, noted from a way that has settled ([Away.settled]): a phone left asleep at home
+     * overnight and woken away takes nothing, and one woken away still showing home until its new look settles is not
+     * counted at home. At home with a trip not yet settled, its queue is asked for again.
      */
-    private fun stillHome() {
+    private fun still() {
         val c = app ?: return
-        Away.settled(c)?.let { if (Handover.homeOf(it.kind, it.reach, it.onLan) == true) homeAt = System.currentTimeMillis() }
+        // The player stopped: the way stands where it was then, and says nothing of now.
+        if (!Away.following()) return
+        val home = Away.settled(c)?.let { Handover.homeOf(it.kind, it.reach, it.onLan) } ?: return
+        val now = System.currentTimeMillis()
+        if (!home) return Prefs.setAwayAt(c, now)
+        homeAt = now
+        if (last == true && Handover.owed(Prefs.awayAt(c), now)) arrive(c)
     }
 
     /** Every minute while the phone is awake. */
     private val tick = object : Runnable {
         override fun run() {
-            stillHome()
+            still()
             main.postDelayed(this, TICK_MS)
         }
     }
 
     private val screenOn = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = stillHome()
+        override fun onReceive(context: Context, intent: Intent) = still()
     }
 
     /** A way decided (main thread). */
@@ -75,28 +91,57 @@ object HomeAway {
         val c = app ?: return
         val home = Handover.homeOf(a.kind, a.reach, a.onLan) ?: return
         val now = System.currentTimeMillis()
-        val crossing = Handover.crossing(last, home)
+        // The player stopped while away and started again: what came between was not seen, as if the app had been closed.
+        if (followed != Away.follows && last == false) last = null
+        followed = Away.follows
+        val crossing = Handover.crossing(last, home, Handover.owed(Prefs.awayAt(c), now))
+        if (crossing == Handover.Crossing.ARRIVING) late = last == null
         last = home
+        if (!home) Prefs.setAwayAt(c, now)
         when (crossing) {
             Handover.Crossing.LEAVING -> {
                 val n = ++trip
-                if (Handover.leaving(homeAt, now)) work.execute { ask(c, true, n) }
+                if (Handover.leaving(homeAt, now)) work.execute { ask(c, true, n, false) }
                 else AppLog.line("AWAY", "away, but not just from home: no zone's queue taken")
             }
-            Handover.Crossing.ARRIVING -> { val n = ++trip; work.execute { ask(c, false, n) } }
+            Handover.Crossing.ARRIVING -> {
+                ++trip
+                if (late) AppLog.line("PHONE", "home: back from a trip the app was closed on")
+                arrive(c)
+            }
             Handover.Crossing.NONE -> {}
         }
         if (home) homeAt = now
     }
 
-    /** Ask the server, on the way in use at each try, until it answers or the phone crosses back ([work] thread). */
-    private fun ask(c: Context, leaving: Boolean, n: Int) {
+    /** Ask for the phone's queue to go home, once at a time (main thread). What settles it ends the trip. */
+    private fun arrive(c: Context) {
+        if (arriving) return
+        arriving = true
+        val n = trip
+        val unseen = late
+        work.execute {
+            val settled = ask(c, false, n, unseen)
+            main.post {
+                arriving = false
+                if (n == trip) { if (settled) Prefs.setAwayAt(c, 0) else late = true }
+                else if (last == true) arrive(c)   // away and home again meanwhile: that arrival's turn
+            }
+        }
+    }
+
+    /**
+     * Ask the server, on the way in use at each try, until it answers or the phone crosses back ([work] thread). True
+     * when the answer settles it ([Handover.settles]). [late]: an arrival nobody saw, which the server takes with care.
+     */
+    private fun ask(c: Context, leaving: Boolean, n: Int, late: Boolean): Boolean {
         val path = if (leaving) Handover.TAKE else Handover.GIVE
         val cat = if (leaving) "AWAY" else "PHONE"
         val tries = if (leaving) Handover.LEAVE_TRIES else Handover.ARRIVE_TRIES
         val body = JSONObject().put("device_id", Prefs.deviceId(c))
+        if (late) body.put("late", true).put("away_ms", maxOf(0, System.currentTimeMillis() - Prefs.awayAt(c)))
         for (i in 0 until tries) {
-            if (n != trip) return
+            if (n != trip) return false
             val w = Away.active(c)
             val r = if (w == null || w.reach != Way.Reach.YES) null else try {
                 Api(w.base, CookieManager.getInstance(), PageRelay.loginBase(w.base)).post(path, body, TIMEOUT_MS)
@@ -106,18 +151,29 @@ object HomeAway {
             when (Handover.next(r?.code)) {
                 Handover.Next.DONE -> {
                     val j = r?.json()
-                    AppLog.line(cat, Handover.said(leaving, j?.optBoolean("moved") == true, j?.optString("name").orEmpty(), j?.optString("why").orEmpty()))
-                    return
+                    val moved = j?.optBoolean("moved") == true
+                    val waits = j?.optBoolean("pending") == true
+                    AppLog.line(cat, Handover.said(leaving, moved, j?.optString("name").orEmpty(), j?.optString("why").orEmpty(), waits))
+                    trace(leaving, if (moved) "moved" else if (waits) "waits for the home zone" else "nothing moved")
+                    return true
                 }
                 Handover.Next.STOP -> {
                     val err = r?.json()?.optString("error").orEmpty()
                     AppLog.line(cat, (if (leaving) "away: no zone's queue taken: " else "home: the phone's queue stayed on it: ") + err)
+                    trace(leaving, "stayed, HTTP ${r?.code}")
                     if (!leaving && r?.code == 409) main.post { Toast.makeText(c, Handover.stayed(err), Toast.LENGTH_LONG).show() }
-                    return
+                    return Handover.settles(r?.code)
                 }
                 Handover.Next.AGAIN -> if (i < tries - 1) Thread.sleep(Handover.AGAIN_MS)
             }
         }
         AppLog.line(cat, if (leaving) "away: Rouen wasn't reached to take a zone's queue" else "home: Rouen wasn't reached to give it the phone's queue", anomaly = true)
+        trace(leaving, "no answer")
+        return false
+    }
+
+    /** The outcome without names, for the log the phone shares: the lines above stay in the Playback app's own. */
+    private fun trace(leaving: Boolean, what: String) {
+        if (PlaybackBridge.standalone) ResumeTrace.record((if (leaving) "Left home" else "Came home") + ", queue: " + what)
     }
 }

@@ -27,6 +27,35 @@ class HandoverTest {
         assertEquals("a way that decides nothing", Handover.Crossing.NONE, Handover.crossing(true, null))
     }
 
+    @Test fun `opened at home after a trip - Android closed the app on the way, and the trip it kept still counts`() {
+        // The owner's night of 2027-01-01: last seen away at 02:46, started afresh at home at 06:22.
+        val away = 1_798_800_000_000L
+        val now = away + 216 * 60_000L
+        assertTrue(Handover.owed(away, now))
+        assertEquals(Handover.Crossing.ARRIVING, Handover.crossing(null, true, owed = true))
+        assertEquals("opened away again", Handover.Crossing.NONE, Handover.crossing(null, false, owed = true))
+        assertEquals("nothing decided yet", Handover.Crossing.NONE, Handover.crossing(null, null, owed = true))
+        assertEquals("asked already in this stay", Handover.Crossing.NONE, Handover.crossing(true, true, owed = true))
+    }
+
+    @Test fun `a trip is remembered for a day`() {
+        val now = 1_798_800_000_000L
+        assertTrue(Handover.owed(now, now))
+        assertTrue(Handover.owed(now - Handover.OWED_FOR_MS, now))
+        assertFalse("a queue from days ago", Handover.owed(now - Handover.OWED_FOR_MS - 1, now))
+        assertFalse("never away, or settled", Handover.owed(0, now))
+        assertFalse("a clock that went back", Handover.owed(now + 1_000, now))
+    }
+
+    @Test fun `only an answer about the queue settles a trip - not a login still to come, nor no answer`() {
+        assertTrue(Handover.settles(200))
+        assertTrue("the home zone is playing", Handover.settles(409))
+        assertTrue(Handover.settles(400))
+        assertFalse("not logged in yet", Handover.settles(401))
+        assertFalse("the phone's zone not in Roon yet", Handover.settles(503))
+        assertFalse(Handover.settles(null))
+    }
+
     @Test fun `leaving takes the queue only when the phone was at home in the last 10 minutes`() {
         val now = 50_000_000L
         assertTrue(Handover.leaving(now - 60_000, now))
@@ -54,5 +83,6 @@ class HandoverTest {
         assertEquals("home: this phone's queue is on Kitchen, paused", Handover.said(false, true, "Kitchen", ""))
         assertEquals("away: no zone's queue taken: Transfer Queue is off", Handover.said(true, false, "", "Transfer Queue is off"))
         assertEquals("home: the phone's queue stays on it: the server said nothing to move", Handover.said(false, false, "", ""))
+        assertEquals("home: the phone's queue waits for the home zone to be back in Roon", Handover.said(false, false, "", "waiting for the default home zone", pending = true))
     }
 }

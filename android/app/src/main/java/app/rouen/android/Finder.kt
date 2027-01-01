@@ -113,4 +113,21 @@ object Finder {
             conn?.disconnect()
         }
     }
+
+    /**
+     * This phone's own IPv4 addresses and their prefix lengths, over every up, non-loopback interface, for the
+     * subnet switch ([Way.sameSubnet], §4.20). A VPN interface (Tailscale's 100.x) is among them: that is harmless,
+     * since the server's home address is the owner's LAN, not a 100.x, so it never matches the VPN's subnet.
+     */
+    fun interfaceV4s(): List<Pair<String, Int>> = try {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.interfaceAddresses }
+            .mapNotNull { ia ->
+                val a = ia.address
+                if (a is java.net.Inet4Address) a.hostAddress?.let { it to ia.networkPrefixLength.toInt() } else null
+            }
+    } catch (e: java.net.SocketException) {
+        emptyList()   // the interface list couldn't be read: the switch can't tell, so home falls back to the probe
+    }
 }
