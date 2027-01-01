@@ -6,6 +6,14 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t87] — 2026-12-31
+
+- Play on the phone works again after listening to a streaming album on a computer that has since gone offline. Rouen offered the phone that computer's session, but could only start it from an album in your library. It refused every Play, then offered the same session again. Now the phone's own paused queue plays. The class of error: offering something without checking that it can be done.
+- If a saved session can't be started for any other reason, the next Play uses the phone's own queue.
+- Recently played no longer offers to continue an album that isn't in your library.
+- The log says why a saved session wasn't started, and when Play came before the phone had joined Roon.
+- The Android app is unchanged and needs no update.
+
 ## [2.1.1-t86] — 2026-12-29
 
 - Random Album Radio is on for every zone and stays on until you switch it off. Moving the queue used to take the switch with it: on in the new zone, off in the old one. On the owner's server the queue coming home from the phone switched the phone's off, and Play on the phone didn't bring it back. The class of error: a setting used to keep track of where the music is.

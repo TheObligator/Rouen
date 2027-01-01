@@ -72,6 +72,16 @@ paused or stopped. Check the track, position and count, then read and verify the
 queue on Play. Refuse a changed, unknown or grouped phone, a pending transfer or a returning source.
 This recovery from a saved queue is separate from moving a live zone with `/api/phone/take` below.
 
+**Only a session that can be started is offered (2.1.1-t87).** A saved session is started from the library, so one on
+an album that isn't in it (streamed, as radio's discoveries are) is not offered from the home zone to the phone, nor
+in Recently played. Until the library has been read, nothing is known to be missing from it, and the session is
+offered. If a restore asked for by the phone's Play is refused for any other reason, the home session is not offered
+to a phone again until that home zone plays; it stays in Recently played. A Pause is not a refusal. In each case Play
+goes to the phone's own queue, which Roon still holds. An empty phone is still offered its own last session: it has
+nothing else, and a refusal is at once. On 2026-12-31 the phone was offered such a session from an offline PC, and
+four Plays in a row were refused, with no reason shown or logged. Each refusal is now logged as `[continue] a saved
+session not started: …`.
+
 ### 2.3 Leaving home: `POST /api/phone/take { device_id }`
 
 Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:

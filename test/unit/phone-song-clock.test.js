@@ -71,7 +71,8 @@ test("a resume eight seconds into a track pauses at 119.157 even when Roon saved
   t.mock.timers.tick(60000);
   assert.equal(phoneNow(z).seek, 119.157);
   const saved = createContinue({ zones: () => f.zones.map, owner: () => "me", pending: () => false,
-    queue: async () => [], radio: new Set(), allowed: () => true, isPhone: () => true });
+    queue: async () => [], radio: new Set(), allowed: () => true, isPhone: () => true,
+    resolve: album => ({ title: album.album, offset: 1 }) });
   saved.observe(z);
   saved.gone(z);
   delete f.zones.map.p;

@@ -18,14 +18,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { loadIndexFunctions } = require("../lib/extract");
-
-const { shouldRetryKeyless,
-        roonErrorText, roonErrorPayload, controlStatusOf, keylessStandbyFallback } =
-  loadIndexFunctions([
-    "shouldRetryKeyless",
-    "roonErrorText", "roonErrorPayload", "controlStatusOf", "keylessStandbyFallback",
-  ]);
+// Moved out of index.js unchanged in 2.1.1-t87.
+const { shouldRetryKeyless, roonErrorText, roonErrorPayload, controlStatusOf, keylessStandbyFallback } = require("../../lib/roon-errors");
 // Moved out of index.js unchanged in v1.9.64 (lib/routes/zones.js).
 const { outputInfo, sourceControls, zoneSettings } = require("../../lib/routes/zones");
 
