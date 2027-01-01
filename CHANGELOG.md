@@ -6,6 +6,12 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t88] — 2026-12-31
+
+- Play on a phone that has just reconnected resumes the queue Roon kept for it. Roon says a phone that rejoins has nothing queued, then loads its queue without saying so. Rouen believed it, so Play rebuilt the queue from a saved copy, or failed. 2.1.1-t87 did not fix this. Play now goes to Roon first, and Rouen's copy is used only when Roon has nothing.
+- The class of error: a first report taken as the whole truth.
+- The Android app is unchanged and needs no update.
+
 ## [2.1.1-t87] — 2026-12-31
 
 - Play on the phone works again after listening to a streaming album on a computer that has since gone offline. Rouen offered the phone that computer's session, but could only start it from an album in your library. It refused every Play, then offered the same session again. Now the phone's own paused queue plays. The class of error: offering something without checking that it can be done.
