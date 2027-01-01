@@ -9,6 +9,7 @@ for wider testing, marked as pre-releases on GitHub.
 ## [2.1.1-t88] — 2026-12-31
 
 - Play on a phone that has just reconnected resumes the queue Roon kept for it. Roon says a phone that rejoins has nothing queued, then loads its queue without saying so. Rouen believed it, so Play rebuilt the queue from a saved copy, or failed. 2.1.1-t87 did not fix this. Play now goes to Roon first, and Rouen's copy is used only when Roon has nothing.
+- A Pause right after Play on such a phone holds. A skip, or other music chosen while Play is starting, is no longer followed by the old queue.
 - The class of error: a first report taken as the whole truth.
 - The Android app is unchanged and needs no update.
 

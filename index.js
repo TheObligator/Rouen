@@ -6284,7 +6284,7 @@ app.use(choices.guard);
 const phoneStartup = require("./lib/phone/start").startup({
   lookup:id => phoneDevices().zoneFor(id,zones), current:(id,link) => !phoneDevices().superseded(id,link),
   preview:id => continueListening().preview(profiles.viewer()?.id,id), cancel:id => continueListening().cancel(id), play:id => away.handover.explicitPlay(id),
-  queued:id => transportFirst().newQueue(id), pausingAll:() => transportFirst().pausingAll() });
+  queued:id => transportFirst().newQueue(id), restores:b => continueListening().reserved(b.offset), pausingAll:() => transportFirst().pausingAll() });
 app.use(profiles.middleware, phoneStartup.middleware, profiles.playStarts);
 app.use(radioPlays);
 // Every debug answer withheld before any route is mounted (lib/roon-direct/withhold.js, v1.9.70-t9): a probe's walk
@@ -11372,8 +11372,8 @@ const recovery = require("./lib/continue-listening").createContinue({
   isPhone: z => !!away.devices.phoneName(z, zones),
   queue: peekQueueRaw, follow: radioTransfer.follow, refresh: id => handleRadioZone(zones[id], true),
   libraryRead: isIndexBuilt, resolve: t => findSharedAlbum(t.album, t.artist),
-  play: id => new Promise((resolve, reject) => { nativeFirst.control(id, "play", err => (err ? reject(new Error(String(err))) : resolve()), "phone"); }),
-  directRestore: () => !roonDirect.play && officialTrackAction,
+  play: id => new Promise((resolve, reject) => { nativeFirst.control(id, "play", err => (err ? reject(new Error(typeof err === "string" ? err : JSON.stringify(err))) : resolve()), "phone"); }),
+  newQueue: id => nativeFirst.newQueue(id), directRestore: () => !roonDirect.play && officialTrackAction,
   tracks: async a => (await openAlbum(a.offset, null, { title: a.title, subtitle: a.subtitle }, true)).tracks,
   invoke: (a, index, t, id, kind, guard) => invokeTrackAction(a.offset, index, t.title, id, kind, null,
     {title:a.title, subtitle:a.subtitle}, guard),

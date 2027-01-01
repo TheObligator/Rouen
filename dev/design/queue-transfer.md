@@ -75,10 +75,11 @@ This recovery from a saved queue is separate from moving a live zone with `/api/
 **The phone's own queue is asked of Roon first (2.1.1-t88).** When a phone rejoins, Roon says its zone is stopped with
 nothing queued, then loads the queue it kept and doesn't say so: 234 of 242 rejoins in the owner's logs (December
 2026). So a phone that looks empty may hold everything. Play on the phone's own session is first sent to Roon as a
-plain Play. Any sign of a queue within 6 seconds (a song, a count, any state but stopped) ends it there: what Roon
-holds is never replaced by Rouen's copy. Only when nothing shows, or Roon refuses, is the queue rebuilt from the
-library. A Pause, a skip or a new queue pressed meanwhile stands, and nothing is rebuilt. A newer home session is
-still built at once.
+plain Play, once the phone has been in Roon for 1.5 seconds. Rouen waits 6.5 seconds for it to play, or 8 when the
+album isn't in the library. Any sign of a queue by then (a song, a count, any state but stopped) and what Roon holds
+is never replaced by Rouen's copy; if it is only paused, the phone is told Play failed and shows it paused. Only when
+nothing shows, or Roon refuses, is the queue rebuilt from the library. A Pause, a skip or other music chosen meanwhile
+stands, and nothing is rebuilt. A newer home session is still built at once.
 
 **Only a session that can be started is offered (2.1.1-t87).** A saved session is started from the library, so one on
 an album that isn't in it (streamed, as radio's discoveries are) is not offered from the home zone to the phone, nor
