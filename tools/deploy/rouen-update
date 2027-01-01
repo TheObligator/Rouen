@@ -14,6 +14,7 @@ LABEL = 'com.centurylinklabs.watchtower.enable=false'
 REPO = 'TheObligator/Rouen'
 ASSET = 'rouen-amd64.tar.gz'
 JOURNAL = ROOT/'pending'
+KEEP_IMAGES = 5
 stage = 'preflight'
 ALLOW_DURING_PLAYBACK = os.environ.get('ROUEN_UPDATE_DURING_PLAYBACK') == '1'
 
@@ -21,9 +22,9 @@ def require(ok):
     if not ok:
         raise ValueError()
 
-def docker(*args, stdin=None, stdout=subprocess.PIPE):
+def docker(*args, stdin=None, stdout=subprocess.PIPE, timeout=None):
     return subprocess.run(['docker',*args],stdin=stdin,stdout=stdout,
-                          stderr=subprocess.PIPE,check=True).stdout
+                          stderr=subprocess.PIPE,check=True,timeout=timeout).stdout
 
 def inspect(name):
     return json.loads(docker('container','inspect',name))[0]
@@ -195,6 +196,39 @@ def record(j):
     tmp.write_text(json.dumps(j))
     tmp.replace(JOURNAL)
 
+def stale_images(images, used, keep=KEEP_IMAGES):
+    # Newest releases stay, and so does any image a container or rollback needs.
+    newest = sorted(images,key=lambda i:i['Created'],reverse=True)
+    return [i for i in newest[keep:] if i['Id'] not in used]
+
+def prune_images(*rollback):
+    # Runs after the release is verified, so nothing here may fail the update.
+    try:
+        refs = docker('image','ls','rouen-fork','--format','{{.Repository}}:{{.Tag}}',timeout=60).decode().split()
+        refs = [r for r in refs if re.fullmatch('rouen-fork:[0-9a-f]{40}',r)]
+        if len(refs)<=KEEP_IMAGES:
+            return
+        images = json.loads(docker('image','inspect',*refs,timeout=60))
+        require(len(images)==len(refs))
+        images = [dict(i,ref=r) for r,i in zip(refs,images)]
+        ids = docker('ps','-aq','--no-trunc',timeout=60).decode().split()
+        used = {c['Image'] for c in json.loads(docker('container','inspect',*ids,timeout=60))}
+        used.update(rollback)
+        failed = ROOT/'worker-failed'
+        if failed.exists():
+            used.add(failed.read_text())
+        removed = 0
+        for i in stale_images(images,used):
+            try:
+                # Without -f Docker also refuses an image that a container still uses.
+                docker('rmi',i['ref'],timeout=120)
+                removed += 1
+            except (OSError, subprocess.SubprocessError):
+                print('Old image kept',i['ref'])
+        print('Old images removed:',removed)
+    except Exception as e:
+        print('Image cleanup skipped ('+type(e).__name__+')')
+
 def deploy(old,image,sha):
     global stage
     env = config(old)
@@ -248,6 +282,7 @@ def deploy(old,image,sha):
     stage = 'remove previous stopped container'
     docker('rm',cid)
     print('Verified revision',sha)
+    prune_images(image,old['Image'])
 
 # Probe the app over its private socket. It watches every Roon zone change
 # and queries the actual worker for open streams, preloads and Tailscale.

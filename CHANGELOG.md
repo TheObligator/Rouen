@@ -6,6 +6,11 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t89] — 2026-12-31
+
+- The host updater (`tools/deploy/rouen-update`) removes old server images after a verified update. It never did before, and they filled the owner's disk. It keeps the five newest, every image a container uses, and the rollback images. A cleanup error is logged and never fails the update. The class of error: something made on every update and never cleaned up.
+- The app and the Android app are otherwise unchanged. The updater has to be installed on the host by hand, as `tools/deploy/README.md` describes.
+
 ## [2.1.1-t88] — 2026-12-31
 
 - Play on a phone that has just reconnected resumes the queue Roon kept for it. Roon says a phone that rejoins has nothing queued, then loads its queue without saying so. Rouen believed it, so Play rebuilt the queue from a saved copy, or failed. 2.1.1-t87 did not fix this. Play now goes to Roon first, and Rouen's copy is used only when Roon has nothing.

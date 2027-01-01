@@ -43,6 +43,52 @@ class UpdateTest(unittest.TestCase):
                          [call('stop','-t','30','old'), call('start','new'), call('rm','old')])
         self.assertFalse(u.JOURNAL.exists())
 
+    def image_docker(self, rmi=None, refused=range(1, 13)):
+        images = [dict(Id='sha256:%d' % n, Created='2026-01-%02dT00:00:00Z' % n) for n in range(1, 13)]
+        refs = ['rouen-fork:' + '%040x' % n for n in range(1, 13)]
+        removed = []
+        def docker(*args, **_):
+            if args[:2] == ('image','ls'):
+                return '\n'.join(refs + ['rouen-fork:local']).encode()
+            if args[:2] == ('image','inspect'):
+                return self.u.json.dumps([images[refs.index(r)] for r in args[2:]])
+            if args[0] == 'ps':
+                return b'app stopped'
+            if args[:2] == ('container','inspect'):
+                return self.u.json.dumps([{'Image':'sha256:12'}, {'Image':'sha256:2'}])
+            if args[0] == 'rmi':
+                self.assertNotIn('-f', args)
+                n = int(args[1].split(':')[1], 16)
+                if rmi and n in refused:
+                    raise rmi
+                removed.append(n)
+            return b''
+        self.u.docker = Mock(side_effect=docker)
+        return removed
+
+    def test_prune_keeps_newest_used_and_rollback_images(self):
+        removed = self.image_docker()
+        (self.u.ROOT/'worker-failed').write_text('sha256:4')
+        self.u.prune_images('sha256:12', 'sha256:3')
+        self.assertEqual(sorted(removed), [1, 5, 6, 7])
+
+    def test_prune_goes_on_after_docker_refuses_an_image(self):
+        for error in (subprocess.CalledProcessError(1, 'docker'), subprocess.TimeoutExpired('docker', 120)):
+            removed = self.image_docker(error, refused=[5])
+            self.u.prune_images('sha256:12', 'sha256:3')
+            self.assertEqual(sorted(removed), [1, 4, 6, 7])
+
+    def test_prune_errors_never_fail_a_verified_update(self):
+        self.image_docker(subprocess.CalledProcessError(1, 'docker'))
+        self.u.prune_images()
+        self.u.docker = Mock(side_effect=subprocess.TimeoutExpired('docker', 60))
+        self.u.prune_images()
+
+    def test_prune_runs_only_after_a_verified_update(self):
+        self.u.prune_images = Mock()
+        self.u.deploy(self.old, 'image', 'sha')
+        self.u.prune_images.assert_called_once_with('image', 'original')
+
     def test_first_install_starts_worker_once(self):
         u = self.u
         del self.old['env']['ROUEN_PLAYBACK_DIR']
@@ -52,12 +98,14 @@ class UpdateTest(unittest.TestCase):
 
     def failed_update(self):
         u = self.u
+        u.prune_images = Mock()
         u.inspect.side_effect = [self.old, {'env': dict(ROUEN_IMAGE_MANAGED='1', ROUEN_NATIVE='',
             ROUEN_PLAYBACK_DIR=u.SOCKETS), 'Config': dict(Labels={u.REV:'sha', u.LABEL.split('=')[0]:'false'})}, self.old]
         u.verify.side_effect = [RuntimeError(), None]
         with self.assertRaises(RuntimeError):
             u.deploy(self.old, 'image', 'sha')
         self.assertEqual(u.verify.call_args_list, [call('new'), call('old')])
+        u.prune_images.assert_not_called()
         self.assertFalse(u.JOURNAL.exists())
         return [c.args[0] for c in u.remove_candidate.call_args_list]
 

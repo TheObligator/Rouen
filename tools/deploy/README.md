@@ -19,6 +19,10 @@ be exposed on the network. Verify the public HTML page, Roon pairing, the phone'
 queue and the Tailscale connection after installation. The listener's health probe
 alone cannot establish that the app has restarted.
 
+After a verified app release the updater removes old `rouen-fork` images. It keeps the five
+newest, every image a running or stopped container uses, and the rollback images. A cleanup
+error is logged and never fails the update. Data backups and volumes are left alone.
+
 ## Idle playback updates
 
 Install the host files from the same verified revision as the app. From the repository root run
