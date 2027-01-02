@@ -14,9 +14,10 @@ const np = (t) => ({ three_line: { line1: t, line3: "Album" } });
 
 /** A phone back in Roon said to be empty, and the PC with its old queue. `shows`: after how many waits the queue is seen;
  * `fresh`: only a fresh read of Roon's zones shows it. */
-function rig({ shows = 2, fresh = 0, kept = true, heard = 0, home = "", during, name = "PC" } = {}) {
+function rig({ shows = 2, fresh = 0, kept = true, heard = 0, home = "", during, name = "PC", inn = true } = {}) {
   let t = 1_000_000, waits = 0, reads = 0;
-  const api = { waits: () => waits, reads: () => reads };
+  const api = { waits: () => waits, reads: () => reads, hello: () => null,
+    phones: [{ device_id: DEV, name: "Phone", quality: "opus", online: true }] };
   const asked = [], logs = [];
   const held = { state: "paused", now_playing: np("Isis And Osiris"), queue_items_remaining: 16 };
   const zones = {
@@ -31,9 +32,9 @@ function rig({ shows = 2, fresh = 0, kept = true, heard = 0, home = "", during, 
     zones: () => zones, now: () => t, sleep, every: () => {}, log: (l) => logs.push(l), look: queue.look,
     heardElsewhere: (id, since) => { api.since = t - since; return id === "phone" ? heard : 0; },
     storage: { name, load: () => [], save() {} },
-    devices: { zoneName: () => "Rouen Phone", zoneFor, containsPhone: (z) => z.zone_id === "phone",
-      list: () => [{ device_id: DEV, name: "Phone", quality: "opus", online: true }] },
-    settings: { load: () => ({ transferQueue: { homeZone: home } }), save: () => true },
+    devices: { zoneName: () => (api.phones.length ? "Rouen Phone" : null), zoneFor, containsPhone: (z) => z.zone_id === "phone",
+      hello: (b) => api.hello(b), list: () => api.phones },
+    settings: { load: () => ({ transferQueue: { homeZone: home, in: inn } }), save: () => true },
     control: (id, op, done) => { asked.push([op, id]); if (op === "pause" && zones[id].state === "playing") zones[id].state = "paused"; done(null); },
     transfer: (from, to, done) => { asked.push(["transfer", from, to]);
       Object.assign(zones[to], held); zones[from] = { ...zones[from], state: "stopped", now_playing: null, queue_items_remaining: 0 }; done(null); },
@@ -113,17 +114,73 @@ test("leaving again, or a second arrival, while the first is looked at: one answ
   assert.deepEqual(busy.asked, []);
 });
 
-test("the app's late and away_ms reach the move; an away_ms that is no time is left out", async () => {
+/** A phone asleep in Roon's eyes, woken at the door: its player joins Roon when Rouen says hello for it. */
+function asleep({ known = true, joins = true, ...o } = {}) {
+  const r = rig(o), zone = r.zones.phone, hellos = [];
+  delete r.zones.phone;
+  const phone = known ? { device_id: DEV, name: "Phone", quality: "opus", online: false } : null;
+  r.phones = phone ? [phone] : [];
+  r.hello = (b) => { hellos.push(b); r.phones = [{ ...b, online: true }]; if (joins) queueMicrotask(() => { r.zones.phone = zone; }); return null; };
+  return Object.assign(r, { hellos });
+}
+const JOIN = { name: "Phone", quality: "opus" };
+
+test("woken at the door: Rouen joins Roon for a phone whose player isn't running, and its queue goes home", async () => {
+  for (const known of [true, false]) {
+    const r = asleep({ known });
+    const first = await r.h.give(DEV, { late: true, join: JOIN });
+    assert.equal(first.status, 503, "asked again once the phone is in Roon");
+    assert.deepEqual(r.hellos, [{ device_id: DEV, ...JOIN }]);
+    assert.deepEqual((await r.h.give(DEV, { late: true, join: JOIN })).body, { moved: true, name: "PC" });
+    assert.equal(r.hellos.length, 1, "a phone in Roon is not joined again");
+  }
+});
+
+test("a phone is joined only when it asks for it, and once", async () => {
+  const r = asleep();
+  assert.equal((await r.h.give(DEV, { late: true })).status, 503);
+  assert.deepEqual(r.hellos, [], "an app that is open says its own hello");
+  const off = asleep({ inn: false });
+  assert.equal((await off.h.give(DEV, { join: JOIN })).body.none, true);
+  assert.deepEqual(off.hellos, [], "nothing would move: Roon is not shown a phone for it");
+  const live = rig();
+  live.hello = () => assert.fail("a phone already there is left alone");
+  assert.equal((await live.h.give(DEV, { join: JOIN })).body.moved, true);
+  const slow = asleep({ joins: false });
+  await slow.h.give(DEV, { join: JOIN });
+  assert.equal((await slow.h.give(DEV, { join: JOIN })).status, 503);
+  assert.equal(slow.hellos.length, 1, "still joining: not said twice");
+});
+
+test("woken at the door before any home zone is on: asked again later, and Roon isn't shown the phone for nothing", async () => {
+  const r = asleep({ name: "" }), pc = r.zones.pc;
+  delete r.zones.pc;
+  const none = await r.h.give(DEV, { late: true, join: JOIN });
+  assert.equal(none.status, 503, "the trip isn't over");
+  assert.equal(none.body.later, true, "nor is it worth asking again in 5 seconds");
+  assert.deepEqual(r.hellos, []);
+  r.zones.pc = pc;
+  await r.h.give(DEV, { late: true, join: JOIN });
+  assert.equal((await r.h.give(DEV, { late: true, join: JOIN })).body.moved, true);
+  const waits = asleep();
+  delete waits.zones.pc;
+  await waits.h.give(DEV, { join: JOIN });
+  assert.equal((await waits.h.give(DEV, { join: JOIN })).body.pending, true, "a named home zone that is off: Rouen waits for it");
+});
+
+test("the app's late, away_ms and join reach the move; one that makes no sense is left out", async () => {
   const routes = {}, got = [];
   const on = (method) => (path, ...fns) => { routes[method + " " + path] = fns.at(-1); };
   const give = async (id, o) => { got.push([id, o]); return { status: 200, body: {} }; };
   mountHandover({ get: on("get"), post: on("post") }, { ...rig().h, give });
   const res = { status() { return res; }, json() { return res; } };
-  for (const body of [{ late: true, away_ms: 5000 }, { late: 1, away_ms: -1 }, { away_ms: "5" }]) {
+  for (const body of [{ late: true, away_ms: 5000 }, { late: 1, away_ms: -1 }, { away_ms: "5" }, { join: { name: " Phone ", quality: "opus", x: 1 } },
+    { join: { name: "", quality: "opus" } }, { join: { name: "Phone", quality: "mp3" } }, { join: true }]) {
     await routes["post /api/phone/give"]({ body: { device_id: DEV, ...body } }, res);
   }
-  assert.deepEqual(got, [[DEV, { late: true, awayMs: 5000 }], [DEV, { late: false, awayMs: undefined }],
-    [DEV, { late: false, awayMs: undefined }]]);
+  const plain = { late: false, awayMs: undefined, join: undefined };
+  assert.deepEqual(got.map((g) => g[1]), [{ late: true, awayMs: 5000, join: undefined }, plain, plain, { ...plain, join: JOIN }, plain, plain, plain]);
+  assert.ok(got.every((g) => g[0] === DEV));
 });
 
 test("a fresh read of Roon's zones is put in the map only when it shows a queue", async () => {

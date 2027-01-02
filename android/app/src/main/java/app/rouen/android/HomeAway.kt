@@ -24,6 +24,7 @@ import java.util.concurrent.Executors
  *
  * Android may close the app between the trip and the door. So a trip is kept ([Prefs.awayAt]) until Rouen has answered
  * for its queue: an app next opened at home asks then, and one Rouen didn't answer asks again each minute (2.1.1-t90).
+ * And Android is asked to wake the closed app on the next Wi-Fi ([HomeJob], 2.1.1-t91).
  */
 object HomeAway {
     /** How often, while at home, the time last seen at home is noted. */
@@ -97,7 +98,10 @@ object HomeAway {
         val crossing = Handover.crossing(last, home, Handover.owed(Prefs.awayAt(c), now))
         if (crossing == Handover.Crossing.ARRIVING) late = last == null
         last = home
-        if (!home) Prefs.setAwayAt(c, now)
+        if (!home) {
+            Prefs.setAwayAt(c, now)
+            HomeJob.watch(c, fresh = crossing == Handover.Crossing.LEAVING || !Away.onWifi(c))
+        }
         when (crossing) {
             Handover.Crossing.LEAVING -> {
                 val n = ++trip
@@ -130,24 +134,32 @@ object HomeAway {
         }
     }
 
+    /** Ask on the way in use at each try, until the phone crosses back ([work] thread). */
+    private fun ask(c: Context, leaving: Boolean, n: Int, late: Boolean): Boolean =
+        tell(c, leaving, late, join = false, going = { n == trip }) { Away.active(c)?.takeIf { it.reach == Way.Reach.YES }?.base }
+
     /**
-     * Ask the server, on the way in use at each try, until it answers or the phone crosses back ([work] thread). True
-     * when the answer settles it ([Handover.settles]). [late]: an arrival nobody saw, which the server takes with care.
+     * Ask the server, where [base] finds it at each try, until it answers or [going] says no. True when the answer
+     * settles it ([Handover.settles]). [late]: an arrival nobody saw, which the server takes with care. [join]: no player
+     * runs here, so Rouen joins Roon for this phone.
      */
-    private fun ask(c: Context, leaving: Boolean, n: Int, late: Boolean): Boolean {
+    internal fun tell(c: Context, leaving: Boolean, late: Boolean, join: Boolean, going: () -> Boolean, base: () -> String?): Boolean {
         val path = if (leaving) Handover.TAKE else Handover.GIVE
         val cat = if (leaving) "AWAY" else "PHONE"
         val tries = if (leaving) Handover.LEAVE_TRIES else Handover.ARRIVE_TRIES
         val body = JSONObject().put("device_id", Prefs.deviceId(c))
         if (late) body.put("late", true).put("away_ms", maxOf(0, System.currentTimeMillis() - Prefs.awayAt(c)))
+        if (join) body.put("join", JSONObject().put("name", Prefs.name(c)).put("quality", Prefs.helloQuality(c, Way.Kind.HOME, true)))
         for (i in 0 until tries) {
-            if (n != trip) return false
-            val w = Away.active(c)
-            val r = if (w == null || w.reach != Way.Reach.YES) null else try {
-                Api(w.base, CookieManager.getInstance(), PageRelay.loginBase(w.base)).post(path, body, TIMEOUT_MS)
+            if (!going()) return false
+            val at = base()
+            val r = if (at == null) null else try {
+                Api(at, CookieManager.getInstance(), PageRelay.loginBase(at)).post(path, body, TIMEOUT_MS)
             } catch (e: IOException) {
                 null   // not reached this time: asked again below, and said if it never is
             }
+            // Nowhere to give it yet (the PC still off): five seconds won't change that.
+            if (r?.code == 503 && r.json()?.optBoolean("later") == true) return false
             when (Handover.next(r?.code)) {
                 Handover.Next.DONE -> {
                     val j = r?.json()

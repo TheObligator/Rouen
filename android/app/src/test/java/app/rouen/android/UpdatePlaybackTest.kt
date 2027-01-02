@@ -53,8 +53,9 @@ class UpdatePlaybackTest {
         assertTrue(PlaybackSetup.needsResumeUpdate(201001178L))
         assertTrue(PlaybackSetup.needsResumeUpdate(201001179L))
         assertTrue("forgets a trip when Android closes it", PlaybackSetup.needsResumeUpdate(201001185L))
-        assertFalse(PlaybackSetup.needsResumeUpdate(201001190L))
-        if (BuildConfig.VERSION_CODE >= 201001190) {
+        assertTrue("isn't woken at home", PlaybackSetup.needsResumeUpdate(201001190L))
+        assertFalse(PlaybackSetup.needsResumeUpdate(201001191L))
+        if (BuildConfig.VERSION_CODE >= 201001191) {
             assertFalse(PlaybackSetup.needsResumeUpdate(BuildConfig.VERSION_CODE.toLong()))
         }
     }

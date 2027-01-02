@@ -66,6 +66,9 @@
         <receiver android:name=".PlaybackInstallResult" android:exported="false" />
         <service android:name=".PlaybackUpdateJob" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- The phone's queue home with the app closed (HomeJob.kt, queue-transfer.md §2.5). -->
+        <service android:name=".HomeJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".RestoreCarService" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

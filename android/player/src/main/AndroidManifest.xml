@@ -43,6 +43,10 @@
             </intent-filter>
         </service>
 
+        <!-- The phone's queue home with the app closed (HomeJob.kt, queue-transfer.md §2.5). -->
+        <service android:name=".HomeJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Android Auto (§4.24): the app is a media app there. A sideloaded build shows in Android Auto only with its
              developer setting "Unknown sources" on. -->
         <meta-data

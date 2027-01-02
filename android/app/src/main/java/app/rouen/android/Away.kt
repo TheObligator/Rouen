@@ -491,7 +491,7 @@ object Away {
 
     private fun onVpn(c: Context): Boolean = transports(c).any { it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
 
-    private fun onWifi(c: Context): Boolean = transports(c).any {
+    internal fun onWifi(c: Context): Boolean = transports(c).any {
         it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 

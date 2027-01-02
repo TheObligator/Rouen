@@ -1,7 +1,8 @@
 # Moving the queue between zones
 
 Status: §1 built in 2.0.9-t9. §2 built in 2.0.9-t12 (the owner, 2026-12-12: "Yes, build it that way"). §3 built in
-2.1.1-t86. Coming home with the app closed: 2.1.1-t90.
+2.1.1-t86. Coming home with the app closed: 2.1.1-t90, and as you arrive: 2.1.1-t91 (the owner, 2027-01-01: "yes, try the
+wifi option").
 
 The owner (2026-12-11), item 2 of the list before the next release to `main`:
 
@@ -109,7 +110,7 @@ Answered `{ moved: true, name }`, `{ none: true, why }`, or an error:
 5. Otherwise the last zone is paused if it plays, its queue moved to the phone's zone with `transfer_zone`, and the
    phone's zone paused, at once and again 1.5 s later (Roon may start it as the move lands). Held there, paused.
 
-### 2.4 Coming home: `POST /api/phone/give { device_id, late?, away_ms? }`
+### 2.4 Coming home: `POST /api/phone/give { device_id, late?, away_ms?, join? }`
 
 1. Away from Home Transfer Queue off: the phone's zone is paused, keeping its queue; `{ none, why }`.
 2. If the phone is still joining Roon, answer **503** for retry. An empty queue returns `{ none, why }`.
@@ -131,6 +132,16 @@ it in the last 10 seconds, or when the same listener has heard more than 60 seco
 last away, `away_ms` ago (`lib/listening`, `heardElsewhere`). What was heard at home before the trip is no reason: its
 queue was taken along. Trying the PC for a moment and finding the old queue there is not that:
 on 2027-01-01 it was played for one second before the phone was opened.
+
+**A phone whose player isn't running (`join`, 2.1.1-t91).** The phone's zone in Roon is kept by Rouen's server, and Roon
+never speaks to the phone itself, so its queue can be moved while the phone sleeps. An app woken at the door (§2.5) sends
+`join: { name, quality }`, as hello does, and the server joins Roon for it: 503, asked again 5 s later. A phone already
+there is left alone, and the playback worker refuses a join that would displace a live player. The zone leaves again 45 s
+later, as for any phone that says nothing, unless it waits for its home zone. Roon is not joined when Away from Home
+Transfer Queue is off (`{ none, why }`), nor when no home zone is configured and there is no last zone (§2.2): **503** with
+`later: true`, not to be asked again in seconds, since the PC may only be switched on after you come in. A configured
+home zone that is off is waited for, as above. Nothing tells Rouen if you leave again meanwhile with the app closed: if the
+zone comes back before you open Rouen away, the queue goes to it.
 
 #### When Android disconnects before reporting arrival
 
@@ -156,8 +167,17 @@ does. The player service starts it; it follows `Away`'s way to Rouen.
   `late`. Only an answer about the queue ends the trip: no answer, a 5xx (the phone left again meanwhile, say) or a login still to come (401) does not. Until
   then it asks again every minute the phone is awake at home, and when its screen comes on. Asking again is `late` too, and
   so is an arrival after the player stopped itself on the way (idle for 15 minutes) with its process still there. On 2027-01-01 Android closed
-  the app on the way home; it was next opened at home, hours later, and asked for nothing. **The queue still waits for the
-  app:** nothing wakes an app Android has closed as you reach the door, so the move comes when Rouen is next opened.
+  the app on the way home; it was next opened at home, hours later, and asked for nothing.
+- **Woken at the door (2.1.1-t91, `HomeJob.kt`).** The player stops itself after 15 idle minutes and Android then clears the
+  app away, so nothing of Rouen runs when you arrive. While away the app leaves Android a job for the next Wi-Fi: an
+  expedited one, run though the phone sleeps. Woken, it looks whether this is the server's own network and Rouen answers,
+  then asks as a `late` arrival with `join`. It starts no player and shows nothing (a 409's toast only if Android lets a closed app
+  show one). On any other Wi-Fi, or with the player running (it sees the arrival itself), it looks again 15 minutes later;
+  at home without an answer, after 15 minutes, 30, then every hour; until the trip is settled or a day old. The app can't
+  tell one Wi-Fi from another without asking for the phone's location, so it goes by the server's address, looked up if
+  it is a name. Android allows no delayed job to be expedited, so a later look may wait while the phone sleeps, until it
+  is picked up; the app, seen away on no Wi-Fi, makes the next one immediate again. A VPN is no hindrance. Android forgets the
+  job at a restart or a force stop (Samsung's "deep sleeping apps" are one): the queue then waits for Rouen to be opened.
 - **Leaving** takes the queue only when the phone was seen at home in the last 10 minutes. While at home, the app notes
   the time every minute the phone is awake and when its screen comes on (picked up), so a phone left asleep at home
   overnight and woken on mobile data takes nothing. It notes it only from a way that has settled (`Away.settled`): a

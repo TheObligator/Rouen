@@ -47,6 +47,17 @@ class HandoverTest {
         assertFalse("a clock that went back", Handover.owed(now + 1_000, now))
     }
 
+    @Test fun `woken by Wi-Fi with the app closed - asks at home, and looks again later anywhere else`() {
+        assertEquals(Handover.Wake.ASK, Handover.wake(owed = true, playerRuns = false) { true })
+        assertEquals("a cafe's Wi-Fi", Handover.Wake.LATER, Handover.wake(owed = true, playerRuns = false) { false })
+        assertEquals("the player sees the phone arrive", Handover.Wake.LATER, Handover.wake(owed = true, playerRuns = true) { throw AssertionError("looked") })
+        assertEquals("no trip, or settled", Handover.Wake.END, Handover.wake(owed = false, playerRuns = false) { throw AssertionError("looked") })
+    }
+
+    @Test fun `woken again - a quarter of an hour on another Wi-Fi, and up to an hour when home doesn't answer`() {
+        assertEquals(listOf(15L, 15L, 30L, 60L, 60L), listOf(0, 1, 2, 3, 90).map { Handover.wifiAgainMs(it) / 60_000 })
+    }
+
     @Test fun `only an answer about the queue settles a trip - not a login still to come, nor no answer`() {
         assertTrue(Handover.settles(200))
         assertTrue("the home zone is playing", Handover.settles(409))

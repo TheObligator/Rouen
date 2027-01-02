@@ -6,6 +6,13 @@ Each release has one entry. The test builds that led to it (`X.Y.Z-tN`, built fo
 that entry rather than listed one by one; their detail is in the git history. Betas (`X.Y.Z-betaN`) are releases
 for wider testing, marked as pre-releases on GitHub.
 
+## [2.1.1-t91] — 2027-01-01
+
+- The phone's queue goes to the home zone as you arrive, with Rouen closed. The player stops itself after 15 idle minutes, so it was usually gone by the time you reached the door, and t90 waited for you to open Rouen. Android now wakes Rouen when the phone joins Wi-Fi after a trip. At home it asks for the queue to move, without starting the player or showing anything. On another Wi-Fi it looks again 15 minutes later, and after such a stop the move may wait until you pick the phone up at home.
+- The server joins Roon for a phone woken like this, for under a minute, so that Roon can move its queue. If there is no home zone to give it to yet, the phone asks again later. A Default Home Zone that is off is waited for.
+- Android decides when the app is woken. Battery use set to Unrestricted for Rouen Playback helps. A phone restarted, or the app force-stopped, before you get home is not woken: the queue then moves when you open Rouen, as in t90.
+- This needs an update of Rouen for Android and of Rouen Playback.
+
 ## [2.1.1-t90] — 2027-01-01
 
 - The phone's queue goes to the home zone when you open Rouen at home, even if Android closed the app on the way. The app only knew you had been out while it was running, so an app closed before the door and opened inside gave nothing back. It now remembers the trip for a day, until Rouen has answered for its queue. If Rouen doesn't answer, it asks again every minute while it is open.

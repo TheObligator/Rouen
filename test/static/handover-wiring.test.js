@@ -37,7 +37,12 @@ test("Rouen for Android starts the handover with the way to Rouen", () => {
   assert.match(homeAway, /Intent\.ACTION_SCREEN_ON/, "the phone picked up is not noted at home");
   // 2.1.1-t90: a trip outlives the app, and only an answer ends it.
   assert.match(homeAway, /Handover\.crossing\(last, home, Handover\.owed\(Prefs\.awayAt\(c\), now\)\)/, "a trip Android closed the app on is forgotten");
-  assert.match(homeAway, /if \(!home\) Prefs\.setAwayAt\(c, now\)/, "being away is not kept");
+  assert.match(homeAway, /if \(!home\) \{\n\s+Prefs\.setAwayAt\(c, now\)\n\s+HomeJob\.watch\(c,/, "being away is not kept, or Android not asked to wake the closed app");
+  // 2.1.1-t91: the closed app is woken on Wi-Fi, in whichever package the player runs.
+  for (const m of ["app", "player"]) {
+    assert.match(read("android/" + m + "/src/main/AndroidManifest.xml"), /<service android:name="\.HomeJob" android:exported="true"\s+android:permission="android\.permission\.BIND_JOB_SERVICE" \/>/,
+      "Android can't run HomeJob in " + m);
+  }
   assert.match(homeAway, /if \(n == trip\) \{ if \(settled\) Prefs\.setAwayAt\(c, 0\) else late = true \}/, "a trip ends without an answer, or never");
   assert.match(homeAway, /if \(followed != Away\.follows && last == false\) last = null/, "a player stopped while away sees its next start at home as an arrival it saw");
   const away = read("android/app/src/main/java/app/rouen/android/Away.kt");

@@ -21,6 +21,13 @@ object Handover {
     /** How long a trip away is remembered, so that coming home still counts when Android closed the app on the way. */
     const val OWED_FOR_MS = 24 * 60 * 60_000L
 
+    /**
+     * How long until Wi-Fi may wake the closed app again ([HomeJob]), after [asked] times at home without an answer about
+     * the queue: a quarter of an hour, then a half, then an hour. Looking on a Wi-Fi that isn't home costs next to nothing.
+     */
+    fun wifiAgainMs(asked: Int): Long = 15 * 60_000L shl asked.minus(1).coerceIn(0, 2)
+
+    enum class Wake { END, LATER, ASK }
     enum class Crossing { NONE, LEAVING, ARRIVING }
     enum class Next { DONE, AGAIN, STOP }
 
@@ -44,6 +51,16 @@ object Handover {
 
     /** Whether a trip away ([awayAt]: last seen away, 0: never, or settled) still has its queue to give at [now]. */
     fun owed(awayAt: Long, now: Long): Boolean = awayAt > 0 && now - awayAt in 0..OWED_FOR_MS
+
+    /**
+     * What to do when Wi-Fi wakes the closed app ([HomeJob]): nothing without a trip [owed]; ask when [atHome] (looked at
+     * only then), unless the player runs, which sees the phone arrive by itself; else look again later.
+     */
+    fun wake(owed: Boolean, playerRuns: Boolean, atHome: () -> Boolean): Wake = when {
+        !owed -> Wake.END
+        playerRuns || !atHome() -> Wake.LATER
+        else -> Wake.ASK
+    }
 
     /** Whether an answer coming home ends the trip: it was about the queue. A login still to come (401) was not. */
     fun settles(code: Int?): Boolean = next(code) != Next.AGAIN && code != 401
